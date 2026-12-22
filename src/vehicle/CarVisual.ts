@@ -51,7 +51,8 @@ export class CarVisual {
   ) {
     this.rebind();
 
-    const tips = ['exhaust', 'exhaust_2'].map((n) => this.nodes.get(n)).filter((n) => !!n);
+    // 每一支尾管都噴火（四出排氣是 exhaust、exhaust_2～exhaust_4）
+    const tips = ['exhaust', ...[2, 3, 4, 5, 6].map((i) => `exhaust_${i}`)].map((n) => this.nodes.get(n)).filter((n) => !!n);
     for (const tip of tips.length ? tips : [root]) {
       const flame = new THREE.Group();
       for (const [r, len, c] of [[0.05, 0.5, 1], [0.028, 0.28, 2.2]]) {

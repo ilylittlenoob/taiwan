@@ -9,51 +9,18 @@ import { buildLandmarks, type Landmarks } from './Landmarks';
 import { buildProps } from './Props';
 import { buildFlatGround, buildRoadMesh, embankmentGeometries } from './RoadMesh';
 import { RoadPath } from './RoadPath';
-import { planEdges, planProps, type EdgePlan, type Side } from './roadside';
+import { planProps, type EdgePlan, type Side } from './roadside';
 import { shadedIce, TerrainField } from './TerrainField';
-import { buildTerrain, vergeGeometries } from './TerrainMesh';
-import { TEST_LEVEL } from './testTrack';
+import { buildTerrain, farGeometry, planTiles, terrainMaterials, terrainMesh, vergeGeometries } from './TerrainMesh';
+import { LevelStream } from './Stream';
+import { buildGroundCollision, buildRoadCollision } from './RoadCollision';
+import type RAPIER from '@dimforge/rapier3d-compat';
 import { buildTunnels } from './Tunnel';
-import type { LevelDefinition, LevelMode } from './types';
+import type { LevelDefinition } from './types';
 import { buildVegetation } from './Vegetation';
-import { loadWuling, WULING_MODES } from './wuling';
+import { levelCore } from './registry';
 
-export interface LevelEntry {
-  id: string;
-  name: string;
-  description: string;
-  modes: LevelMode[];
-  load(): Promise<LevelDefinition>;
-}
-
-/** 讀取關卡定義，並套用掃描工具產生的修正（沒有修正檔就略過） */
-export async function loadLevel(entry: LevelEntry): Promise<LevelDefinition> {
-  const def = await entry.load();
-  try {
-    const res = await fetch(`${import.meta.env.BASE_URL}levels/${entry.id}/fixes.json`);
-    if (res.ok && res.headers.get('content-type')?.includes('json')) def.fixes = (await res.json()) as LevelDefinition['fixes'];
-  } catch {
-    // 沒有修正檔
-  }
-  return def;
-}
-
-export const LEVELS: LevelEntry[] = [
-  {
-    id: 'wuling',
-    name: '武嶺（台14甲）',
-    description: '鳶峰到武嶺，海拔 2750 爬升到 3275 公尺，全長 7.4 公里。真實道路與地形。',
-    modes: WULING_MODES,
-    load: loadWuling,
-  },
-  {
-    id: 'test',
-    name: '測試環道',
-    description: '環形練習場，有髮夾彎、S 彎與一段隧道。',
-    modes: TEST_LEVEL.modes,
-    load: async () => TEST_LEVEL,
-  },
-];
+export { LEVELS, loadLevel, type LevelEntry } from './registry';
 
 /** 由 LevelDefinition 組出道路與場景。road、terrain、ice 不依賴畫質，scene 可重建。 */
 export class Level {
@@ -74,13 +41,11 @@ export class Level {
   private culled: { mesh: InstancedMesh; center: Vector3; from: number; to: number }[] = [];
   private blades: GrassBlades | null = null;
   private release: (() => void) | null = null;
+  /** 長路線的分段載入；一般關卡為 null */
+  stream: LevelStream | null = null;
 
   constructor(readonly def: LevelDefinition) {
-    this.road = new RoadPath(def.points, def.closed);
-    this.terrain = def.macro ? new TerrainField(this.road, def) : null;
-    const side = (s: Side) => planEdges(this.road, this.terrain, s, def.highway);
-    this.edges = { [-1]: side(-1), 1: side(1) } as Record<Side, EdgePlan>;
-    this.corridor = this.terrain ? new Corridor(this.road, this.terrain, this.edges, def.fixes) : null;
+    ({ road: this.road, terrain: this.terrain, edges: this.edges, corridor: this.corridor } = levelCore(def));
     this.block = new CameraBlock(this.road, this.corridor, this.edges, def.tunnels);
     this.ice = shadedIce(this.road, this.terrain);
     this.echo = enclosure(this.road, this.terrain);
@@ -92,9 +57,38 @@ export class Level {
     return this.corridor ? vergeGeometries(this.corridor) : embankmentGeometries(this.road);
   }
 
+  /** 建立碰撞體，回傳護欄的 handle（分段載入的關卡之後會隨車子位置增減） */
+  physics(world: RAPIER.World): Set<number> {
+    if (this.stream) return this.stream.attach(world);
+    const barriers = buildRoadCollision(world, this.road, this.road.all, [], this.edges);
+    const ground = this.groundGeometries();
+    buildGroundCollision(world, ground);
+    for (const g of ground) g.dispose();
+    return barriers;
+  }
+
+  /** 預先建好 (x, z) 附近，每次只做一件事；建好回傳 true */
+  warm(x: number, z: number): boolean {
+    return this.stream?.warm(x, z) ?? true;
+  }
+
+  /** 車子要放到 (x, z)：分段載入的關卡先把附近建好 */
+  prepare(x: number, z: number): void {
+    this.stream?.prepare(x, z);
+  }
+
   build(q: Quality, gl: WebGLRenderer): void {
+    for (const _ of this.steps(q, gl));
+  }
+
+  /** 分段載入的關卡分幾步建，每步之間可以讓出主執行緒（國道背景載入下一段用） */
+  *steps(q: Quality, gl: WebGLRenderer): Generator<void> {
     this.clear();
     const { road, terrain, corridor, def, ice, root, edges } = this;
+    if (def.stream && corridor && terrain) {
+      yield* this.buildStreamed(q, gl);
+      return;
+    }
     root.add(
       buildRoadMesh(road, edges, ice, !!def.highway, q),
       corridor ? buildTerrain(def, corridor, q) : buildFlatGround(road),
@@ -111,18 +105,51 @@ export class Level {
     }
     if (q.cheapMaterials) cheapen(root);
     root.updateMatrixWorld(true);
-    root.traverse((o) => {
-      if (!(o instanceof InstancedMesh) || !o.userData.range) return;
-      o.computeBoundingSphere();
-      const { radius } = o.boundingSphere!;
-      const { from = 0, range, center = o.boundingSphere!.center } = o.userData;
-      // 同一段的近、遠模型要用同一個切換距離
-      this.culled.push({ mesh: o, center, from, to: from || range < 130 ? range + (range < 60 ? radius : 0) : range + radius });
-    });
+    // 同一段的近、遠模型要用同一個切換距離
+    root.traverse((o) => o instanceof InstancedMesh && this.cull(o));
   }
 
-  /** 遠處的草叢與樹不畫；單車騎士沿路前進。 */
-  update(dt: number, camera: Vector3): void {
+  /** 長路線：遠景與草、地標一次建好，其餘由 LevelStream 依位置載入 */
+  private *buildStreamed(q: Quality, gl: WebGLRenderer): Generator<void> {
+    const { road, terrain, corridor, def, root } = this;
+    const { ground, verge } = terrainMaterials(q);
+    const plan = planTiles(def, corridor!, q);
+    yield;
+    const far = terrainMesh(farGeometry(def, corridor!, q, plan, 30), def, ground, verge);
+    far.userData.timer = '遠山';
+    verge.dispose();
+    root.add(far);
+    this.stream = new LevelStream(this, q, gl, {
+      add: (o) => this.cull(o as InstancedMesh),
+      remove: (o) => (this.culled = this.culled.filter((c) => c.mesh !== o)),
+    }, plan);
+    root.add(this.stream.root);
+    yield;
+    if (def.tunnels?.length) root.add(buildTunnels(road, def.tunnels));
+    yield;
+    if (q.blades) root.add((this.blades = new GrassBlades(road, terrain!, corridor!, def.baseAltitude ?? 0, q.blades)).root);
+    yield;
+    this.landmarks = buildLandmarks(def, road, q);
+    root.add(this.landmarks.root);
+    if (q.cheapMaterials) {
+      cheapen(far);
+      cheapen(this.landmarks.root);
+    }
+    root.updateMatrixWorld(true);
+    this.landmarks.root.traverse((o) => o instanceof InstancedMesh && this.cull(o));
+  }
+
+  private cull(o: InstancedMesh): void {
+    if (!o.userData.range) return;
+    o.computeBoundingSphere();
+    const { radius } = o.boundingSphere!;
+    const { from = 0, range, center = o.boundingSphere!.center } = o.userData;
+    this.culled.push({ mesh: o, center, from, to: from || range < 130 ? range + (range < 60 ? radius : 0) : range + radius });
+  }
+
+  /** 遠處的草叢與樹不畫；單車騎士沿路前進。car：分段載入的關卡依車子位置建立碰撞體 */
+  update(dt: number, camera: Vector3, car: Vector3 | null = null): void {
+    this.stream?.update(camera, car);
     for (const c of this.culled) {
       const d = c.center.distanceTo(camera);
       c.mesh.visible = d >= c.from && d < c.to;
@@ -141,6 +168,8 @@ export class Level {
   }
 
   clear(): void {
+    this.stream?.dispose();
+    this.stream = null;
     this.culled = [];
     this.landmarks = null;
     this.release?.();

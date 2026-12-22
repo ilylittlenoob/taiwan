@@ -1,15 +1,69 @@
 import { CatmullRomCurve3, Vector3 } from 'three';
 import { clamp } from '../core/math';
 
-/** 道路斷面尺寸（公尺，從中心線起算） */
-export const ROAD = {
+/** 路面標線：離中心線的位置、寬度、顏色；dash 為虛線的 [實線, 間隔] 長度（公尺） */
+export interface Marking {
+  at: number;
+  width: number;
+  color: 'white' | 'yellow';
+  dash?: [number, number];
+}
+
+/** 道路斷面尺寸（公尺，從中心線起算，左右對稱） */
+export interface RoadWidth {
   /** 車道外緣，白線位置 */
-  lane: 3.5,
+  lane: number;
   /** 護欄內緣 */
-  rail: 5.1,
+  rail: number;
   /** 鋪面外緣 */
+  edge: number;
+  /** 起步與重生的車道中心（右側為正） */
+  spawn: number;
+  markings: Marking[];
+  /** 雙向分隔的道路：中央水泥護欄的半寬。中心線在護欄正中，右半邊是玩家的行車方向 */
+  median?: number;
+  /** 單向的車道中心（右側為正，由內而外）；對向是負值 */
+  lanes?: number[];
+}
+
+/** 台灣山區雙向兩車道（預設） */
+export const ROAD: RoadWidth = {
+  lane: 3.5,
+  rail: 5.1,
   edge: 5.6,
-} as const;
+  spawn: 1.75,
+  markings: [
+    { at: -0.11, width: 0.1, color: 'yellow' },
+    { at: 0.11, width: 0.1, color: 'yellow' },
+    { at: -3.5, width: 0.15, color: 'white' },
+    { at: 3.5, width: 0.15, color: 'white' },
+  ],
+};
+
+/**
+ * 國道雙向各 lanes 線：中央分隔護欄半寬 0.3 m、內側路肩 1 m、車道 3.75 m、外側路肩 3 m。
+ * 中心線在中央分隔正中，兩個方向左右對稱。內側是黃色邊線，車道線是 4 m 實線、6 m 間隔的白色虛線。
+ */
+export function motorway(lanes = 3): RoadWidth {
+  const LANE = 3.75;
+  const median = 0.3;
+  const inner = median + 1;
+  const outer = inner + lanes * LANE;
+  const half: Marking[] = [
+    { at: inner, width: 0.15, color: 'yellow' },
+    ...Array.from({ length: lanes - 1 }, (_, k) => ({ at: inner + (k + 1) * LANE, width: 0.15, color: 'white' as const, dash: [4, 6] as [number, number] })),
+    { at: outer, width: 0.2, color: 'white' },
+  ];
+  return {
+    lane: outer,
+    rail: outer + 3,
+    edge: outer + 3.5,
+    spawn: outer - LANE / 2,
+    median,
+    lanes: Array.from({ length: lanes }, (_, k) => inner + (k + 0.5) * LANE),
+    markings: [...half, ...half.map((m) => ({ ...m, at: -m.at }))],
+  };
+}
 
 export interface RoadSample {
   s: number;
@@ -36,6 +90,12 @@ export interface RoadQuery {
 }
 
 /** 由 CatmullRom 曲線產生的道路中心線，約每 2 m 一個取樣點。 */
+/** 一段取樣點範圍 [from, to]（含兩端），串流關卡一次建一段 */
+export interface Span {
+  from: number;
+  to: number;
+}
+
 export class RoadPath {
   readonly samples: RoadSample[];
   readonly length: number;
@@ -43,6 +103,8 @@ export class RoadPath {
   constructor(
     points: readonly (readonly [number, number, number])[],
     readonly closed = true,
+    /** 道路斷面 */
+    readonly w: RoadWidth = ROAD,
   ) {
     const curve = new CatmullRomCurve3(points.map((p) => new Vector3(...p)), closed, 'centripetal');
     curve.arcLengthDivisions = points.length * 60;
@@ -73,6 +135,11 @@ export class RoadPath {
   /** 取樣點之間的區段數；環形路最後一段接回起點 */
   get segments(): number {
     return this.closed ? this.samples.length : this.samples.length - 1;
+  }
+
+  /** 整條路的範圍 */
+  get all(): Span {
+    return { from: 0, to: this.segments };
   }
 
   /** 環形路會繞回，有端點的路停在端點 */

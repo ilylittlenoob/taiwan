@@ -1,5 +1,5 @@
 import { clamp, lerp, rng } from '../core/math';
-import { ROAD, type RoadPath } from './RoadPath';
+import { type RoadPath } from './RoadPath';
 
 /** 路面貼花的種類，順序與貼圖圖集相同。gloss 為蓋上後的粗糙度。 */
 export const DECALS = {
@@ -29,7 +29,7 @@ export interface Decal {
 export function planDecals(road: RoadPath): Decal[] {
   const out: Decal[] = [];
   const r = rng(2024);
-  const limit = ROAD.edge - 0.2;
+  const limit = road.w.edge - 0.2;
   const add = (kind: DecalKind, s: number, length: number, from: number, to: number, width: number) => {
     if (s < 0 || s + length > road.length) return;
     const half = width / 2;

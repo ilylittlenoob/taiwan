@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "scan": "node tools/scan.mjs",
-    "laptimes": "node tools/laptimes.mjs"
+    "laptimes": "node tools/laptimes.mjs",
+    "scan-cars": "node tools/scan-cars.mjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",

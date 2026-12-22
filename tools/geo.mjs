@@ -15,6 +15,12 @@ export const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 export async function overpass(query, cache, refresh = false) {
   if (!refresh && fs.existsSync(cache)) return JSON.parse(fs.readFileSync(cache, 'utf8'));
   let failure;
+  // 伺服器常常忙碌：三台輪流試，全部失敗就等一下再試，共三輪
+  for (let round = 0; round < 3; round++) {
+  if (round) {
+    console.warn(`全部忙碌，${20 * round} 秒後再試`);
+    await new Promise((r) => setTimeout(r, 20000 * round));
+  }
   for (const host of ['https://overpass-api.de', 'https://overpass.private.coffee', 'https://overpass.kumi.systems']) {
     try {
       const res = await fetch(`${host}/api/interpreter`, {
@@ -33,6 +39,7 @@ export async function overpass(query, cache, refresh = false) {
       failure = `${host}：${err.message}`;
       console.warn(`Overpass 失敗，換下一台（${failure}）`);
     }
+  }
   }
   throw new Error(`無法取得 OSM 資料。${failure}`);
 }

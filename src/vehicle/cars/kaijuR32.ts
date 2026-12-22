@@ -1,3 +1,4 @@
+import { lamp, rect, round, slats } from './parts';
 import type { CarSpec } from './types';
 
 /** 90 年代雙渦輪直六四驅：後驅為主的電子四驅與四輪轉向 */
@@ -60,6 +61,22 @@ export default {
     mouths: [{ y: [0.22, 0.42], w: 0.55, mesh: true }, { y: [0.56, 0.63], w: 0.35, mesh: true }],
     tail: { style: 'rounds', y: [0.76, 0.88], x: [0.45, 0.84], xs: [0.55, 0.74] },
     wing: { style: 'hoop', y: 1.0, z: -2.05, w: 1.4, h: 0.1 },
-    exhausts: [-0.55], plate: { front: 0.48, rear: 0.64 }, rim: { radius: 0.22, spokes: 6, color: 0x9da2a8 },
+    interior: { dash: 'retro', color: 0x232427, seat: 0x3c3e44, trim: 0x2b2c30, seats: 'sport', wheel: 'four', shifter: 'manual' },
+    fenders: [0.025, 0.035],
+    graphics: [
+      // 細長方形頭燈（外側琥珀方向燈）、中間小格柵、下方大進氣口
+      ...lamp('front', rect(0.4, 0.58, 0.86, 0.68), 'lens', { round: 0.012, inset: 0.01 }),
+      { on: 'front', pts: rect(0.78, 0.592, 0.85, 0.668), mat: 'amber', round: 0.006, out: 0.011 },
+      { on: 'front', pts: rect(-0.36, 0.58, 0.36, 0.66), mat: 'black', round: 0.01, mirror: false },
+      ...slats('front', 0.34, 0.585, 0.655, 4, 'gloss', 0.008),
+      { on: 'front', pts: rect(-0.58, 0.22, 0.58, 0.42), mat: 'black', round: 0.03, mirror: false },
+      { on: 'front', pts: rect(-0.55, 0.24, 0.55, 0.4), mat: 'grille', round: 0.025, out: 0.008, mirror: false },
+      // 黑色尾飾板與四顆圓尾燈
+      { on: 'rear', pts: rect(-0.86, 0.76, 0.86, 0.9), mat: 'gloss', round: 0.02, mirror: false },
+      ...round('rear', 0.55, 0.83, 0.058, 'tail', { core: 'tail', out: 0.006 }),
+      ...round('rear', 0.75, 0.83, 0.058, 'tail', { core: 'tail', out: 0.006 }),
+      { on: 'rear', pts: rect(0.36, 0.8, 0.44, 0.86), mat: 'reverse', round: 0.01, out: 0.008 },
+    ],
+    exhausts: [-0.55], plate: { front: 0.32, rear: 0.64 }, rim: { radius: 0.22, spokes: 6, color: 0x9da2a8 },
   },
 } satisfies CarSpec as CarSpec;

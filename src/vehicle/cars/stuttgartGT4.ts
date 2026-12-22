@@ -1,3 +1,4 @@
+import { ellipse, lamp, rect } from './parts';
 import type { CarSpec } from './types';
 
 /** 中置自然進氣水平對臥六缸：最平衡的一台 */
@@ -45,7 +46,7 @@ export default {
     { id: 'black', label: '黑', upper: 0x131416, lower: 0x131416, metalness: 0.4 },
   ],
   shape: {
-    front: 2.18, rear: -2.28, corner: 0.38, halfWidth: 0.9, taperFront: 0.08, taperRear: 0.05, flare: [0.02, 0.035], arch: 0.41, bow: [0.22, 0.1], smooth: true,
+    front: 2.18, rear: -2.28, corner: 0.38, halfWidth: 0.9, taperFront: 0.08, taperRear: 0.05, flare: [0.02, 0.035], arch: 0.432, bow: [0.22, 0.1], smooth: true,
     belt: [[-2.28, 0.94], [-2.05, 1.0], [-1.3, 1.0], [-0.4, 0.92], [0.6, 0.84], [1.4, 0.76], [1.9, 0.66], [2.18, 0.56]],
     roof: [[-1.32, 1.0], [-0.95, 1.18], [-0.6, 1.255], [-0.25, 1.27], [0.0, 1.24], [0.15, 1.2], [0.6, 0.84]],
     cabin: [0.74, 0.54], cowl: 0.6, roofFront: 0.15, roofRear: -0.95, hatchEnd: -1.32, split: 0.45, tuck: [0.06, 0.1], sill: 0.15, hoodCrown: 0.05,
@@ -56,6 +57,19 @@ export default {
     mouths: [{ y: [0.16, 0.36], w: 0.72, mesh: true }],
     tail: { style: 'bar', y: [0.84, 0.9], x: [0.1, 0.86] },
     wing: { style: 'high', y: 1.24, z: -2.05, w: 1.6 },
+    interior: { dash: 'race', color: 0x121214, seat: 0x1b1b1e, trim: 0xb3161b, seats: 'bucket', wheel: 'three', shifter: 'manual' },
+    fenders: [0.08, 0.06],
+    graphics: [
+      { on: 'hood', pts: ellipse(0.58, 1.84, 0.12, 0.16), mat: 'gloss', out: 0.004 },
+      { on: 'hood', pts: ellipse(0.58, 1.84, 0.105, 0.145), mat: 'lens', out: 0.01 },
+      ...[[0.53, 1.79], [0.63, 1.79], [0.53, 1.89], [0.63, 1.89]].map(([x, z]) => ({ on: 'hood' as const, pts: ellipse(x, z, 0.02, 0.028), mat: 'drl' as const, out: 0.014 })),
+      { on: 'front', pts: rect(-0.3, 0.17, 0.3, 0.36), round: 0.04, mat: 'black', mirror: false },
+      { on: 'front', pts: [[0.42, 0.17], [0.8, 0.17], [0.9, 0.38], [0.46, 0.38]], round: 0.04, mat: 'grille' },
+      { on: 'front', pts: rect(-0.88, 0.15, 0.88, 0.17), mat: 'carbon', out: 0.03, mirror: false },
+      { on: 'rear', pts: rect(-0.86, 0.85, 0.86, 0.865), mat: 'tail', out: 0.008, mirror: false },
+      ...lamp('rear', [[0.52, 0.82], [0.9, 0.82], [1.0, 0.89], [0.9, 0.91], [0.54, 0.9]], 'tail', { round: 0.015 }),
+      { on: 'rear', pts: rect(-0.66, 0.16, 0.66, 0.3), mat: 'carbon', round: 0.03, mirror: false },
+    ],
     splitter: true, skirts: true,
     exhausts: [-0.1, 0.1], plate: { front: 0.3, rear: 0.62 }, rim: { radius: 0.25, spokes: 10, color: 0x2a2c30 },
   },

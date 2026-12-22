@@ -139,3 +139,49 @@ export function sampleDtm(tiles, x, y) {
   }
   return NaN;
 }
+
+/**
+ * 大範圍用：GeoTIFF 只在需要時讀 10 km × 10 km 的區塊（最多快取 cache 塊），全島 DTM 不必整個載入記憶體。
+ * 先 await ensure(box)，之後 sample(x, y) 就是同步的。不是 GeoTIFF 時退回 loadDtm。
+ */
+export async function openDtm(dir, cache = 48) {
+  const files = fs.existsSync(dir) ? fs.readdirSync(dir, { recursive: true }) : [];
+  const tif = files.find((f) => /\.tiff?$/i.test(f));
+  if (!tif) {
+    let tiles = [];
+    return {
+      async ensure(box) {
+        tiles = await loadDtm(dir, box);
+      },
+      sample: (x, y) => sampleDtm(tiles, x, y),
+    };
+  }
+  const BLOCK = 10000;
+  const file = path.join(dir, tif);
+  const blocks = new Map();
+  const key = (i, j) => `${i},${j}`;
+  return {
+    async ensure(box) {
+      for (let j = Math.floor(box.y0 / BLOCK); j <= Math.floor(box.y1 / BLOCK); j++)
+        for (let i = Math.floor(box.x0 / BLOCK); i <= Math.floor(box.x1 / BLOCK); i++) {
+          const k = key(i, j);
+          if (blocks.has(k)) {
+            // 移到最後：最近用過
+            const t = blocks.get(k);
+            blocks.delete(k);
+            blocks.set(k, t);
+            continue;
+          }
+          // 每塊多讀 60 m，相鄰兩塊交界處也能雙線性取樣
+          const t = await readTiff(file, { x0: i * BLOCK - 60, x1: (i + 1) * BLOCK + 60, y0: j * BLOCK - 60, y1: (j + 1) * BLOCK + 60 });
+          blocks.set(k, t);
+          while (blocks.size > cache) blocks.delete(blocks.keys().next().value);
+        }
+    },
+    sample(x, y) {
+      const t = blocks.get(key(Math.floor(x / BLOCK), Math.floor(y / BLOCK)));
+      if (!t) throw new Error(`DTM 區塊 (${x.toFixed(0)}, ${y.toFixed(0)}) 還沒讀入`);
+      return sampleDtm([t], x, y);
+    },
+  };
+}

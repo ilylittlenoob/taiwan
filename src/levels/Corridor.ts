@@ -1,7 +1,8 @@
 import { clamp, lerp, smoothstep } from '../core/math';
-import { ROAD, type RoadPath } from './RoadPath';
+import { type RoadPath } from './RoadPath';
 import type { EdgePlan, Side } from './roadside';
 import type { TerrainField } from './TerrainField';
+import { roofTop, TUNNEL } from './tunnelShape';
 import type { LevelFixes } from './types';
 
 /** 路緣坡面最遠到離中心線幾公尺 */
@@ -32,6 +33,7 @@ export class Corridor {
   private readonly ds: number;
   /** 掃描修正：加深切削的里程範圍 */
   private readonly cuts: [number, number][];
+  private readonly above: number;
 
   constructor(
     readonly road: RoadPath,
@@ -39,6 +41,7 @@ export class Corridor {
     readonly edges: Record<Side, EdgePlan>,
     fixes?: LevelFixes,
   ) {
+    this.above = roofTop(road.w) + TUNNEL.cover;
     this.cuts = (fixes?.cuts ?? []).map((c) => [c.s - c.length / 2 - 10, c.s + c.length / 2 + 10]);
     this.ds = road.length / road.segments;
     road.samples.forEach((p, i) => {
@@ -75,10 +78,10 @@ export class Corridor {
       const dz = q.z - p.z;
       const out = dx * nx + dz * nz;
       const along = Math.abs(dx * p.fx + dz * p.fz);
-      if (out <= 0 || along > out * 0.7 + ROAD.edge) continue;
+      if (out <= 0 || along > out * 0.7 + this.road.w.edge) continue;
       reach = Math.min(reach, out / 2);
     }
-    reach = Math.max(ROAD.edge + 0.6, reach);
+    reach = Math.max(this.road.w.edge + 0.6, reach);
     this.reach[side][i] = reach;
     this.open[side][i] = reach >= VERGE_MAX - 0.01 ? 1 : 0;
   }
@@ -102,8 +105,16 @@ export class Corridor {
 
   /** 路緣頂端（駁坎頂或路肩）的高度 */
   edgeTop(side: Side, i: number): number {
+    if (this.field.tunnel[i]) return this.cover(i);
     const wall = this.edges[side].kinds[i] === 'wall' ? this.edges[side].wall[i] : 0;
-    return this.road.point(i, side * ROAD.edge)[1] + wall - 0.03;
+    return this.road.point(i, side * this.road.w.edge)[1] + wall - 0.03;
+  }
+
+  /** 隧道上方覆土頂面的高度（拱頂加覆土） */
+  cover(i: number): number {
+    const p = this.road.at(i);
+    // 山比較高時跟著山，至少蓋過拱頂
+    return Math.max(p.y + this.above, this.field.sample(p.x, p.z).height);
   }
 
   /** 離中心線 off（帶正負號）處，只考慮這一段路時的整地高度 */
@@ -112,10 +123,17 @@ export class Corridor {
     const b = this.road.at(i + 1);
     const side: Side = off > 0 ? 1 : -1;
     const dist = Math.abs(off);
-    if (dist <= ROAD.edge) return lerp(a.y, b.y, t) + lerp(a.bank, b.bank, t) * off - CUT_BELOW;
+    // 高架橋：底下是原本的地形，只有比橋面高的地方才切掉
+    if (this.field.deck[i] || this.field.deck[Math.min(i + 1, this.field.deck.length - 1)]) {
+      const surface = lerp(a.y, b.y, t) + lerp(a.bank, b.bank, t) * clamp(off, -this.road.w.edge, this.road.w.edge) - CUT_BELOW;
+      if (natural < surface) return natural;
+    }
+    // 隧道：上方與兩側是蓋住隧道的山，離開洞身後以 1:1 降回原地形
+    if (this.field.tunnel[i]) return Math.max(natural, lerp(a.y, b.y, t) + this.above - Math.max(0, dist - this.road.w.edge - 2));
+    if (dist <= this.road.w.edge) return lerp(a.y, b.y, t) + lerp(a.bank, b.bank, t) * off - CUT_BELOW;
     const top = lerp(this.edgeTop(side, i), this.edgeTop(side, Math.min(i + 1, this.road.samples.length - 1)), t);
     const wall = this.edges[side].kinds[i] === 'wall';
-    const shoulder = wall ? ROAD.rail + 0.6 : ROAD.edge + 0.9;
+    const shoulder = wall ? this.road.w.rail + 0.6 : this.road.w.edge + 0.9;
     const d = Math.max(0, dist - shoulder);
     let target = natural >= top ? smin(natural, top + d * CUT_SLOPE, 1.2) : smax(natural, top - d * FILL_SLOPE, 1.2);
     // 掃描修正的路段：路肩外 4 m 內不高過路緣
@@ -136,8 +154,8 @@ export class Corridor {
     for (const leg of this.legs(x, z)) {
       // 道路盡頭以外：用到端點的直線距離，坡面繞過端點
       const off = Math.sign(leg.off || 1) * leg.dist;
-      if (leg.dist <= ROAD.edge + 0.3) return this.legHeight(leg.i, leg.t, off, natural);
-      const w = 1 / (leg.dist - ROAD.edge) ** 3;
+      if (leg.dist <= this.road.w.edge + 0.3) return this.legHeight(leg.i, leg.t, off, natural);
+      const w = 1 / (leg.dist - this.road.w.edge) ** 3;
       sum += w * this.legHeight(leg.i, leg.t, off, natural);
       weight += w;
     }
@@ -194,14 +212,41 @@ export class Corridor {
   /** 路緣坡面的斷面（由內而外），頂點高度就是 height()。最外側離中心線 reach 公尺。 */
   section(side: Side, i: number): [number, number, number][] {
     const reach = this.reach[side][i];
-    const first = this.road.point(i, side * (ROAD.edge - 0.02));
+    const first = this.road.point(i, side * (this.road.w.edge - 0.02));
     first[1] = this.edgeTop(side, i);
+    // 高架橋：沒有路緣坡面，整條斷面收在橋邊
+    if (this.field.deck[i]) return COLUMNS.map(() => [...first] as [number, number, number]);
+    const inner = this.inner(i);
+    if (inner < this.road.w.edge) {
+      // 隧道中段：坡面從中心線開始，兩側在拱頂上方接起來
+      const p = this.road.point(i, 0);
+      first[0] = p[0];
+      first[2] = p[2];
+    }
     return COLUMNS.map((c, k) => {
       if (k === 0) return first;
-      const off = ROAD.edge + (reach - ROAD.edge) * c;
+      const off = inner + (reach - inner) * c;
       const [x, , z] = this.road.point(i, side * off);
       return [x, this.height(x, z), z];
     });
+  }
+
+  /** 畫面上路緣坡面在取樣點 i、離中心線 off 公尺處的高度（斷面頂點之間線性內插，和網格一致） */
+  vergeHeight(side: Side, i: number, off: number): number {
+    const pts = this.section(side, i);
+    const reach = this.reach[side][i];
+    const e = this.inner(i);
+    const at = (k: number) => (k === 0 ? e - 0.02 : e + (reach - e) * COLUMNS[k]);
+    if (off <= at(0)) return pts[0][1];
+    for (let k = 1; k < pts.length; k++)
+      if (off <= at(k)) return lerp(pts[k - 1][1], pts[k][1], (off - at(k - 1)) / (at(k) - at(k - 1)));
+    return pts[pts.length - 1][1];
+  }
+
+  /** 斷面從哪裡開始：一般是路面外緣；隧道中段（洞口那一排以外）從中心線開始 */
+  private inner(i: number): number {
+    const t = this.field.tunnel;
+    return t[i] && t[i - 1] && t[i + 1] ? 0 : this.road.w.edge;
   }
 
   /** 斷面上離中心線 off 公尺的位置（GrassBlades 用） */
@@ -224,7 +269,9 @@ export class Corridor {
       if (leg.beyond > 0.5) continue;
       const side: Side = leg.off > 0 ? 1 : -1;
       const reach = this.reach[side][leg.i];
-      const hard = this.cut(this.road.at(leg.i).s) ? HARD + 6 : HARD;
+      // 高架橋底下的地形不壓低
+      if (this.field.deck[leg.i] && final < Math.min(this.road.at(leg.i).y, this.road.at(leg.i + 1).y) - 2) continue;
+      const hard = this.cut(this.road.at(leg.i).s) ? this.road.w.edge + 11 : this.road.w.edge + 5;
       if (leg.dist >= Math.max(reach, hard)) continue;
       const road = Math.min(this.road.at(leg.i).y, this.road.at(leg.i + 1).y);
       lowered = Math.min(lowered, Math.min(final, road, this.edgeTop(side, leg.i)) - 1.6);
@@ -238,7 +285,7 @@ export class Corridor {
 const binKey = (i: number, j: number) => (i + 32768) * 65536 + (j + 32768);
 
 /** 離中心線這個距離內的地形網格頂點一律壓到路面底下（路寬 + 一格網格的對角線） */
-const HARD = ROAD.edge + 5;
+
 
 interface Leg {
   i: number;

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { clamp, lerp, smoothstep } from '../core/math';
-import { groundOf, type CarSpec, type Shape } from './cars';
+import { groundOf, type CarSpec, type Interior, type Shape } from './cars';
 import { dialTexture, dropletNormal, sidewallTexture, textTexture, treadNormal } from './textures';
 
 /**
@@ -134,8 +134,17 @@ function surfaces(car: CarSpec) {
   };
   const edgeX = (z: number) => planX(z, -tuck(beltY(z)));
   /** 拱度在車頭車尾邊緣收平，才能和側面接起來 */
+  /** 葉子板隆起：離中心 45% 以外拱起，到側面上緣收回 0；靠近擋風玻璃、後窗前收平 */
+  const fender = (x: number, z: number) => {
+    if (!s.fenders) return 0;
+    const k = clamp((Math.abs(x) / Math.max(0.1, edgeX(z)) - 0.45) / 0.55, 0, 1);
+    const across = Math.sin(Math.PI * k) ** 0.8;
+    const fz = s.fenders[0] * smoothstep(s.cowl, s.cowl + 0.45, z) * smoothstep(s.front - 0.02, s.front - 0.4, z);
+    const rz = s.fenders[1] * smoothstep(s.hatchEnd, s.hatchEnd - 0.35, z) * smoothstep(s.rear + 0.02, s.rear + 0.35, z);
+    return across * (z > 0 ? fz : rz);
+  };
   const deckY = (x: number, z: number, crown = s.hoodCrown) =>
-    beltY(z) + crown * smoothstep(s.front - 0.03, s.front - 0.45, z) * smoothstep(s.rear + 0.03, s.rear + 0.3, z) * (1 - clamp(Math.abs(x) / Math.max(0.1, edgeX(z)), 0, 1) ** 4);
+    beltY(z) + crown * smoothstep(s.front - 0.03, s.front - 0.45, z) * smoothstep(s.rear + 0.03, s.rear + 0.3, z) * (1 - clamp(Math.abs(x) / Math.max(0.1, edgeX(z)), 0, 1) ** 4) + fender(x, z);
   return { axle, wheelY, beltY, roofY, cabinX, widthAt, tuck, planX, bow, sillY, edgeX, deckY };
 }
 type Surfaces = ReturnType<typeof surfaces>;
@@ -261,11 +270,14 @@ function materials() {
     tail: std('tail_light', { color: 0x7c0a0a, emissive: 0xff0402, emissiveIntensity: 0.25, roughness: 0.25 }),
     reverse: std('reverse_light', { color: 0xdddddd, emissive: 0xffffff, emissiveIntensity: 0, roughness: 0.3 }),
     lens: std('headlight_lens', { color: 0xe8eef0, emissive: 0xfff0d2, emissiveIntensity: 0, roughness: 0.12, metalness: 0.3 }),
+    drl: std('drl', { color: 0xf4f6ff, emissive: 0xeef2ff, emissiveIntensity: 1.6, roughness: 0.2 }),
+    grille: std('grille', { color: 0x1e2022, roughness: 0.5, metalness: 0.4 }),
+    carbon: std('carbon', { color: 0x16171a, roughness: 0.28, metalness: 0.2 }),
   };
 }
 
 /** 只有坐進車內才看得到的零件 */
-export const CABIN_PARTS = new Set(['gauge_face', 'gauge_ring', 'needle', 'needle_hub', 'vent', 'unit_screen', 'unit_frame', 'knob', 'console', 'headliner']);
+export const CABIN_PARTS = new Set(['gauge_face', 'gauge_ring', 'needle', 'needle_hub', 'vent', 'unit_screen', 'unit_frame', 'knob', 'console', 'headliner', 'switch', 'pedal', 'visor', 'speaker', 'glovebox', 'paddle', 'shift_plate', 'door_trim', 'door_pull', 'mirror_inner', 'mirror_inner_glass', 'mirror_inner_stem', 'steering_mark', 'seat_slot', 'headrest_post', 'interior_strip', 'binnacle', 'steering_column']);
 /** 貼近看才分得出來的外部零件，畫質較低時不畫 */
 export const FINE_PARTS = new Set(['tyre_text', 'brake_hat', 'caliper', 'antenna']);
 
@@ -404,7 +416,7 @@ export function buildCar(car: CarSpec): THREE.Group {
   const bumperMat = bumper.black ? m.black : m.upper;
   add('front_bumper', moulding(...bumper.front, bumper.depth, across(1, 9)), bumperMat);
   add('front_lip', moulding(s.sill - 0.01, s.sill + (s.splitter ? 0.022 : 0.03), bumper.depth + (s.splitter ? 0.055 : -0.012), across(1, 9), 0.008), m.black);
-  for (const o of s.mouths) {
+  for (const o of s.graphics ? [] : s.mouths) {
     const overlap = o.y[0] < bumper.front[1] && o.y[1] > bumper.front[0];
     const out = (overlap ? bumper.depth : 0) + 0.004;
     const c = (o.y[0] + o.y[1]) / 2;
@@ -451,7 +463,7 @@ export function buildCar(car: CarSpec): THREE.Group {
       hinge.add(line);
     }
     for (const k of [-1, 1]) mount(add('indicator', new THREE.BoxGeometry(0.17, 0.05, 0.02), m.amber), 1, k * s.halfWidth * 0.66, bumper.front[0] - (s.smooth ? -0.06 : 0.045), s.smooth ? bumper.depth : 0.004);
-  } else if (s.lamps) {
+  } else if (s.lamps && !s.graphics) {
     const { x, y } = s.lamps;
     const r = Math.min(0.058, (y[1] - y[0]) * 0.42);
     for (const k of [-1, 1]) {
@@ -469,11 +481,12 @@ export function buildCar(car: CarSpec): THREE.Group {
   add('rear_bumper', moulding(...bumper.rear, bumper.depth, across(-1, 9)), bumperMat);
   const t = s.tail;
   const ty = (t.y[0] + t.y[1]) / 2;
-  if (t.style === 'bar') {
+  if (s.graphics) buildGraphics(s, m, loop, f, add);
+  else if (t.style === 'bar') {
     add('tail_frame', moulding(t.y[0] - 0.015, t.y[1] + 0.015, 0.006, across(-1, t.x[1] + 0.03), 0.003), m.black);
     if (t.x[0] === 0) add('tail_lamp', moulding(...t.y, 0.03, across(-1, t.x[1]), 0.004), m.tail);
   }
-  for (const k of [-1, 1]) {
+  for (const k of s.graphics ? [] : [-1, 1]) {
     if (t.style === 'rounds') {
       add('tail_frame', moulding(t.y[0] - 0.012, t.y[1] + 0.012, 0.008, stern(t.x[0] - 0.03, t.x[1], k), 0.004), m.gloss);
       const r = (t.y[1] - t.y[0]) / 2;
@@ -591,12 +604,35 @@ export function buildCar(car: CarSpec): THREE.Group {
   }
 
   const beltAt = beltY(cowl);
+  // 後照鏡：從車門上緣（A 柱底）伸出，鏡面朝後
+  const mirror = s.mirror ?? { z: cowl - 0.2, style: s.smooth ? 'aero' : 'classic' };
   for (const k of [-1, 1]) {
-    const mx = s.halfWidth + 0.055;
-    const mz = cowl - 0.24;
-    box('mirror', [0.17, 0.095, 0.07], [k * mx, beltAt + 0.075, mz], s.smooth ? m.upper : m.black);
-    box('mirror_stem', [0.13, 0.03, 0.05], [k * (mx - 0.1), beltAt + 0.03, mz + 0.01], m.black);
-    box('mirror_glass', [0.145, 0.072, 0.004], [k * mx, beltAt + 0.075, mz - 0.037], m.chrome);
+    const mz = mirror.z;
+    const by = beltY(mz);
+    const side = planX(mz) + tuck(by);
+    const reach = mirror.style === 'stalk' ? 0.17 : 0.13;
+    const my = by + (mirror.y ?? 0.085);
+    const g = new THREE.Group();
+    g.position.set(k * (side + reach), my, mz);
+    g.rotation.y = k * -0.08; // 略朝向駕駛
+    body.add(g);
+    const shell = mirror.style === 'classic' ? m.black : m.upper;
+    if (mirror.style === 'classic') {
+      add('mirror', new RoundedBoxGeometry(0.16, 0.095, 0.07, 2, 0.015), shell, g);
+      add('mirror_stem', new THREE.BoxGeometry(reach - 0.06, 0.035, 0.06).translate((-k * (reach - 0.02)) / 2 - k * 0.02, -0.035, 0.005), m.black, g);
+    } else {
+      // 水滴形外殼：前面圓、後面平
+      add('mirror', new THREE.SphereGeometry(1, 24, 14, 0, Math.PI * 2, 0, Math.PI / 2).rotateX(Math.PI / 2).scale(0.09, 0.052, 0.07).translate(0, 0, -0.022), shell, g);
+      add('mirror', new THREE.CylinderGeometry(1, 1, 0.012, 24).rotateX(Math.PI / 2).scale(0.09, 0.052, 1).translate(0, 0, -0.028), m.black, g);
+      if (mirror.style === 'stalk')
+        for (const dz of [-0.01, 0.025]) add('mirror_stem', new THREE.CylinderGeometry(0.008, 0.01, reach - 0.04, 8).rotateZ(Math.PI / 2).translate((-k * (reach - 0.04)) / 2 - k * 0.03, -0.035, dz), m.black, g);
+      else {
+        // 車門上的三角底座與短支臂
+        add('mirror_stem', new RoundedBoxGeometry(reach - 0.04, 0.03, 0.07, 2, 0.012).translate((-k * (reach - 0.04)) / 2 - k * 0.025, -0.04, 0.01), shell, g);
+        add('mirror_base', new THREE.BoxGeometry(0.02, 0.06, 0.16).translate(-k * (reach - 0.005), -0.07, 0.02), m.black, g);
+      }
+    }
+    add('mirror_glass', new THREE.PlaneGeometry(0.15, 0.08).rotateY(Math.PI).translate(0, 0, mirror.style === 'classic' ? -0.036 : -0.035), m.chrome, g);
   }
 
   // 雨刷：軸心在玻璃下緣，繞玻璃的法線擺動
@@ -619,7 +655,7 @@ export function buildCar(car: CarSpec): THREE.Group {
       return [(u * 2 - 1) * (cabinX(y) - 0.012), y, z];
     }), m.dark);
 
-  buildInterior(car, m, body, add, box, beltAt, beltY);
+  buildInterior(car, m, body, add, box, beltAt, beltY, roofY, cabinX);
   buildWheels(car, m, root, add);
 
   root.traverse((o) => {
@@ -667,22 +703,71 @@ function buildWing(s: Shape, m: Mats, f: Surfaces, add: Add, box: Box): THREE.Gr
   return g;
 }
 
-function buildInterior(car: CarSpec, m: Mats, body: THREE.Group, add: Add, box: Box, beltAt: number, beltY: (z: number) => number): void {
+/** 沒有指定內裝時依年代推測 */
+function interiorOf(car: CarSpec): Interior {
+  if (car.shape.interior) return car.shape.interior;
+  const retro = !car.shape.smooth || !!car.shape.popup;
+  return { dash: retro ? 'retro' : 'modern', color: 0x1b1c1f, seat: 0x3a3d45, trim: 0x2a2b2e, seats: retro ? 'cloth' : 'sport', wheel: retro ? 'four' : 'three', shifter: 'manual' };
+}
+
+function buildInterior(car: CarSpec, m: Mats, body: THREE.Group, add: Add, box: Box, beltAt: number, beltY: (z: number) => number, roofY: (z: number) => number, cabinX: (y: number) => number): void {
   const s = car.shape;
+  const style = interiorOf(car);
   const dy = beltAt - 0.875;
   const dz = s.cowl - 0.6;
   const half = s.cabin[0] - 0.02;
   const back = Math.max(s.open ? s.hatchEnd + 0.03 : s.hatchEnd, s.rear + s.corner + 0.12);
   const length = s.cowl - back;
+  // 內裝顏色
+  m.dark.color.setHex(style.color);
+  m.cloth.color.setHex(style.seat);
+  // 飾板：新車是金屬、跑車是碳纖維；trim 是點綴色（方向盤標記、座椅中間）
+  const accent = style.dash === 'race' ? m.carbon : Object.assign(new THREE.MeshStandardMaterial({ color: style.dash === 'modern' ? 0x5a5c60 : 0x2c2d30, roughness: 0.4, metalness: style.dash === 'modern' ? 0.7 : 0.1, side: THREE.DoubleSide }), { name: 'interior_trim' });
+  const highlight = Object.assign(new THREE.MeshStandardMaterial({ color: style.trim, roughness: 0.6, side: THREE.DoubleSide }), { name: 'interior_highlight' });
+  const soft = Object.assign(new THREE.MeshStandardMaterial({ color: new THREE.Color(style.color).multiplyScalar(1.25), roughness: 0.95, side: THREE.DoubleSide }), { name: 'interior_soft' });
+  const rbox = (name: string, size: P3, at: P3, mat: THREE.Material, r = 0.02, parent: THREE.Object3D = body) => {
+    const mesh = add(name, new RoundedBoxGeometry(size[0], size[1], size[2], 2, Math.min(r, Math.min(...size) / 2 - 0.001)), mat, parent);
+    mesh.position.set(...at);
+    return mesh;
+  };
+
   box('floor', [half * 1.95, 0.03, length], [0, 0.24, (s.cowl + back) / 2], m.dark);
   box('chassis', [0.94, 0.2, s.front - s.rear - 0.4], [0, 0.29, (s.front + s.rear) / 2], m.dark);
-  for (const k of [-1, 1]) box('door_card', [0.03, beltAt - 0.28, length], [k * half, (beltAt + 0.26) / 2, (s.cowl + back) / 2], m.dark);
   box('firewall', [half * 2, beltAt - 0.27, 0.03], [0, (beltAt + 0.23) / 2, s.cowl], m.dark);
   if (s.open) box('bulkhead', [half * 2, beltAt - 0.27, 0.03], [0, (beltAt + 0.23) / 2, back], m.dark);
   else box('cargo_floor', [half * 1.85, 0.03, 0.75], [0, 0.72 + dy, Math.min(back + 0.36, s.cowl - 1.6)], m.dark);
-  box('dashboard', [half * 1.94, 0.19, 0.3], [0, 0.78 + dy, 0.4 + dz], m.dark);
-  box('binnacle', [0.3, 0.02, 0.17], [0.36, 0.972 + dy, 0.31 + dz], m.dark);
-  box('binnacle', [0.3, 0.14, 0.02], [0.36, 0.905 + dy, 0.26 + dz], m.black);
+
+  // ── 儀表板：斷面由面向駕駛的下緣、上緣，往前接到擋風玻璃底 ──
+  const top = 0.885 + dy;
+  const section: P2[] =
+    style.dash === 'retro'
+      ? [[0.26, 0.66], [0.25, 0.8], [0.27, top - dy], [0.5, top - dy + 0.005], [0.62, top - dy]]
+      : [[0.3, 0.64], [0.25, 0.76], [0.26, 0.84], [0.32, top - dy], [0.5, top - dy + 0.01], [0.62, top - dy - 0.005]];
+  const dash = grid(24, section.length - 1, (u, v) => {
+    const x = (u * 2 - 1) * half * 0.985;
+    const [z, y] = section[Math.round(v * (section.length - 1))];
+    // 兩端往後收，貼到車門
+    const curl = style.dash === 'modern' ? 0.03 * Math.abs(u * 2 - 1) ** 3 : 0;
+    return [x, y + dy, z + dz - curl];
+  });
+  add('dashboard', dash, m.dark);
+  add('dashboard', grid(24, 1, (u, v) => [(u * 2 - 1) * half * 0.985, top - 0.004, lerp(0.62, s.cowl - dz + 0.02, v) + dz]), m.dark);
+  // 飾條：橫貫儀表板（新車是金屬或碳纖維，跑車是麂皮色）
+  if (style.dash !== 'retro')
+    add('interior_strip', grid(24, 1, (u, v) => [(u * 2 - 1) * half * 0.96, 0.775 + dy + v * 0.035, 0.252 + dz - v * 0.004]), accent);
+  // 手套箱縫
+  box('glovebox', [0.36, 0.004, 0.004], [-0.42, 0.7 + dy, 0.262 + dz], m.black);
+
+  // 儀表罩：新車圓弧、老車方形
+  if (style.dash === 'retro') {
+    box('binnacle', [0.34, 0.02, 0.17], [0.36, 0.98 + dy, 0.31 + dz], m.dark);
+    box('binnacle', [0.34, 0.15, 0.02], [0.36, 0.905 + dy, 0.26 + dz], m.black);
+    for (const k of [-1, 1]) box('binnacle', [0.02, 0.1, 0.12], [0.36 + k * 0.17, 0.93 + dy, 0.31 + dz], m.dark);
+  } else {
+    const hood = add('binnacle', new THREE.CylinderGeometry(0.13, 0.13, 0.17, 24, 1, true, -Math.PI / 2, Math.PI).rotateX(Math.PI / 2).rotateZ(Math.PI / 2).scale(1.25, 0.55, 1), m.dark);
+    hood.position.set(0.36, 0.9 + dy, 0.33 + dz);
+    box('binnacle', [0.3, 0.14, 0.02], [0.36, 0.905 + dy, 0.26 + dz], m.black);
+  }
   // 儀表：面向駕駛，指針由 CarVisual 轉動
   const cluster = new THREE.Group();
   cluster.position.set(0.36, 0.905 + dy, 0.244 + dz);
@@ -695,7 +780,7 @@ function buildInterior(car: CarSpec, m: Mats, body: THREE.Group, add: Add, box: 
   for (const d of dials) {
     const face = add('gauge_face', new THREE.CircleGeometry(0.054, 40), Object.assign(new THREE.MeshStandardMaterial({ map: d.map, emissive: 0xffffff, emissiveMap: d.map, emissiveIntensity: 0.35, roughness: 0.6 }), { name: 'gauge' }), cluster);
     face.position.set(d.x, 0, 0);
-    add('gauge_ring', new THREE.TorusGeometry(0.055, 0.003, 8, 40), m.gloss, cluster).position.set(d.x, 0, 0.002);
+    add('gauge_ring', new THREE.TorusGeometry(0.055, 0.003, 8, 40), style.dash === 'retro' ? m.gloss : m.chrome, cluster).position.set(d.x, 0, 0.002);
     const needle = new THREE.Group();
     needle.name = d.name;
     needle.position.set(d.x, 0, 0.004);
@@ -704,9 +789,25 @@ function buildInterior(car: CarSpec, m: Mats, body: THREE.Group, add: Add, box: 
     cluster.add(needle);
   }
   body.add(cluster);
-  // 中控台：出風口、音響與旋鈕
-  box('console', [0.26, 0.3, 0.2], [0, 0.6 + dy * 0.7, 0.32 + dz], m.dark);
-  for (const x of [-0.065, 0.065]) box('vent', [0.105, 0.045, 0.006], [x, 0.8 + dy, 0.247 + dz], m.black);
+
+  // ── 中控台：上段出風口與車機，下段斜面接到排檔通道 ──
+  const stack = grid(4, 6, (u, v) => {
+    const x = (u * 2 - 1) * 0.15;
+    const y = lerp(0.8, 0.5, v) + dy;
+    const z = lerp(0.25, 0.08, v * v) + dz;
+    return [x, y, z];
+  });
+  add('console', stack, m.dark);
+  box('console', [0.3, 0.3, 0.2], [0, 0.6 + dy * 0.7, 0.36 + dz], m.dark);
+  // 出風口：老車長方、新車與跑車圓形
+  const vents: [number, number][] = [[-0.075, 0.8], [0.075, 0.8], [-0.62 * (half / 0.7), 0.81], [0.66 * (half / 0.7), 0.81]];
+  for (const [x, y] of vents) {
+    if (style.dash === 'retro') box('vent', [0.1, 0.045, 0.006], [x, y + dy, 0.252 + dz], m.black);
+    else {
+      add('vent', new THREE.TorusGeometry(0.03, 0.006, 8, 20), accent).position.set(x, y + dy, 0.249 + dz);
+      add('vent', new THREE.CircleGeometry(0.03, 20).rotateY(Math.PI), m.black).position.set(x, y + dy, 0.252 + dz);
+    }
+  }
   // 車機：懸浮式螢幕，略微轉向駕駛座。畫面由 CarVisual.setScreen 接上；
   // 位置要讓 16:9 車內視角看得到整個螢幕、又不和方向盤重疊（網址影片會貼在上面，畫在方向盤前面）
   const unit = new THREE.Group();
@@ -715,32 +816,143 @@ function buildInterior(car: CarSpec, m: Mats, body: THREE.Group, add: Add, box: 
   add('unit_frame', new RoundedBoxGeometry(0.262, 0.158, 0.012, 3, 0.005), m.gloss, unit).position.z = -0.0075;
   add('unit_screen', new THREE.PlaneGeometry(0.25, 0.1465), Object.assign(new THREE.MeshStandardMaterial({ color: 0x050607, emissive: 0xffffff, emissiveIntensity: 0, roughness: 0.25 }), { name: 'unit_screen' }), unit);
   body.add(unit);
-  for (const x of [-0.07, 0, 0.07]) add('knob', new THREE.CylinderGeometry(0.015, 0.017, 0.018, 16).rotateX(Math.PI / 2).translate(x, 0.64 + dy, 0.212 + dz), m.black);
-  for (const [x, w] of [[-0.62, 0.1], [0.66, 0.08]]) box('vent', [w, 0.05, 0.006], [x * (half / 0.7), 0.81 + dy, 0.247 + dz], m.black);
+  // 空調旋鈕與按鍵
+  for (const x of [-0.08, 0, 0.08]) add('knob', new THREE.CylinderGeometry(0.016, 0.018, 0.02, 16).rotateX(Math.PI / 2).translate(x, 0.66 + dy, 0.205 + dz), style.dash === 'retro' ? m.black : accent);
+  for (let i = 0; i < 6; i++) box('switch', [0.03, 0.012, 0.01], [-0.1 + i * 0.04, 0.715 + dy, 0.225 + dz], m.black);
+  // 排檔通道：從中控台延伸到兩座椅之間，扶手箱在後面
+  rbox('tunnel', [0.24, 0.18, 0.62], [0, 0.4 + dy * 0.5, -0.12 + dz], m.dark, 0.04);
+  rbox('armrest', [0.2, 0.09, 0.26], [0, 0.53 + dy * 0.5, -0.36 + dz], soft, 0.035);
+  if (style.shifter === 'manual') {
+    add('shift_boot', new THREE.ConeGeometry(0.05, 0.08, 16, 1, true).translate(0, 0.53 + dy * 0.5, 0.05 + dz), soft);
+    box('shifter', [0.016, 0.16, 0.016], [0, 0.6 + dy * 0.5, 0.05 + dz], m.chrome);
+    add('shift_knob', new THREE.SphereGeometry(0.028, 16, 12).translate(0, 0.69 + dy * 0.5, 0.05 + dz), style.dash === 'race' ? accent : m.gloss);
+    // 手煞車
+    const lever = rbox('handbrake', [0.035, 0.03, 0.24], [0.07, 0.52 + dy * 0.5, -0.12 + dz], m.black, 0.012);
+    lever.rotation.x = -0.25;
+  } else {
+    rbox('shifter', [0.06, 0.07, 0.11], [0, 0.52 + dy * 0.5, 0.0 + dz], m.gloss, 0.02);
+    box('shift_plate', [0.11, 0.004, 0.16], [0, 0.49 + dy * 0.5, 0.0 + dz], accent);
+  }
+
+  // ── 車門內板：扶手、拉把、喇叭 ──
+  for (const k of [-1, 1]) {
+    box('door_card', [0.03, beltAt - 0.28, length], [k * half, (beltAt + 0.26) / 2, (s.cowl + back) / 2], m.dark);
+    const z0 = s.cowl - 0.15;
+    const zl = Math.min(1.05, s.cowl - back - 0.1);
+    rbox('door_trim', [0.05, 0.05, zl * 0.6], [k * (half - 0.03), beltAt - 0.17, z0 - zl * 0.45], soft, 0.02);
+    rbox('door_trim', [0.02, 0.04, zl * 0.85], [k * (half - 0.018), beltAt - 0.05, z0 - zl * 0.45], style.dash === 'retro' ? m.dark : accent, 0.01);
+    box('door_pull', [0.012, 0.025, 0.1], [k * (half - 0.03), beltAt - 0.1, z0 - 0.15], m.chrome);
+    add('speaker', new THREE.CircleGeometry(0.065, 20).rotateY((k * -Math.PI) / 2), m.black).position.set(k * (half - 0.017), 0.42 + dy * 0.5, z0 - 0.2);
+  }
+
+  // ── 座椅 ──
   const seatY = 0.42 + dy * 0.6;
   for (const k of [-1, 1]) {
-    box('seat_base', [0.46, 0.14, 0.5], [k * 0.35, seatY, -0.18 + dz], m.cloth);
-    const rest = box('seat_back', [0.46, 0.56, 0.13], [0, 0.28, 0], m.cloth);
-    rest.position.set(k * 0.35, seatY + 0.04, -0.42 + dz);
-    rest.rotation.x = -0.3;
-    const head = box('headrest', [0.24, 0.15, 0.09], [0, 0.66, 0], m.cloth);
-    head.position.copy(rest.position);
-    head.rotation.x = -0.3;
+    const seat = new THREE.Group();
+    seat.position.set(k * 0.35, seatY, -0.18 + dz);
+    body.add(seat);
+    const bucket = style.seats === 'bucket';
+    const bolster = style.seats === 'cloth' ? 0.03 : bucket ? 0.09 : 0.06;
+    rbox('seat_base', [0.48, 0.12, 0.5], [0, 0, 0], m.cloth, 0.04, seat);
+    for (const side of [-1, 1]) rbox('seat_bolster', [0.07, 0.06 + bolster, 0.46], [side * 0.21, 0.04 + bolster / 2, 0], m.cloth, 0.03, seat);
+    const rest = new THREE.Group();
+    rest.position.set(0, 0.04, -0.24);
+    rest.rotation.x = -0.28;
+    seat.add(rest);
+    rbox('seat_back', [0.48, 0.6, 0.12], [0, 0.3, 0], m.cloth, 0.04, rest);
+    for (const side of [-1, 1]) {
+      const b = rbox('seat_bolster', [0.08, 0.42, 0.08 + bolster], [side * 0.21, 0.24, 0.02 + bolster / 2], m.cloth, 0.03, rest);
+      b.rotation.y = side * -0.18;
+    }
+    if (bucket) {
+      // 一體式頭枕與安全帶孔
+      rbox('seat_back', [0.36, 0.22, 0.12], [0, 0.68, 0], m.cloth, 0.05, rest);
+      for (const side of [-1, 1]) box('seat_slot', [0.05, 0.1, 0.13], [side * 0.08, 0.66, 0], m.black, rest);
+    } else {
+      rbox('headrest', [0.26, 0.17, 0.1], [0, 0.72, 0.01], m.cloth, 0.04, rest);
+      for (const side of [-1, 1]) box('headrest_post', [0.012, 0.08, 0.012], [side * 0.07, 0.62, 0.01], m.chrome, rest);
+    }
+    // 座椅中間的分色布面
+    if (style.seats !== 'cloth') add('seat_insert', new THREE.PlaneGeometry(0.26, 0.4).translate(0, 0.3, 0.061), highlight, rest);
   }
-  if (!s.open) box('rear_seat', [1.1, 0.34, 0.14], [0, Math.min(0.6 + dy, beltY(-1) - 0.2), Math.max(s.roofRear - 0.12, s.cowl - 1.66)], m.cloth);
-  box('shifter', [0.02, 0.16, 0.02], [0, 0.52, 0.08 + dz], m.chrome);
-  // 台灣為左駕，駕駛座在 +X 側
+  if (!s.open) {
+    const rz = Math.max(s.roofRear - 0.12, s.cowl - 1.66);
+    const ry = Math.min(0.6 + dy, beltY(-1) - 0.2);
+    if (style.cage) box('rear_shelf', [1.2, 0.03, 0.4], [0, 0.45 + dy * 0.5, rz], m.carbon);
+    else {
+      rbox('rear_seat', [1.1, 0.4, 0.14], [0, ry, rz], m.cloth, 0.04);
+      rbox('rear_seat', [1.1, 0.1, 0.38], [0, ry - 0.2, rz + 0.22], m.cloth, 0.04);
+    }
+  }
+  // 踏板
+  const pedals = style.shifter === 'manual' ? [0.24, 0.36, 0.46] : [0.32, 0.45];
+  pedals.forEach((x, i) => box('pedal', [i === pedals.length - 1 ? 0.05 : 0.06, 0.09, 0.012], [x, 0.36 + dy * 0.4, 0.5 + dz], m.chrome));
+
+  // ── 方向盤（台灣為左駕，駕駛座在 +X 側）──
   const column = new THREE.Group();
   column.position.set(0.36, 0.84 + dy, 0.16 + dz);
   column.rotation.x = 0.42;
   const wheel = new THREE.Group();
   wheel.name = 'steering_wheel';
-  add('steering_rim', new THREE.TorusGeometry(0.175, 0.014, 10, 36), m.black, wheel);
-  for (const a of [0, Math.PI, -Math.PI / 2])
-    add('steering_spoke', new THREE.BoxGeometry(0.16, 0.028, 0.01).translate(0.085, 0, 0).rotateZ(a), m.gloss, wheel);
-  add('steering_hub', new THREE.CylinderGeometry(0.035, 0.035, 0.03, 18).rotateX(Math.PI / 2), m.black, wheel);
+  const R = 0.175;
+  if (style.wheel === 'flat') {
+    // 平底賽車方向盤：上 3/4 是圓弧，底部拉直
+    const path = new THREE.CurvePath<THREE.Vector3>();
+    const pts: THREE.Vector3[] = [];
+    for (let i = 0; i <= 40; i++) {
+      const a = -Math.PI / 2 + 0.75 + (i / 40) * (Math.PI * 2 - 1.5);
+      pts.push(new THREE.Vector3(Math.cos(a) * R, Math.max(Math.sin(a) * R, -R * 0.78), 0));
+    }
+    pts.push(pts[0].clone());
+    path.add(new THREE.CatmullRomCurve3(pts, false));
+    add('steering_rim', new THREE.TubeGeometry(path.curves[0], 80, 0.015, 10, false), m.black, wheel);
+  } else add('steering_rim', new THREE.TorusGeometry(R, style.dash === 'retro' ? 0.013 : 0.016, 10, 40), m.black, wheel);
+  // 十二點鐘方向的標記（跑車）
+  if (style.dash !== 'retro') add('steering_mark', new THREE.TorusGeometry(R, 0.0165, 10, 4, 0.1).rotateZ(Math.PI / 2 - 0.05), highlight, wheel);
+  const spokes = style.wheel === 'four' ? [Math.PI / 4, (3 * Math.PI) / 4, -Math.PI / 4, (-3 * Math.PI) / 4] : [0, Math.PI, -Math.PI / 2];
+  for (const a of spokes) add('steering_spoke', new THREE.BoxGeometry(0.15, 0.03, 0.012).translate(0.09, 0, 0).rotateZ(a), style.dash === 'retro' ? m.gloss : accent, wheel);
+  if (style.dash === 'retro') add('steering_hub', new THREE.CylinderGeometry(0.045, 0.045, 0.03, 18).rotateX(Math.PI / 2), m.black, wheel);
+  else rbox('steering_hub', [0.12, 0.09, 0.05], [0, -0.005, -0.01], m.black, 0.025, wheel);
+  // 換檔撥片
+  if (style.shifter === 'auto' || style.dash === 'race')
+    for (const k of [-1, 1]) box('paddle', [0.05, 0.09, 0.006], [k * 0.12, 0.03, 0.035], m.carbon, wheel);
   column.add(wheel);
+  rbox('steering_column', [0.07, 0.07, 0.24], [0, 0, 0.13], m.dark, 0.03, column);
   body.add(column);
+
+  // ── 車頂：遮陽板、車內後視鏡、防滾籠 ──
+  if (!s.open) {
+    const zv = s.roofFront - 0.12;
+    const yv = roofY(zv) - 0.04;
+    for (const k of [-1, 1]) {
+      const visor = rbox('visor', [0.36, 0.012, 0.16], [k * 0.33, yv, zv - 0.05], soft, 0.006);
+      visor.rotation.x = 0.12;
+    }
+    const zm = s.roofFront - 0.06;
+    rbox('mirror_inner', [0.24, 0.06, 0.025], [0, roofY(zm) - 0.1, zm - 0.02], m.black, 0.012);
+    box('mirror_inner_glass', [0.22, 0.045, 0.003], [0, roofY(zm) - 0.1, zm - 0.034], m.chrome);
+    box('mirror_inner_stem', [0.02, 0.06, 0.02], [0, roofY(zm) - 0.05, zm - 0.01], m.black);
+  }
+  if (style.cage && !s.open) {
+    // 主環在座椅後方，兩條斜撐接到後輪拱
+    const tube = (a: THREE.Vector3, b: THREE.Vector3) => {
+      const len = a.distanceTo(b);
+      const mesh = add('roll_cage', new THREE.CylinderGeometry(0.02, 0.02, len, 10), accent);
+      mesh.position.copy(a).add(b).multiplyScalar(0.5);
+      mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+    };
+    const zc = -0.62 + dz;
+    const yTop = roofY(zc) - 0.06;
+    const xw = cabinX(yTop) - 0.06;
+    const xb = half - 0.05;
+    const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+    for (const k of [-1, 1]) {
+      tube(V(k * xb, 0.3, zc), V(k * xw, yTop, zc));
+      tube(V(k * xw, yTop, zc), V(k * xb * 0.9, 0.35, zc - 0.7));
+    }
+    tube(V(-xw, yTop, zc), V(xw, yTop, zc));
+    tube(V(-xb, 0.3, zc), V(xw, yTop, zc));
+  }
 }
 
 function buildWheels(car: CarSpec, m: Mats, root: THREE.Group, add: Add): void {
@@ -799,5 +1011,150 @@ function buildWheels(car: CarSpec, m: Mats, root: THREE.Group, add: Add): void {
     }
     node.add(inner);
     root.add(node);
+  }
+}
+
+/** 多邊形轉角改成圓角（二次曲線取樣） */
+function rounded(pts: P2[], r: number): P2[] {
+  if (r <= 0) return pts;
+  const out: P2[] = [];
+  const n = pts.length;
+  for (let i = 0; i < n; i++) {
+    const p = pts[i];
+    const a = pts[(i - 1 + n) % n];
+    const b = pts[(i + 1) % n];
+    const la = Math.hypot(a[0] - p[0], a[1] - p[1]);
+    const lb = Math.hypot(b[0] - p[0], b[1] - p[1]);
+    const ra = Math.min(r, la * 0.45) / la;
+    const rb = Math.min(r, lb * 0.45) / lb;
+    const s: P2 = [p[0] + (a[0] - p[0]) * ra, p[1] + (a[1] - p[1]) * ra];
+    const e: P2 = [p[0] + (b[0] - p[0]) * rb, p[1] + (b[1] - p[1]) * rb];
+    for (let k = 0; k <= 5; k++) {
+      const t = k / 5;
+      out.push([(1 - t) ** 2 * s[0] + 2 * (1 - t) * t * p[0] + t * t * e[0], (1 - t) ** 2 * s[1] + 2 * (1 - t) * t * p[1] + t * t * e[1]]);
+    }
+  }
+  return out;
+}
+
+/** 平面多邊形三角化後細分（邊長 < max），再用 map 貼到曲面上 */
+function wrapPolygon(pts: P2[], map: (a: number, b: number) => P3, max = 0.03): THREE.BufferGeometry {
+  const contour = pts.map(([a, b]) => new THREE.Vector2(a, b));
+  if (THREE.ShapeUtils.isClockWise(contour)) contour.reverse();
+  const tris = THREE.ShapeUtils.triangulateShape(contour, []);
+  const verts: P2[] = [];
+  const keys = new Map<string, number>();
+  const vert = (p: P2) => {
+    const key = `${p[0].toFixed(5)},${p[1].toFixed(5)}`;
+    let i = keys.get(key);
+    if (i === undefined) {
+      i = verts.length;
+      keys.set(key, i);
+      verts.push(p);
+    }
+    return i;
+  };
+  const idx: number[] = [];
+  const split = (a: P2, b: P2, c: P2, depth: number) => {
+    const len = Math.max(Math.hypot(a[0] - b[0], a[1] - b[1]), Math.hypot(b[0] - c[0], b[1] - c[1]), Math.hypot(c[0] - a[0], c[1] - a[1]));
+    if (len < max || depth > 6) {
+      idx.push(vert(a), vert(b), vert(c));
+      return;
+    }
+    const mid = (p: P2, q: P2): P2 => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+    const [ab, bc, ca] = [mid(a, b), mid(b, c), mid(c, a)];
+    split(a, ab, ca, depth + 1);
+    split(ab, b, bc, depth + 1);
+    split(ca, bc, c, depth + 1);
+    split(ab, bc, ca, depth + 1);
+  };
+  const v2 = contour.map((v): P2 => [v.x, v.y]);
+  for (const [a, b, c] of tris) split(v2[a], v2[b], v2[c], 0);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(verts.flatMap(([a, b]) => map(a, b)), 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(verts.flat(), 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+/** 車頭、車尾的展開圖：u（從中央沿輪廓的距離，正為 +X 側）→ 輪廓上的點 */
+function chart(loop: RimPoint[], end: 1 | -1): (u: number) => RimPoint {
+  const total = loop[loop.length - 1].s + Math.hypot(loop[0].x - loop[loop.length - 1].x, loop[0].z - loop[loop.length - 1].z);
+  let centre = 0;
+  if (end > 0) {
+    let best = Infinity;
+    loop.forEach((p) => {
+      if (p.z0 > 0 && Math.abs(p.x) + (p.z0 > 0 ? 0 : 9) < best) {
+        best = Math.abs(p.x);
+        centre = p.s;
+      }
+    });
+  }
+  // 依 u 排序的點
+  const pts = loop
+    .map((p) => {
+      let d = p.s - centre;
+      if (d > total / 2) d -= total;
+      if (d < -total / 2) d += total;
+      return { u: end > 0 ? -d : d, p };
+    })
+    .filter((q) => Math.abs(q.u) < total * 0.35)
+    .sort((a, b) => a.u - b.u);
+  return (u) => {
+    let lo = 0;
+    let hi = pts.length - 1;
+    if (u <= pts[0].u) return pts[0].p;
+    if (u >= pts[hi].u) return pts[hi].p;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (pts[mid].u < u) lo = mid;
+      else hi = mid;
+    }
+    const a = pts[lo];
+    const b = pts[hi];
+    const t = (u - a.u) / Math.max(1e-6, b.u - a.u);
+    const nx = lerp(a.p.nx, b.p.nx, t);
+    const nz = lerp(a.p.nz, b.p.nz, t);
+    const l = Math.hypot(nx, nz) || 1;
+    return { x: lerp(a.p.x, b.p.x, t), z: lerp(a.p.z, b.p.z, t), z0: lerp(a.p.z0, b.p.z0, t), nx: nx / l, nz: nz / l, s: 0 };
+  };
+}
+
+/** 依 Shape.graphics 畫出燈、水箱罩、進氣口等 */
+function buildGraphics(s: Shape, m: Mats, loop: RimPoint[], f: Surfaces, add: Add): void {
+  const front = chart(loop, 1);
+  const rear = chart(loop, -1);
+  const mats: Record<string, THREE.Material> = {
+    lens: m.lens, tail: m.tail, reverse: m.reverse, amber: m.amber, drl: m.drl, black: m.black, gloss: m.gloss,
+    chrome: m.chrome, paint: m.upper, grille: m.grille, carbon: m.carbon,
+  };
+  const NAMES: Record<string, string> = { lens: 'headlight_lens', tail: 'tail_lamp', reverse: 'reverse_lamp', amber: 'indicator', drl: 'drl' };
+  for (const g of s.graphics ?? []) {
+    const out = g.out ?? 0.004;
+    let pts: P2[] = g.pts ?? [];
+    if (g.circle) {
+      const [cu, cy, r] = g.circle;
+      pts = Array.from({ length: 32 }, (_, i): P2 => [cu + Math.cos((i / 32) * Math.PI * 2) * r, cy + Math.sin((i / 32) * Math.PI * 2) * r]);
+    }
+    pts = rounded(pts, g.round ?? 0);
+    const copies = g.mirror === false ? [1] : [1, -1];
+    for (const k of copies) {
+      const local = pts.map(([a, b]): P2 => [a * k, b]);
+      let map: (a: number, b: number) => P3;
+      if (g.on === 'front' || g.on === 'rear') {
+        const at = g.on === 'front' ? front : rear;
+        const bump = g.on === 'front' ? s.bumper.front : s.bumper.rear;
+        map = (u, y) => {
+          const p = at(u);
+          // 保險桿凸出的範圍要多推出去
+          const extra = y > bump[0] && y < bump[1] ? s.bumper.depth : 0;
+          const off = f.tuck(y) + out + extra;
+          return [p.x + p.nx * off, Math.min(y, f.beltY(p.z0) - 0.004), p.z + p.nz * off];
+        };
+      } else map = (x, z) => [x, f.deckY(x, z) + out, f.bow(x, z)];
+      const mesh = add(NAMES[g.mat] ?? `graphic_${g.mat}`, wrapPolygon(local, map), mats[g.mat]);
+      mesh.renderOrder = 1;
+    }
   }
 }

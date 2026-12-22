@@ -207,6 +207,13 @@ export class VehicleSim {
     this.sync();
   }
 
+  /** 整台車平移（浮動原點換座標時用），速度與姿態不變 */
+  shift(dx: number, dy: number, dz: number): void {
+    const t = this.body.translation();
+    this.body.setTranslation({ x: t.x + dx, y: t.y + dy, z: t.z + dz }, false);
+    this.sync();
+  }
+
   get rpm(): number {
     return this.power.rpm;
   }

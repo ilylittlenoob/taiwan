@@ -5,8 +5,8 @@ import type { Quality } from '../core/quality';
 import { weathered } from '../env/atmosphere';
 import { ribbon, tint, type Vec3 } from './geometry';
 import { panel } from './Props';
-import { ROAD, type RoadPath } from './RoadPath';
-import type { LevelDefinition } from './types';
+import { type RoadPath, type Span } from './RoadPath';
+import type { LevelDefinition, Lot } from './types';
 
 export interface Landmarks {
   root: THREE.Group;
@@ -16,6 +16,24 @@ export interface Landmarks {
 const paint = (geo: THREE.BufferGeometry, c: number) => tint(geo.index ? geo.toNonIndexed() : geo, c);
 const box = (w: number, h: number, d: number, x: number, y: number, z: number, c: number) => paint(new THREE.BoxGeometry(w, h, d).translate(x, y, z), c);
 const merge = (parts: THREE.BufferGeometry[]) => mergeGeometries(parts)!;
+
+/** 停車場的地面（畫面與碰撞共用）：沿路從路緣到 depth 公尺，比路緣高 7 cm。span 以外的部分不建。 */
+export function lotSurfaces(road: RoadPath, lots: Lot[], span: Span = road.all): THREE.BufferGeometry[] {
+  const out: THREE.BufferGeometry[] = [];
+  for (const lot of lots) {
+    const c = road.nearestS(lot.s);
+    const half = Math.round(lot.length / 4);
+    const from = Math.max(0, c - half, span.from);
+    const to = Math.min(road.segments, c + half, span.to);
+    if (to <= from) continue;
+    const at = (i: number, d: number): Vec3 => {
+      const [x, , z] = road.point(i, lot.side * (road.w.edge + d));
+      return [x, road.point(i, lot.side * road.w.edge)[1] + 0.07, z];
+    };
+    out.push(ribbon(road, (i) => (lot.side > 0 ? [at(i, -0.02), at(i, lot.depth)] : [at(i, lot.depth), at(i, -0.02)]), from, to));
+  }
+  return out;
+}
 
 /** 停車場、建築、石碑、登山口、遊客、機車、單車騎士與施工路段。全是佈景，沒有碰撞。 */
 export function buildLandmarks(def: LevelDefinition, road: RoadPath, q: Quality): Landmarks {
@@ -37,15 +55,12 @@ export function buildLandmarks(def: LevelDefinition, road: RoadPath, q: Quality)
     const c = road.nearestS(lot.s);
     const half = Math.round(lot.length / 4);
     const [from, to] = [Math.max(0, c - half), Math.min(road.segments, c + half)];
-    const inner = ROAD.edge - 0.02;
     /** 沿路 i、離路緣 d 公尺的點 */
     const at = (i: number, d: number, lift = 0): Vec3 => {
-      const [x, , z] = road.point(i, lot.side * (ROAD.edge + d));
-      return [x, road.point(i, lot.side * ROAD.edge)[1] + 0.02 + lift, z];
+      const [x, , z] = road.point(i, lot.side * (road.w.edge + d));
+      return [x, road.point(i, lot.side * road.w.edge)[1] + 0.02 + lift, z];
     };
-    const strip = (a: number, b: number, lift: number) =>
-      ribbon(road, (i) => (lot.side > 0 ? [at(i, a, lift), at(i, b, lift)] : [at(i, b, lift), at(i, a, lift)]), from, to);
-    mesh(strip(inner - ROAD.edge, lot.depth, 0.05), asphalt).castShadow = false;
+    mesh(lotSurfaces(road, [lot])[0], asphalt).castShadow = false;
 
     /** 面向道路的角度 */
     const facing = (i: number) => {
@@ -103,6 +118,60 @@ export function buildLandmarks(def: LevelDefinition, road: RoadPath, q: Quality)
         model,
       );
       place(c + 4, lot.depth + 3);
+    } else if (lot.kind === 'service') {
+      // 國道服務區：後方的餐飲大樓、出口端的加油站、入口的站名牌
+      const hall = new THREE.Group();
+      mesh(
+        merge([
+          box(46, 0.6, 16, 0, 0.3, 0, 0x8a857a),
+          box(44, 6, 14, 0, 3.6, 0, 0xe4e0d6),
+          // 玻璃立面與遮陽板
+          box(40, 3.4, 0.1, 0, 2.6, 7.05, 0x30434e),
+          box(46, 0.4, 3.2, 0, 5.2, 8.4, 0xb8b2a6),
+          box(46, 0.8, 15, 0, 7, 0, 0x5e6e64),
+          ...[-18, -6, 6, 18].map((x) => box(0.4, 4.6, 0.4, x, 2.9, 9.8, 0xb8b2a6)),
+        ]),
+        solid,
+        hall,
+      );
+      const title = panel(16, 2, (g, w, h) => {
+        g.fillStyle = '#0d6b3a';
+        g.fillRect(0, 0, w, h);
+        g.fillStyle = '#fff';
+        g.font = '700 46px "Noto Sans TC","Microsoft JhengHei",sans-serif';
+        g.fillText(lot.name, w / 2, h / 2 + 3);
+      });
+      title.position.set(0, 6.4, 7.2);
+      hall.add(title);
+      hall.position.set(...at(c, lot.depth - 9, 0.05));
+      hall.rotation.y = facing(c);
+      root.add(hall);
+      // 加油站：雨棚、四座加油機
+      const fuel = new THREE.Group();
+      const pumps = [-7.5, -2.5, 2.5, 7.5].flatMap((x) => [box(1, 1.8, 0.6, x, 1, 0, 0xd8dcdc), box(1.02, 0.5, 0.62, x, 1.7, 0, 0x1a5fa8), box(1.6, 0.2, 2.6, x, 0.1, 0, 0x9a968c)]);
+      mesh(
+        merge([
+          box(22, 1, 11, 0, 5.8, 0, 0xf2f2ee),
+          box(22.2, 0.5, 11.2, 0, 5.2, 0, 0x1a5fa8),
+          ...[-9, 9].flatMap((x) => [-3.5, 3.5].map((z) => box(0.5, 5.2, 0.5, x, 2.6, z, 0xd8d8d2))),
+          ...pumps,
+        ]),
+        solid,
+        fuel,
+      );
+      const fuelSign = panel(6, 1.2, (g, w, h) => {
+        g.fillStyle = '#1a5fa8';
+        g.fillRect(0, 0, w, h);
+        g.fillStyle = '#fff';
+        g.font = '700 70px "Noto Sans TC","Microsoft JhengHei",sans-serif';
+        g.fillText('加油站', w / 2, h / 2 + 3);
+      });
+      fuelSign.position.set(0, 5.8, 5.65);
+      fuel.add(fuelSign);
+      const fi = Math.min(road.segments - 2, c + Math.round(half * 0.62));
+      fuel.position.set(...at(fi, 22, 0.05));
+      fuel.rotation.y = facing(fi);
+      root.add(fuel);
     } else {
       // 武嶺石碑
       const stone = new THREE.DodecahedronGeometry(1, 1).scale(1.25, 1.7, 0.42);

@@ -1,3 +1,4 @@
+import { lamp, rect } from './parts';
 import type { CarSpec } from './types';
 
 /** 短軸距後驅雙門：最好甩的一台 */
@@ -59,7 +60,23 @@ export default {
     mouths: [{ y: [0.42, 0.64], w: 0.42, mesh: true }, { y: [0.16, 0.34], w: 0.74, mesh: true }],
     tail: { style: 'blocks', y: [0.82, 0.94], x: [0.45, 0.9] },
     wing: { style: 'lip', y: 1.04, z: -2.17, w: 1.4 },
+    interior: { dash: 'modern', color: 0x141416, seat: 0x1d1e22, trim: 0x1f4f9e, seats: 'sport', wheel: 'three', shifter: 'manual' },
+    fenders: [0.04, 0.045],
+    graphics: [
+      // 橫向無框的方正雙腎格柵、方正頭燈、直立進氣口
+      { on: 'front', pts: rect(0.03, 0.44, 0.32, 0.63), mat: 'grille', round: 0.03 },
+      ...[0.5, 0.56].map((y) => ({ on: 'front' as const, pts: rect(0.04, y, 0.31, y + 0.012), mat: 'gloss' as const, out: 0.008 })),
+      ...lamp('front', [[0.42, 0.66], [0.88, 0.66], [1.04, 0.73], [1.0, 0.79], [0.46, 0.76]], 'lens', { round: 0.02, inset: 0.01 }),
+      { on: 'front', pts: [[0.48, 0.7], [0.86, 0.7], [0.86, 0.712], [0.48, 0.712]], mat: 'drl', out: 0.012 },
+      { on: 'front', pts: rect(0.56, 0.2, 0.78, 0.48), round: 0.03, mat: 'black' },
+      { on: 'front', pts: rect(-0.42, 0.2, 0.42, 0.36), round: 0.03, mat: 'black', mirror: false },
+      { on: 'front', pts: rect(-0.9, 0.16, 0.9, 0.19), mat: 'carbon', out: 0.022, mirror: false },
+      // 方塊尾燈
+      ...lamp('rear', [[0.46, 0.83], [0.94, 0.83], [1.06, 0.95], [0.48, 0.96]], 'tail', { round: 0.015 }),
+      { on: 'rear', pts: rect(0.52, 0.86, 0.68, 0.88), mat: 'reverse', out: 0.01 },
+      { on: 'rear', pts: rect(-0.72, 0.18, 0.72, 0.3), mat: 'carbon', round: 0.02, mirror: false },
+    ],
     splitter: true, skirts: true,
-    exhausts: [-0.62, -0.48, 0.48, 0.62], plate: { front: 0.3, rear: 0.7 }, rim: { radius: 0.25, spokes: 5, color: 0x9a9ea4 },
+    exhausts: [-0.62, -0.48, 0.48, 0.62], plate: { front: 0.28, rear: 0.7 }, rim: { radius: 0.25, spokes: 5, color: 0x9a9ea4 },
   },
 } satisfies CarSpec as CarSpec;

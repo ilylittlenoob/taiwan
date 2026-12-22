@@ -1,5 +1,6 @@
 import { ISSUE_NAMES, type Issue, type ScanResult } from './scan';
 import type { DriveRun } from './drive';
+import { kmAt } from '../types';
 
 /** 掃描報告：給人看的 HTML 與給程式比較的 JSON。純字串，Node 與瀏覽器都能用。 */
 
@@ -11,9 +12,9 @@ export interface ScanReport extends ScanResult {
 }
 
 /** 里程標示，例如「台14甲 24.3K」 */
-export function kmLabel(r: Pick<ScanResult, 'route' | 'kmStart'>, s: number): string {
+export function kmLabel(r: Pick<ScanResult, 'route' | 'kmStart' | 'kms'>, s: number): string {
   if (r.kmStart === undefined) return `${(s / 1000).toFixed(2)} km`;
-  return `${r.route ?? ''} ${(r.kmStart + s / 1000).toFixed(1)}K`.trim();
+  return `${r.route ?? ''} ${kmAt(r, s).toFixed(1)}K`.trim();
 }
 
 /** 用來比較兩次掃描的鍵：同類型、同一個 10 m 區段視為同一個問題 */

@@ -1,3 +1,4 @@
+import { lamp, rect, slats } from './parts';
 import type { CarSpec } from './types';
 
 /** 80 年代長車頭 GT */
@@ -44,7 +45,7 @@ export default {
     { id: 'silver', label: '灰銀', upper: 0x8f9499, lower: 0x55595e, metalness: 0.7 },
   ],
   shape: {
-    front: 2.3, rear: -2.3, corner: 0.2, halfWidth: 0.865, taperFront: 0.05, taperRear: 0.04, flare: [0.012, 0.018], arch: 0.38, bow: [0.08, 0.05], smooth: false,
+    front: 2.3, rear: -2.3, corner: 0.2, halfWidth: 0.865, taperFront: 0.05, taperRear: 0.04, flare: [0.012, 0.018], arch: 0.402, bow: [0.08, 0.05], smooth: false,
     belt: [[-2.3, 0.9], [-1.95, 0.94], [-0.8, 0.93], [0.5, 0.9], [1.3, 0.83], [2.0, 0.71], [2.3, 0.63]],
     roof: [[-1.92, 0.94], [-1.0, 1.255], [-0.8, 1.295], [-0.45, 1.31], [-0.2, 1.3], [-0.05, 1.265], [0.5, 0.9]],
     cabin: [0.755, 0.585], cowl: 0.5, roofFront: -0.05, roofRear: -1.0, hatchEnd: -1.92, split: 0.46, tuck: [0.05, 0.055], sill: 0.17, hoodCrown: 0.022,
@@ -55,6 +56,20 @@ export default {
     mouths: [{ y: [0.52, 0.565], w: 0.45, mesh: true }, { y: [0.24, 0.35], w: 0.48 }],
     tail: { style: 'bar', y: [0.66, 0.82], x: [0.2, 0.76] },
     wing: { style: 'lip', y: 1.03, z: -2.16, w: 1.4 },
+    interior: { dash: 'retro', color: 0x2a2620, seat: 0x5a5046, trim: 0x3a342c, seats: 'cloth', wheel: 'four', shifter: 'manual' },
+    fenders: [0.01, 0.01],
+    graphics: [
+      { on: 'front', pts: rect(-0.46, 0.518, 0.46, 0.565), mat: 'black', mirror: false },
+      ...slats('front', 0.44, 0.522, 0.56, 3, 'gloss', 0.007),
+      { on: 'front', pts: rect(-0.48, 0.32, 0.48, 0.42), mat: 'black', round: 0.02, mirror: false },
+      ...lamp('front', rect(0.56, 0.36, 0.8, 0.44), 'amber', { inset: 0.008 }),
+      ...lamp('front', rect(0.86, 0.54, 1.06, 0.6), 'amber', { inset: 0.008 }),
+      // 全寬尾燈，橫向飾條
+      { on: 'rear', pts: rect(-0.82, 0.65, 0.82, 0.83), mat: 'gloss', mirror: false },
+      { on: 'rear', pts: rect(0.36, 0.67, 0.8, 0.81), mat: 'tail', out: 0.008 },
+      { on: 'rear', pts: rect(0.22, 0.67, 0.34, 0.81), mat: 'reverse', out: 0.008 },
+      ...[0.7, 0.74, 0.78].map((y) => ({ on: 'rear' as const, pts: rect(0.36, y, 0.8, y + 0.006), mat: 'black' as const, out: 0.011 })),
+    ],
     skirts: true,
     exhausts: [-0.5], plate: { front: 0.42, rear: 0.58 }, rim: { radius: 0.21, spokes: 5, color: 0xc2c6ca },
   },

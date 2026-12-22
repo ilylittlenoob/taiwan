@@ -1,11 +1,13 @@
 import { clamp, fbm, lerp, smoothstep } from '../core/math';
-import { ROAD, type RoadPath } from './RoadPath';
+import { type RoadPath } from './RoadPath';
 import type { LevelDefinition } from './types';
+import { roofTop, TUNNEL } from './tunnelShape';
 
 /** 道路兩側由路邊坡面負責的範圍；更遠才交給地形網格 */
 export const VERGE_OUTER = 16;
 const CORRIDOR = 11.5;
 const BIN = 80;
+const COARSE = 500;
 
 export interface Ground {
   height: number;
@@ -22,21 +24,36 @@ export interface Ground {
 export class TerrainField {
   private readonly picked: { x: number; z: number; residual: number; index: number }[];
   private readonly bins = new Map<string, number[]>();
+  /** 500 m 的粗格：建細格時只看附近的粗格，長路線也很快 */
+  private readonly coarse = new Map<string, number[]>();
   private readonly macro: (x: number, z: number) => number;
   private readonly blend: [number, number];
   private readonly rough: number;
   private readonly lots;
+  /** 每個取樣點是否在高架橋上（橋面離原地形 3 m 以上）：底下不整地、立橋墩 */
+  readonly deck: Uint8Array;
+  /** 每個取樣點是否在隧道裡（[起, 訖] 里程之間） */
+  readonly tunnel: Uint8Array;
 
   constructor(
     private readonly road: RoadPath,
-    def: Pick<LevelDefinition, 'macro' | 'terrain' | 'lots'>,
+    def: Pick<LevelDefinition, 'macro' | 'terrain' | 'lots' | 'motorway' | 'tunnels'>,
   ) {
     const macro = (this.macro = def.macro!);
+    this.deck = elevated(road, def, macro);
+    this.tunnel = inTunnels(road, def.tunnels);
+    // 隧道上方至少留拱頂加覆土的高度，但不把山削低到路面
+    const above = roofTop(road.w) + TUNNEL.cover;
     this.blend = def.terrain?.blend ?? [150, 500];
     this.rough = def.terrain?.rough ?? 26;
+    // 高架橋底下保留原本地形，不往上墊到路面
     this.picked = road.samples.flatMap((p, index) =>
-      index % 2 ? [] : [{ x: p.x, z: p.z, residual: p.y - macro(p.x, p.z), index }],
+      index % 2 ? [] : [{ x: p.x, z: p.z, residual: this.deck[index] ? Math.min(0, p.y - macro(p.x, p.z)) : this.tunnel[index] ? Math.max(0, p.y + above - macro(p.x, p.z)) : p.y - macro(p.x, p.z), index }],
     );
+    this.picked.forEach((p, k) => {
+      const key = `${Math.floor(p.x / COARSE)},${Math.floor(p.z / COARSE)}`;
+      (this.coarse.get(key) ?? this.coarse.set(key, []).get(key)!).push(k);
+    });
     this.lots = (def.lots ?? []).map((l) => ({ ...l, center: Math.round((l.s / road.length) * road.segments) }));
   }
 
@@ -86,13 +103,13 @@ export class TerrainField {
   private lotAt(x: number, z: number, near: number, distance: number): { y: number; k: number } | null {
     for (const l of this.lots) {
       const half = l.length / 4; // 取樣點間隔 2 m
-      if (Math.abs(near - l.center) > half + 14 || distance > ROAD.edge + l.depth + 14) continue;
+      if (Math.abs(near - l.center) > half + 14 || distance > this.road.w.edge + l.depth + 14) continue;
       const q = this.road.nearest(x, z, near);
       const off = q.offset * l.side;
       if (off < 0) continue;
-      const out = Math.max((Math.abs(q.index - l.center) - half) * 2, off - (ROAD.edge + l.depth));
+      const out = Math.max((Math.abs(q.index - l.center) - half) * 2, off - (this.road.w.edge + l.depth));
       const k = 1 - smoothstep(1.5, 16, Math.max(0, out));
-      if (k > 0) return { y: this.road.point(q.index, l.side * ROAD.edge)[1] - 0.06, k };
+      if (k > 0) return { y: this.road.point(q.index, l.side * this.road.w.edge)[1] - 0.06, k };
     }
     return null;
   }
@@ -106,11 +123,51 @@ export class TerrainField {
     if (!list) {
       const [cx, cz] = [(i + 0.5) * BIN, (j + 0.5) * BIN];
       const r = this.blend[1] + BIN * 0.71;
-      list = this.picked.flatMap((p, k) => (Math.hypot(p.x - cx, p.z - cz) < r ? [k] : []));
+      list = [];
+      const reach = Math.ceil(r / COARSE);
+      const [ci, cj] = [Math.floor(cx / COARSE), Math.floor(cz / COARSE)];
+      for (let dj = -reach; dj <= reach; dj++)
+        for (let di = -reach; di <= reach; di++)
+          for (const k of this.coarse.get(`${ci + di},${cj + dj}`) ?? []) if (Math.hypot(this.picked[k].x - cx, this.picked[k].z - cz) < r) list.push(k);
+      list.sort((a, b) => a - b);
       this.bins.set(key, list);
     }
     return list;
   }
+}
+
+/** 隧道裡的取樣點 */
+function inTunnels(road: RoadPath, tunnels: [number, number][] = []): Uint8Array {
+  const out = new Uint8Array(road.samples.length);
+  for (const [a, b] of tunnels) out.fill(1, road.nearestS(a), road.nearestS(b) + 1);
+  return out;
+}
+
+/** 國道的橋梁裡，橋面離原地形 3 m 以上的取樣點（前後各多算 6 點，橋台處也不填土） */
+function elevated(road: RoadPath, def: Pick<LevelDefinition, 'motorway'>, macro: (x: number, z: number) => number): Uint8Array {
+  const n = road.samples.length;
+  const out = new Uint8Array(n);
+  const bridges = def.motorway?.bridges;
+  if (!bridges?.length) return out;
+  const per = road.length / road.segments;
+  const raw = new Uint8Array(n);
+  for (const b of bridges)
+    for (let i = Math.max(0, Math.floor(b.from / per)); i <= Math.min(n - 1, Math.ceil(b.to / per)); i++) {
+      const p = road.samples[i];
+      if (p.y - macro(p.x, p.z) > 3) raw[i] = 1;
+    }
+  // 去掉零碎的短段（小於 30 m），再往外擴一點
+  for (let i = 0; i < n; ) {
+    if (!raw[i]) {
+      i++;
+      continue;
+    }
+    let j = i;
+    while (j < n && raw[j]) j++;
+    if ((j - i) * per >= 30) out.fill(1, Math.max(0, i - 6), Math.min(n, j + 6));
+    i = j;
+  }
+  return out;
 }
 
 /**

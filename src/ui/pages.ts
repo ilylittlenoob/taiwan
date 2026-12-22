@@ -7,6 +7,8 @@ import { steerCurve, applyDeadzone } from '../input/GamepadSource';
 import { lookCurve } from '../vehicle/lookMath';
 import { LEVELS, type LevelEntry } from '../levels/Level';
 import type { LevelMode } from '../levels/types';
+import { clock, loadSave, type RunPlan } from '../core/RouteTimer';
+import type { HighwayOptions, HighwaySave } from '../core/MotorwayTrip';
 import { carById } from '../vehicle/cars';
 import { COUNTER_LEVELS, ESC_MODES, type CounterLevel, type EscMode } from '../vehicle/VehicleSim';
 import { GROUPS, type Group } from '../audio/groups';
@@ -20,7 +22,7 @@ export interface GameActions {
   settings: GameSettings;
   input: InputManager;
   menu: Menu;
-  play(level: LevelEntry, mode: LevelMode): void;
+  play(level: LevelEntry, mode: LevelMode, run?: RunPlan): void;
   resume(): void;
   backToRoad(): void;
   restart(): void;
@@ -33,6 +35,15 @@ export interface GameActions {
   surroundNote(): string;
   /** 設定改變後套用並存檔 */
   apply(): void;
+  /** 暫停選單額外的項目（國道的服務區、地圖、拖吊） */
+  pauseExtra(): MenuItem[];
+  /** 國道：玩法選項、存檔、出發 */
+  highway: {
+    options: HighwayOptions;
+    setOptions(): void;
+    save(): HighwaySave | null;
+    start(route: string, mode: LevelMode, fromSave: boolean): void;
+  };
 }
 
 const ACTIONS: [PadAction, string][] = [
@@ -67,10 +78,47 @@ function levelPage(a: GameActions): MenuPage {
       confirm: () =>
         a.menu.push(() => ({
           title: l.name,
-          items: l.modes.map((m) => ({ label: m.name, hint: m.description, confirm: () => a.play(l, m) })),
+          items: l.modes.map((m) => ({ label: m.name, hint: m.description, confirm: () => (l.route ? a.menu.push(() => highwayPage(a, l.route!, m)) : l.stops ? a.menu.push(() => runPage(a, l, m)) : a.play(l, m)) })),
         })),
     })),
   };
+}
+
+/** 有檢查點的長路線：全程計時、單段挑戰、自由駕駛，或從上次存檔繼續 */
+/** 國道出發前：從起點、接續存檔、油量系統與守法模式 */
+function highwayPage(a: GameActions, route: string, m: LevelMode): MenuPage {
+  const h = a.highway;
+  const save = h.save();
+  const toggle = (key: keyof HighwayOptions, label: string, hint: string): MenuItem => ({
+    label, hint, value: () => (h.options[key] ? '開' : '關'),
+    change: () => { h.options[key] = !h.options[key]; h.setOptions(); },
+    confirm: () => { h.options[key] = !h.options[key]; h.setOptions(); },
+  });
+  return {
+    title: m.name,
+    items: [
+      { label: '出發', hint: route === 'n1s' ? '從台北交流道南下。開到高雄端會接上國3 北上，整圈約 770 km。' : '從大鵬灣端北上。開到汐止會接回國1 南下。', confirm: () => h.start(route, m, false) },
+      ...(save ? [{ label: `從${save.place}繼續`, hint: `${new Date(save.date).toLocaleString()} 的存檔，已開 ${(save.trip.distance / 1000).toFixed(0)} km`, confirm: () => h.start(save.route, m, true) }] : []),
+      toggle('fuel', '油量系統', '開：油箱 50 公升，要在服務區加油，沒油要叫拖吊。關：不會沒油。'),
+      toggle('traffic', '車流', '小客車、貨車、聯結車、客運。早晚尖峰車多，國1 湖口到新竹常塞車。'),
+      toggle('lawful', '守法模式', '安全分數 100 起算：超速、行駛路肩、擦撞、被測速照相拍到都會扣分。'),
+    ],
+  };
+}
+
+function runPage(a: GameActions, l: LevelEntry, m: LevelMode): MenuPage {
+  const stops = l.stops!;
+  const last = stops.length - 1;
+  const save = loadSave(l.id);
+  const items: MenuItem[] = [];
+  if (save && save.checkpoint < last)
+    items.push({ label: `從${stops[save.checkpoint]}繼續`, hint: `上次全程計時存在${stops[save.checkpoint]}，已用 ${clock(save.elapsed)}`, confirm: () => a.play(l, m, { from: save.checkpoint, to: last, free: false, elapsed: save.elapsed }) });
+  items.push(
+    { label: `全程計時：${stops[0]} → ${stops[last]}`, hint: '每過一個檢查點記錄分段時間並存檔', confirm: () => a.play(l, m, { from: 0, to: last, free: false }) },
+    ...stops.slice(0, -1).map((name, i) => ({ label: `單段：${name} → ${stops[i + 1]}`, hint: '從這個檢查點出發，到下一個檢查點', confirm: () => a.play(l, m, { from: i, to: i + 1, free: false }) })),
+    { label: '自由駕駛', hint: '不計時，從起點出發', confirm: () => a.play(l, m, { from: 0, to: last, free: true }) },
+  );
+  return { title: `${l.name}　${m.name}`, items };
 }
 
 export function pausePage(a: GameActions): MenuPage {
@@ -79,6 +127,7 @@ export function pausePage(a: GameActions): MenuPage {
     back: a.resume,
     items: [
       { label: '繼續', confirm: a.resume },
+      ...a.pauseExtra(),
       { label: '回到路上', hint: '放回目前位置的車道上', confirm: a.backToRoad },
       { label: '照片模式', hint: '自由移動鏡頭，調整景深、曝光與濾鏡', confirm: a.photo },
       { label: '從頭開始', confirm: a.restart },

@@ -78,6 +78,14 @@ export class ChaseCamera {
     this.shake = Math.max(this.shake, amount);
   }
 
+  /** 浮動原點換座標時整個鏡頭跟著平移，不重設跟隨的延遲 */
+  shift(dx: number, dy: number, dz: number): void {
+    this.camera.position.x += dx;
+    this.camera.position.y += dy;
+    this.camera.position.z += dz;
+    this.height += dy;
+  }
+
   snap(pos: Vector3, rot: Quaternion): void {
     this.yaw = yawOf(rot);
     this.height = pos.y;

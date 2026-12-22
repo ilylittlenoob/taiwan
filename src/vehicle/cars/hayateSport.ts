@@ -1,3 +1,4 @@
+import { lamp, rect, round } from './parts';
 import type { CarSpec } from './types';
 
 /** 前驅小型渦輪掀背車 */
@@ -43,7 +44,7 @@ export default {
     { id: 'blue', label: '海藍', upper: 0x123f94, lower: 0x123f94, metalness: 0.3 },
   ],
   shape: {
-    front: 1.93, rear: -1.93, corner: 0.25, halfWidth: 0.855, taperFront: 0.06, taperRear: 0.045, flare: [0.014, 0.02], arch: 0.37, bow: [0.16, 0.08], smooth: true,
+    front: 1.93, rear: -1.93, corner: 0.25, halfWidth: 0.855, taperFront: 0.06, taperRear: 0.045, flare: [0.014, 0.02], arch: 0.4, bow: [0.16, 0.08], smooth: true,
     belt: [[-1.93, 0.98], [-1.5, 1.0], [-0.6, 0.97], [0.3, 0.95], [0.78, 0.98], [1.3, 0.92], [1.7, 0.88], [1.93, 0.81]],
     roof: [[-1.77, 0.985], [-1.52, 1.38], [-1.3, 1.45], [-0.5, 1.5], [-0.1, 1.475], [0.06, 1.44], [0.78, 0.98]],
     cabin: [0.755, 0.61], cowl: 0.78, roofFront: 0.06, roofRear: -1.52, hatchEnd: -1.77, split: 0.5, tuck: [0.05, 0.07], sill: 0.18, hoodCrown: 0.035,
@@ -54,6 +55,21 @@ export default {
     mouths: [{ y: [0.3, 0.56], w: 0.5, mesh: true }, { y: [0.65, 0.69], w: 0.42 }],
     tail: { style: 'blocks', y: [0.72, 0.94], x: [0.58, 0.86] },
     wing: { style: 'lip', y: 1.405, z: -1.6, w: 1.1 },
+    interior: { dash: 'modern', color: 0x18191b, seat: 0x2b2c30, trim: 0xb5121b, seats: 'sport', wheel: 'three', shifter: 'manual' },
+    fenders: [0.012, 0.01],
+    graphics: [
+      // 六角形大格柵、往上掃的大頭燈、霧燈
+      { on: 'front', pts: [[-0.3, 0.585], [0.3, 0.585], [0.44, 0.47], [0.38, 0.3], [-0.38, 0.3], [-0.44, 0.47]], round: 0.03, mat: 'black', mirror: false },
+      { on: 'front', pts: [[-0.27, 0.565], [0.27, 0.565], [0.4, 0.465], [0.35, 0.32], [-0.35, 0.32], [-0.4, 0.465]], round: 0.025, mat: 'grille', out: 0.008, mirror: false },
+      ...lamp('front', [[0.44, 0.63], [0.78, 0.645], [0.98, 0.72], [0.98, 0.79], [0.6, 0.77], [0.46, 0.73]], 'lens', { round: 0.035, inset: 0.014 }),
+      ...round('front', 0.5, 0.69, 0.035, 'lens', { ring: 'chrome' }),
+      { on: 'front', pts: rect(0.6, 0.66, 0.92, 0.672), mat: 'drl', out: 0.01 },
+      ...round('front', 0.62, 0.38, 0.034, 'lens', { ring: 'gloss' }),
+      // 包到側面的直立尾燈、黑色擴散器
+      ...lamp('rear', [[0.6, 0.72], [0.96, 0.72], [1.08, 0.95], [0.64, 0.95]], 'tail', { round: 0.03 }),
+      { on: 'rear', pts: rect(0.66, 0.74, 0.8, 0.8), mat: 'reverse', round: 0.01, out: 0.011 },
+      { on: 'rear', pts: rect(-0.74, 0.2, 0.74, 0.3), mat: 'carbon', round: 0.02, out: 0.004, mirror: false },
+    ],
     splitter: true, skirts: true,
     exhausts: [-0.52, 0.52], plate: { front: 0.44, rear: 0.68 }, rim: { radius: 0.215, spokes: 10, color: 0x2a2c30 },
   },

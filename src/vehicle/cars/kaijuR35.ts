@@ -51,8 +51,8 @@ export default {
     { id: 'white', label: '珍珠白', upper: 0xeeeeea, lower: 0xeeeeea, metalness: 0.2 },
   ],
   shape: {
-    front: 2.38, rear: -2.33, corner: 0.36, halfWidth: 0.948, taperFront: 0.06, taperRear: 0.04, flare: [0.022, 0.03], arch: 0.42, bow: [0.18, 0.08], smooth: true,
-    belt: [[-2.33, 0.98], [-2.1, 1.02], [-1.4, 1.02], [-0.5, 0.97], [0.75, 0.93], [1.45, 0.87], [2.0, 0.78], [2.25, 0.7], [2.38, 0.64]],
+    front: 2.38, rear: -2.33, corner: 0.36, halfWidth: 0.948, taperFront: 0.06, taperRear: 0.04, flare: [0.022, 0.03], arch: 0.442, bow: [0.18, 0.08], smooth: true,
+    belt: [[-2.33, 0.98], [-2.1, 1.02], [-1.4, 1.02], [-0.5, 0.97], [0.75, 0.93], [1.45, 0.87], [2.0, 0.81], [2.25, 0.76], [2.38, 0.71]],
     roof: [[-1.98, 1.03], [-1.05, 1.3], [-0.65, 1.36], [-0.3, 1.37], [0.0, 1.34], [0.2, 1.3], [0.75, 0.93]],
     cabin: [0.8, 0.6], cowl: 0.75, roofFront: 0.2, roofRear: -1.05, hatchEnd: -1.98, split: 0.5, tuck: [0.06, 0.09], sill: 0.18, hoodCrown: 0.04,
     windows: [[0.58, -0.62, 0.2, -0.62], [-0.7, -1.4, -0.7, -1.15]],
@@ -62,7 +62,30 @@ export default {
     mouths: [{ y: [0.22, 0.48], w: 0.6, mesh: true }],
     tail: { style: 'rounds', y: [0.84, 0.96], x: [0.45, 0.85], xs: [0.55, 0.75] },
     wing: { style: 'lip', y: 1.04, z: -2.2, w: 1.5 },
+    interior: { dash: 'modern', color: 0x141416, seat: 0x6a1418, trim: 0x2a2b30, seats: 'sport', wheel: 'three', shifter: 'auto' },
+    fenders: [0.045, 0.04],
+    graphics: [
+      // 迴力鏢形頭燈：車頭轉角往後掃到葉子板
+      { on: 'front', pts: [[0.44, 0.585], [0.86, 0.6], [1.12, 0.66], [1.16, 0.72], [0.9, 0.705], [0.5, 0.64]], round: 0.03, mat: 'gloss', out: 0.003 },
+      { on: 'front', pts: [[0.47, 0.6], [0.84, 0.613], [1.08, 0.665], [1.1, 0.7], [0.88, 0.69], [0.52, 0.632]], round: 0.025, mat: 'lens', out: 0.006 },
+      { on: 'front', pts: [[0.5, 0.592], [0.86, 0.604], [1.08, 0.655], [1.08, 0.662], [0.86, 0.611], [0.5, 0.599]], mat: 'drl', out: 0.009 },
+      // 大梯形水箱罩
+      { on: 'front', pts: [[-0.4, 0.5], [0.4, 0.5], [0.5, 0.2], [-0.5, 0.2]], round: 0.06, mat: 'chrome', out: 0.002, mirror: false },
+      { on: 'front', pts: [[-0.37, 0.48], [0.37, 0.48], [0.46, 0.225], [-0.46, 0.225]], round: 0.05, mat: 'grille', out: 0.006, mirror: false },
+      // 兩側直立進氣口與下擾流
+      { on: 'front', pts: [[0.62, 0.22], [0.8, 0.22], [0.86, 0.44], [0.66, 0.4]], round: 0.025, mat: 'black', out: 0.004 },
+      { on: 'front', pts: [[-0.9, 0.16], [0.9, 0.16], [0.9, 0.19], [-0.9, 0.19]], mat: 'carbon', out: 0.02, mirror: false },
+      // 四顆圓尾燈
+      ...[0.5, 0.72].flatMap((u) => [
+        { on: 'rear' as const, circle: [u, 0.9, 0.072] as [number, number, number], mat: 'black' as const, out: 0.004 },
+        { on: 'rear' as const, circle: [u, 0.9, 0.058] as [number, number, number], mat: 'tail' as const, out: 0.01 },
+        { on: 'rear' as const, circle: [u, 0.9, 0.028] as [number, number, number], mat: 'black' as const, out: 0.013 },
+      ]),
+      { on: 'rear', pts: [[0.32, 0.86], [0.38, 0.86], [0.38, 0.94], [0.32, 0.94]], round: 0.01, mat: 'reverse', out: 0.008 },
+      // 後擾流與擴散器
+      { on: 'rear', pts: [[-0.72, 0.16], [0.72, 0.16], [0.68, 0.3], [-0.68, 0.3]], round: 0.03, mat: 'carbon', out: 0.004, mirror: false },
+    ],
     splitter: true, skirts: true,
-    exhausts: [-0.62, -0.48, 0.48, 0.62], plate: { front: 0.5, rear: 0.7 }, rim: { radius: 0.26, spokes: 6, color: 0x2c2f33 },
+    exhausts: [-0.62, -0.48, 0.48, 0.62], plate: { front: 0.32, rear: 0.7 }, rim: { radius: 0.26, spokes: 6, color: 0x2c2f33 },
   },
 } satisfies CarSpec as CarSpec;

@@ -1,3 +1,4 @@
+import { ellipse, lamp, rect, round } from './parts';
 import type { CarSpec } from './types';
 
 /** 90 年代寬體 GT，序列式雙渦輪 */
@@ -43,7 +44,7 @@ export default {
     { id: 'red', label: '復興紅', upper: 0xa50e10, lower: 0xa50e10 },
   ],
   shape: {
-    front: 2.25, rear: -2.25, corner: 0.42, halfWidth: 0.895, taperFront: 0.07, taperRear: 0.05, flare: [0.02, 0.032], arch: 0.385, bow: [0.22, 0.13], smooth: true,
+    front: 2.25, rear: -2.25, corner: 0.42, halfWidth: 0.895, taperFront: 0.07, taperRear: 0.05, flare: [0.02, 0.032], arch: 0.407, bow: [0.22, 0.13], smooth: true,
     belt: [[-2.25, 0.86], [-2.05, 0.95], [-1.4, 0.98], [-0.5, 0.92], [0.55, 0.88], [1.3, 0.83], [1.85, 0.75], [2.12, 0.67], [2.25, 0.61]],
     roof: [[-1.88, 0.965], [-1.05, 1.21], [-0.7, 1.265], [-0.35, 1.275], [-0.1, 1.245], [0.02, 1.21], [0.55, 0.88]],
     cabin: [0.765, 0.565], cowl: 0.55, roofFront: 0.02, roofRear: -1.05, hatchEnd: -1.88, split: 0.47, tuck: [0.06, 0.1], sill: 0.16, hoodCrown: 0.05,
@@ -54,6 +55,21 @@ export default {
     mouths: [{ y: [0.21, 0.36], w: 0.5, mesh: true }],
     tail: { style: 'rounds', y: [0.67, 0.79], x: [0.35, 0.78], xs: [0.4, 0.55, 0.69] },
     wing: { style: 'hoop', y: 0.94, z: -1.98, w: 1.52, h: 0.27 },
+    interior: { dash: 'retro', color: 0x1a1a1c, seat: 0x2c2c30, trim: 0x3a3b3e, seats: 'sport', wheel: 'three', shifter: 'manual' },
+    fenders: [0.03, 0.035],
+    graphics: [
+      // 往後掃的頭燈，裡面三顆投射燈；大橢圓進氣口
+      ...lamp('front', [[0.4, 0.468], [0.78, 0.478], [1.02, 0.55], [1.0, 0.6], [0.74, 0.585], [0.42, 0.56]], 'lens', { round: 0.03, inset: 0.012 }),
+      ...[0.5, 0.62, 0.74].flatMap((u) => round('front', u, 0.522, 0.03, 'lens', { ring: 'chrome', out: 0.008 })),
+      { on: 'front', pts: ellipse(0, 0.29, 0.5, 0.072), mat: 'black', mirror: false },
+      { on: 'front', pts: ellipse(0, 0.29, 0.46, 0.055), mat: 'grille', out: 0.008, mirror: false },
+      { on: 'front', pts: ellipse(0.7, 0.3, 0.1, 0.04), mat: 'black' },
+      // 黑色尾燈面板與三顆圓燈（最內側為倒車燈）
+      { on: 'rear', pts: rect(0.32, 0.655, 0.82, 0.805), mat: 'gloss', round: 0.04 },
+      ...round('rear', 0.42, 0.73, 0.052, 'reverse', { out: 0.007 }),
+      ...round('rear', 0.57, 0.73, 0.055, 'tail', { core: 'black', out: 0.007 }),
+      ...round('rear', 0.72, 0.73, 0.055, 'tail', { core: 'black', out: 0.007 }),
+    ],
     skirts: true, splitter: true,
     exhausts: [-0.52], plate: { front: 0.45, rear: 0.6 }, rim: { radius: 0.228, spokes: 5, color: 0xb9bdc2 },
   },

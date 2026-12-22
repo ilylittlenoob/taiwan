@@ -11,8 +11,13 @@
 - `npm run package`：產生給別人玩的 `release/台灣山路/` 與 zip（啟動檔與說明在 `tools/release/`；瀏覽器不能直接開 index.html，要經由內附的本機伺服器）
 - 推上 GitHub 的 `main` 後，`.github/workflows/pages.yml` 會跑測試、打包並發布到 GitHub Pages（`base: './'`，子路徑也能用）
 - `node tools/build-wuling.mjs [--refresh]`：由 OSM 與 `data/dtm/` 的 20 m DTM 產生 `public/levels/wuling/`。輸出已附在專案內，資料沒變就不用重跑
+- `node tools/build-wuling-full.mjs [--refresh] [--range a-b]`：台14甲全程（霧社→武嶺）。`road.json`（道路、里程對照、地名、檢查點、OSM 建築）、`chunks/x_z.bin`（500 m 區塊，20 m 網格）、`far.bin`（100 m 遠景）；`--range` 只重算某段公里數的區塊
+- `node tools/fetch-highway.mjs [--refresh]` 下載國道 OSM 到 `data/osm/highway-*.json`；`node tools/build-highway.mjs [--route n1s|n3n] [--range a-b] [--no-terrain]` 產生 `public/levels/highway/`：國1 南下、國3 北上各一條（單一行車方向），交流道（以出口編號校正里程）、服務區、ETC 門架、測速、橋梁、隧道、隔音牆、匝道；1 km 近景區塊、10 km 遠景區塊。OSM 主線的缺口（缺 ref、標錯 ref 的路段）列在工具的 `PATCH`；縱坡限制 5%。DTM 用 `openDtm` 分塊讀取，不會整個全島載入
 
-- `npm run scan -- --level <id|all> [--no-drive] [--fix]`：關卡品質掃描（Node，不用瀏覽器）。第一層每 1 m 九個橫向點做靜態檢查，第二層用真正的車輛物理以 40、80 km/h 自動駕駛。報告在 `reports/scan-<關卡>-<日期>.html` 與 `.json`，會和上一次（`-latest.json`）比較新增與修好；`--fix` 把地形穿出與浮空、埋入的設施寫進 `public/levels/<id>/fixes.json` 再重掃。遊戲裡按 F4 跑同一份靜態檢查並在畫面上標出；報告的「在遊戲中開啟」連到 `/?level=<id>&at=<公尺>&scan=1`
+- `npm run scan-cars`：車輛模型穿模檢查（Node）：輪胎壓縮 3 cm（紅）／8 cm（黃）含前輪打滿、排氣管露出與噴火節點、內裝穿出車身、後照鏡貼合。改 `cars/` 的外型或 `buildCar.ts` 後要紅 0（`tests/carCheck.test.ts` 也會檢查）
+- 開發用車輛檢視：`/debug/cars.html?view=front|rear|side|top|nose|tail|inside|cabin|wheel&car=id,id`；`&traffic=1` 看 AI 車款
+
+- `npm run scan -- --level <id|all|highway-n1s|highway-n1s-3> [--no-drive] [--fix]`：關卡品質掃描（`all` 只掃國道第一段；`highway-<路線>` 掃全部分段）（Node，不用瀏覽器）。第一層每 1 m 九個橫向點做靜態檢查，第二層用真正的車輛物理以 40、80 km/h 自動駕駛。報告在 `reports/scan-<關卡>-<日期>.html` 與 `.json`，會和上一次（`-latest.json`）比較新增與修好；`--fix` 把地形穿出與浮空、埋入的設施寫進 `public/levels/<id>/fixes.json` 再重掃。遊戲裡按 F4 跑同一份靜態檢查並在畫面上標出；報告的「在遊戲中開啟」連到 `/?level=<id>&at=<公尺>&scan=1`
 
 改動 `vehicle/` 或 `levels/` 的數值後一定要跑 `npm test`。
 
@@ -38,6 +43,12 @@
 | GitHub Pages 線上版（推上 main 自動發布） | 完成：https://ilylittlenoob.github.io/taiwan/ |
 | 右類比／滑鼠右鍵視角、看後方、鏡頭碰撞 | 完成，待試玩（真實搖桿未測） |
 | 道路廊帶整地（切方、填方、擋土牆）、關卡品質掃描（npm run scan、F4） | 完成：武嶺、測試環道紅色 0 |
+| 台14甲全程（霧社→武嶺 31 km）：分段載入（Web Worker）、依海拔的植被與農地、霧社與清境 OSM 建築、分段計時、單段挑戰、存檔續玩、自由駕駛 | 完成，待試玩（浮動原點延到國道：本關最遠離原點約 10 km，float32 誤差約 1 mm） |
+| 國道第一批：國1 南下 349 km 可開（15 段浮動原點換段）、三車道、中央分隔與防眩板、隔音牆、出口與服務區預告、里程與百公尺牌、ETC 門架與通行費、測速照相與罰單、速限 | 完成，待試玩（15 段掃描紅 0） |
+| 國道第二批：對向車道、高架橋墩、雙孔隧道、國3 北上（18 段）與南北環線、服務區（停車場、餐廳、加油站；加油、存檔、換車、快速移動）、AI 車流（小客車、休旅、貨車、聯結車、客運；方向燈換道、超車、下匝道、尖峰與湖口塞車）、油量與拖吊、守法模式安全分數、全島地圖、行程統計、換段不卡頓 | 完成，待試玩 |
+| 車輛外觀：各車依真實車款的燈組、格柵、進氣口、尾燈（`shape.graphics`）、輪拱外擴、後照鏡、依年代的內裝（`shape.interior`）；AI 車改成台灣常見車款（掀背、房車、計程車、跨界休旅、休旅）；穿模檢查 `npm run scan-cars` 紅 0 | 完成，待試玩 |
+| 服務區建築內部（加油車道、換車車庫） | 進行中（`levels/serviceArea.ts` 配置寫好，還沒接上） |
+| 各縣市天氣（併入天氣與時間）、改車與賺錢 | 未開始 |
 | 天氣與時間：Open-Meteo 即時同步、自訂、縮時；suncalc 日月位置；WeatherService / TimeOfDay / WeatherController | **下一步** |
 | 玩法：限時、撞擊扣分、過彎加分；對向來車、機車、落石 | 未開始 |
 | 北宜九彎十八拐、阿里山、太魯閣、清水斷崖 | 未開始（光影設定在 presets.ts 的 PLANNED） |
@@ -75,12 +86,17 @@ src/
     carSurface.ts      金屬片車漆、髒污、玻璃水珠、胎壁變形
     lookMath.ts        視角的死區曲線與角度範圍
     FreeCamera.ts      照片模式的鏡頭
-    buildCar.ts        車身產生器，依 CarSpec.shape 組出外型
+    buildCar.ts        車身產生器，依 CarSpec.shape 組出外型；graphics 是貼在車身上的 2D 圖形（燈組、格柵），內裝依 shape.interior
+    cars/parts.ts      graphics 的小工具（lamp、round、rect、slats、ellipse）
+    carCheck.ts        穿模檢查（npm run scan-cars）
     CarVisual.ts Turntable.ts ChaseCamera.ts
   levels/
     types.ts Level.ts  LevelDefinition；關卡清單 LEVELS；組場景
     wuling.ts testTrack.ts
     RoadPath.ts TerrainField.ts roadside.ts RoadCollision.ts CameraBlock.ts tunnelShape.ts  純計算
+    registry.ts        關卡清單 LEVELS、loadLevel、levelCore（道路＋地形＋整地，主執行緒與 worker 共用）
+    Stream.ts terrainWorker.ts  長路線分段載入：每 500 m 一段，車子周圍 quality.stream 公尺內建畫面、350 m 內建碰撞；細地形、路緣坡面與植物位置在 worker 算；粗地形一直載入
+    wulingFull.ts Buildings.ts  台14甲全程；OSM 建築輪廓做成街屋與民宿
     Corridor.ts        道路廊帶整地：路面下 0.3 m、山側 45° 切方、谷側填方，平滑接回原地形。路緣坡面、地形網格、路邊設施、草、鏡頭、地面碰撞體都用它的高度
     scan/              關卡品質掃描：scan.ts（靜態檢查）、drive.ts（自動駕駛）、report.ts（HTML／JSON）、SurfaceIndex.ts（三角形格點查詢）、cli.ts（tools/scan.mjs 用 Vite SSR 執行）
     surfaceTextures.ts decals.ts GrassBlades.ts firs.ts  超高畫質的貼圖、貼花、草葉、冷杉
@@ -116,8 +132,15 @@ tests/
 - **平衡**：大馬力不一定最快。改車輛數值後看 `tests/cars.test.ts`，`tests/pilot.ts` 可量各路段秒數。`npm run laptimes -- [--car id,id] [--cond dry,rain,snow]` 會為每台車找出不撞護欄的最快過彎、開完武嶺全程，表格存在 `reports/laptimes*.md`（約 10 分鐘，三種路面可分開平行跑）。目標：乾燥時輕的中置／後置車在髮夾彎最快，大型四驅（R35、M4）在雨天、雪地領先。
 - **驅動模組**（`cars/types.ts`）：`drive.awd.active` 電子分配（後輪打滑或要求的驅動力超過後輪抓地時把扭力移到前輪，`rate` 為分配速度）、`drive.awd.modes` 自訂驅動模式名稱與前輪分配（`rwd: true` 為兩驅）、`rearSteer` 四輪轉向、`dct` 雙離合（換檔不切斷動力）、`auto` 設定成自排時改用的另一組變速箱。各模組的行為在 `tests/modules.test.ts`。
 - **隨機**一律用 `math.ts` 的固定種子亂數，場景每次要相同。
-- **新增關卡**＝新增一個 `LevelDefinition` 並加進 `LEVELS`，關卡專屬邏輯不要寫進 Game。開發時可用 `/?level=test` 指定標題畫面的關卡。
-- **路邊設施不要手動擺**：改 `roadside.ts` 的規則，關卡資料只給參數。
+- **新增關卡**＝新增一個 `LevelDefinition` 並加進 `LEVELS`（`registry.ts`），關卡專屬邏輯不要寫進 Game。開發時可用 `/?level=test` 指定標題畫面的關卡。
+- **長路線**＝`LevelDefinition.stream`。建構函式都收 `Span`（取樣點範圍），分段建出來要和整條一起建完全相同：亂數以每組的起點當種子，不可跨段共用一個亂數。共用的材質與模型標 `userData.shared`，段落釋放時不 dispose。worker 會自己 `loadLevel` 再 `levelCore`，所以純計算的部分不可依賴主執行緒的狀態（例如 `ATMO`）。車子放到新位置前呼叫 `level.prepare(x, z)`。
+- **檢查點**：`LevelDefinition.checkpoints` 與 `LevelEntry.stops`（選單用）要一致；成績與存檔在 localStorage（`RouteTimer.ts`）。
+- **路邊設施不要手動擺**：改 `roadside.ts` 的規則，關卡資料只給參數。國道的設施在 `planMotorwayProps`，邊緣在 `planMotorwayEdges`。
+- **道路斷面**：一律讀 `road.w`（`lane`、`rail`、`edge`、`spawn`、`markings`），不要用全域的 `ROAD`（那只是山路的預設值）。國道用 `motorway(車道數)`：單一行車方向，中心線在鋪面中央，左側是中央分隔。
+- **國道的橋與隧道**：高架段（`TerrainField.deck`）地形不墊高，橋墩由 `Bridges.ts` 依路廊高度擺；隧道（`TerrainField.tunnel`）山體保留在隧道上方，國道用 `tunnelBores` 雙孔。服務區是 `Lot`（kind 'service'），那一側的護欄改成 'open'，停車場地面用 `lotSurfaces`（畫面與碰撞同一份）。國道各段的修正檔在 `public/levels/highway-<路線>-<段>/fixes.json`。
+- **國道玩法**：`MotorwayTrip`（純計算、有測試）管通行費、罰單、守法模式扣分與存檔格式；油量用 `CarStatus.floor`（國道開油量系統時為 0）。車流在 `src/traffic/Traffic.ts`（車款外型在 `models.ts`：橫切面組成，車窗用頂點色、車身色用 instance color）：IDM 跟車、沒有物理（運動學碰撞體），換段用 `rebase`、換路線用 `reset`；行為看 `tests/traffic.test.ts`。
+- **國道換段不可卡**：下一段用 `Level.steps` 分成好幾個工作建，`Level.warm` 每幾步預建換段點附近一段，最後用 `Game.upload` 分批以真材質畫到 64×64 的畫布（ANGLE 第一次真的畫才轉換頂點資料）。改這裡要在瀏覽器量換段那一幀（窗格要看得到）。
+- **國道的浮動原點**：`highway.ts` 把路線切成 24 km 一段（前後重疊 3 km），每段的座標原點在該段中心。開到換段點前 3 km 在背景建好下一段，到換段點時 `Game.swapLeg` 換掉關卡並用 `VehicleSim.shift`、`ChaseCamera.shift` 平移車子與鏡頭。跨段的資料（通行費、罰單）一律用路線里程 `leg.from + s`（`MotorwayTrip`）。
 - **地形高度**：路旁 26 m 內一律由 `Corridor` 決定，不要再直接讀 `TerrainField` 擺東西。地形網格在坡面底下壓低 1.6 m，近路網格 48 格、其他 16／8／4 格（都整除 48），相鄰網格邊界頂點對齊較粗的一邊，不會有接縫。地面碰撞體就是畫面上的路緣坡面網格（`Level.groundGeometries()`）。
 - `installAtmosphere()` 必須在任何材質建立之前呼叫一次。材質用 `weathered(mat, 類型)` 才會有濕、雪、冰與風。
 - three 的 shader 裡 float 不可和整數比較；改 shader 後要在瀏覽器確認 console 沒有錯誤，編譯失敗只會讓物件變黑。

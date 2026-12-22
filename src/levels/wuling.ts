@@ -1,6 +1,6 @@
 import { clamp, lerp, smoothstep } from '../core/math';
 import { WULING_AFTERNOON, WULING_DAWN, WULING_WINTER, WULING_NIGHT } from '../env/presets';
-import { ROAD, RoadPath } from './RoadPath';
+import { RoadPath } from './RoadPath';
 import type { LevelDefinition, LevelMode, Lot } from './types';
 
 /** tools/build-wuling.mjs 的輸出格式 */
@@ -56,7 +56,7 @@ export function buildWuling(data: WulingRoad, heights: Uint16Array): LevelDefini
     // 放在地勢與路面較接近的一側，整地幅度最小
     const i = road.nearestS(place.s);
     const drop = (side: 1 | -1) => {
-      const [x, y, z] = road.point(i, side * (ROAD.edge + depth / 2));
+      const [x, y, z] = road.point(i, side * (road.w.edge + depth / 2));
       return Math.abs(macro(x, z) - y);
     };
     return { kind, name: place.name, s: place.s, side: drop(1) <= drop(-1) ? 1 : -1, length, depth };

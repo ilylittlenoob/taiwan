@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Level, LEVELS, loadLevel, type LevelEntry } from '../Level';
+import { HIGHWAY_MODES, legCount, legId, loadLeg } from '../highway';
 import type { LevelFixes } from '../types';
 import { driveTest, type DriveRun } from './drive';
 import { diffIssues, kmLabel, reportHtml, type ScanReport } from './report';
@@ -65,12 +66,19 @@ export async function main(argv: string[]): Promise<number> {
     return i < 0 ? null : (argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : '');
   };
   const want = arg('level') || 'all';
-  const entries = want === 'all' ? LEVELS : LEVELS.filter((l) => l.id === want);
+  localFetch();
+  let entries = want === 'all' ? LEVELS : LEVELS.filter((l) => l.id === want);
+  // 國道的分段：--level highway-n1s（整條）或 highway-n1s-3（第 4 段）
+  const leg = /^highway-(\w+?)(?:-(\d+))?$/.exec(want);
+  if (!entries.length && leg) {
+    const count = await legCount(leg[1]);
+    const legs = leg[2] === undefined ? [...Array(count).keys()] : [Number(leg[2])];
+    entries = legs.map((k) => ({ id: legId(leg[1], k), name: `國道 ${leg[1]} 第 ${k + 1}／${count} 段`, description: '', modes: HIGHWAY_MODES, load: () => loadLeg(leg[1], k) }));
+  }
   if (!entries.length) {
-    console.error(`找不到關卡「${want}」。可用：${LEVELS.map((l) => l.id).join('、')}、all`);
+    console.error(`找不到關卡「${want}」。可用：${LEVELS.map((l) => l.id).join('、')}、highway-n1s、highway-n3n、all`);
     return 2;
   }
-  localFetch();
   const drive = arg('no-drive') === null;
   const gameUrl = arg('url') || 'http://localhost:5173/';
   const dumpTypes = arg('dump')?.split(',');
@@ -81,7 +89,7 @@ export async function main(argv: string[]): Promise<number> {
     let report = await scanEntry(e, drive);
     if (arg('fix') !== null) {
       for (let round = 1; round <= 3; round++) {
-        const n = applyFixes(e.id, report.issues);
+        const n = applyFixes(report.level, report.issues);
         if (!n) break;
         console.log(`  --fix 第 ${round} 輪：修正 ${n} 項，重新掃描…`);
         report = await scanEntry(e, drive);

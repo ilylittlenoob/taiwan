@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { END_MARGIN } from './RoadCollision';
-import { ROAD, type RoadPath } from './RoadPath';
+import { type RoadPath, type Span } from './RoadPath';
 import type { Corridor } from './Corridor';
 import type { EdgePlan, RoadProp, Side } from './roadside';
 
@@ -15,7 +15,7 @@ const orange = () => new THREE.MeshStandardMaterial({ color: 0xf26a0c, roughness
 const mirror = () => new THREE.MeshStandardMaterial({ color: 0xf2f6f8, metalness: 1, roughness: 0.04, envMapIntensity: 1.4 });
 
 /** 把 planProps 的結果變成模型。 */
-export function buildProps(road: RoadPath, props: RoadProp[], ground: PropGround = {}): THREE.Group {
+export function buildProps(road: RoadPath, props: RoadProp[], ground: PropGround = {}, span: Span = road.all): THREE.Group {
   const group = new THREE.Group();
   const cache = new Map<string, THREE.Group>();
 
@@ -30,7 +30,7 @@ export function buildProps(road: RoadPath, props: RoadProp[], ground: PropGround
     group.add(o);
   }
 
-  if (!road.closed) for (const i of [END_MARGIN, road.samples.length - 1 - END_MARGIN]) group.add(barricade(road, i));
+  if (!road.closed) for (const i of [END_MARGIN, road.samples.length - 1 - END_MARGIN]) if (i >= span.from && i < span.to) group.add(barricade(road, i));
   group.traverse((o) => {
     o.castShadow = true;
     o.receiveShadow = true;
@@ -45,13 +45,24 @@ export function propPlacement(road: RoadPath, p: RoadProp, { edges, corridor, fi
   const wall = edges?.[p.side].kinds[p.index] === 'wall' && p.kind !== 'summit';
   // 模型正面為 +Z，要朝向來車
   const face = Math.atan2(s.fx, s.fz) + (p.facing === 1 ? Math.PI : 0);
-  const off = wall ? ROAD.rail - 0.22 : ROAD.rail + (p.kind === 'summit' ? 2.6 : 0.95);
+  const off =
+    p.kind === 'hm' ? road.w.rail - 0.35 // 百公尺牌立在路肩，護欄前
+    : p.kind === 'gantry' || p.kind === 'camera' ? road.w.rail - 0.3 // 立在路肩上，高架橋上也一樣
+    : wall ? road.w.rail - 0.22
+    : road.w.rail + (p.kind === 'summit' ? 2.6 : p.kind === 'exit' || p.kind === 'service' ? 1.6 : 0.95);
   const yaw =
     p.kind === 'mirror' ? Math.atan2(-s.rx * p.side, -s.rz * p.side) // 面向彎道內側
     : p.kind === 'summit' ? face + p.side * p.facing * -0.5
     : face + p.side * p.facing * -0.08;
   const position = road.point(p.index, p.side * off, wall ? 0.014 : 0);
-  if (!wall && corridor) position[1] = corridor.height(position[0], position[2]);
+  // 立在鋪面上的（百公尺牌）用路面高度；Corridor 在鋪面範圍內回傳的是路面下的整地高度
+  if (!wall && corridor && p.kind !== 'hm') position[1] = off > road.w.edge && off < corridor.reach[p.side][p.index] ? corridor.vergeHeight(p.side, p.index, off) : corridor.height(position[0], position[2]);
+  // 高架橋上：立在橋面路肩上
+  const raised = corridor && (corridor.field.deck[p.index] || corridor.field.tunnel[p.index]);
+  if (raised && p.kind !== 'gantry' && p.kind !== 'camera' && p.kind !== 'hm') {
+    const on = road.point(p.index, p.side * (road.w.rail - (p.kind === 'exit' || p.kind === 'service' ? 1.4 : 0.35)), 0);
+    return { position: [on[0], on[1] + (fixes?.[propKey(p)] ?? 0), on[2]], yaw };
+  } else if (raised || p.kind === 'gantry' || p.kind === 'camera') position[1] = road.point(p.index, p.side * off)[1];
   position[1] += fixes?.[propKey(p)] ?? 0;
   return { position, yaw };
 }
@@ -91,7 +102,157 @@ function build(p: RoadProp): THREE.Group {
       return noticeModel();
     case 'trail':
       return sign(1.7, 0.5, 2.1, trailSign(p.text ?? ''));
+    case 'exit':
+      return board(4.6, 2.5, 2.4, exitSign(p.text ?? ''));
+    case 'service':
+      return board(3.8, 2.1, 2.4, serviceSign(p.text ?? ''));
+    case 'mkm':
+      return sign(0.62, 0.78, 1.25, motorwayKm(p.text ?? ''));
+    case 'hm':
+      return hmPost();
+    case 'camwarn':
+      return sign(1.0, 1.2, 2.2, cameraWarning);
+    case 'camera':
+      return speedCamera();
+    case 'gantry':
+      return gantry(p.reach ?? 14);
   }
+}
+
+const GREEN = '#0d6b3a';
+
+/** 兩支柱子撐起的大型指示牌 */
+function board(w: number, h: number, y: number, draw: Draw): THREE.Group {
+  const g = new THREE.Group();
+  const face = panel(w, h, draw);
+  face.position.set(0, y + h / 2, 0.1);
+  const m = metal();
+  g.add(pole(y + h * 0.9, 0.08, m, -w * 0.32), pole(y + h * 0.9, 0.08, m, w * 0.32), face);
+  return g;
+}
+
+const greenPlate = (c: CanvasRenderingContext2D, w: number, h: number) => {
+  c.fillStyle = GREEN;
+  c.beginPath();
+  c.roundRect(2, 2, w - 4, h - 4, 18);
+  c.fill();
+  c.strokeStyle = '#fff';
+  c.lineWidth = 6;
+  c.beginPath();
+  c.roundRect(12, 12, w - 24, h - 24, 12);
+  c.stroke();
+  c.fillStyle = '#fff';
+};
+
+/** 出口預告：「出口 23 ｜ 林口 ｜ 2 公里」 */
+const exitSign = (text: string): Draw => (c, w, h) => {
+  const [ref, name, dist] = text.split('|');
+  greenPlate(c, w, h);
+  if (ref) {
+    c.font = `700 34px ${FONT}`;
+    c.fillRect(w - 150, 26, 120, 50);
+    c.fillStyle = GREEN;
+    c.fillText(`出口 ${ref}`, w - 90, 52);
+    c.fillStyle = '#fff';
+  }
+  c.font = `700 ${name.length > 4 ? 82 : 104}px ${FONT}`;
+  c.fillText(name, w / 2, h * 0.46);
+  c.font = `700 46px ${FONT}`;
+  c.fillText(dist, w / 2, h * 0.8);
+};
+
+/** 服務區預告 */
+const serviceSign = (text: string): Draw => (c, w, h) => {
+  const [name, dist] = text.split('|');
+  greenPlate(c, w, h);
+  c.font = `700 84px ${FONT}`;
+  c.fillText(name, w / 2, h * 0.36);
+  c.font = `700 44px ${FONT}`;
+  c.fillText(`加油　餐飲　休息　${dist}`, w / 2, h * 0.74);
+};
+
+const motorwayKm = (text: string): Draw => (c, w, h) => {
+  greenPlate(c, w, h);
+  c.font = `700 ${text.length > 2 ? 190 : 250}px ${FONT}`;
+  c.fillText(text, w / 2, h / 2 + 10);
+};
+
+const cameraWarning: Draw = (c, w, h) => {
+  c.fillStyle = '#fff';
+  c.fillRect(4, 4, w - 8, h - 8);
+  c.strokeStyle = '#111';
+  c.lineWidth = 14;
+  c.strokeRect(14, 14, w - 28, h - 28);
+  c.fillStyle = '#111';
+  // 相機
+  c.fillRect(w / 2 - 110, h * 0.2, 220, 130);
+  c.fillRect(w / 2 - 50, h * 0.2 - 30, 100, 34);
+  c.fillStyle = '#fff';
+  c.beginPath();
+  c.arc(w / 2, h * 0.2 + 65, 44, 0, Math.PI * 2);
+  c.fill();
+  c.fillStyle = '#111';
+  c.font = `700 96px ${FONT}`;
+  c.fillText('測速照相', w / 2, h * 0.66);
+  c.font = `700 60px ${FONT}`;
+  c.fillText('前方 300 公尺', w / 2, h * 0.84);
+};
+
+/** 百公尺牌：白色小柱，頂端綠色 */
+function hmPost(): THREE.Group {
+  const g = new THREE.Group();
+  const post = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.0, 0.1), new THREE.MeshStandardMaterial({ color: 0xf2f2ee, roughness: 0.6 }));
+  post.position.y = 0.5;
+  const top = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.16, 0.11), new THREE.MeshStandardMaterial({ color: GREEN, roughness: 0.5, emissive: 0x0d6b3a, emissiveIntensity: 0.2 }));
+  top.position.y = 0.92;
+  g.add(post, top);
+  return g;
+}
+
+/** 固定式測速照相：路邊的柱子與伸向車道的灰色機箱 */
+function speedCamera(): THREE.Group {
+  const g = new THREE.Group();
+  const m = metal();
+  g.add(pole(6, 0.12, m));
+  const arm = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.14, 0.14), m);
+  // 往左（車道上方）伸出
+  arm.position.set(-1.5, 5.8, 0);
+  const box = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.42, 0.7), new THREE.MeshStandardMaterial({ color: 0xd8dcdc, roughness: 0.5 }));
+  box.position.set(-2.9, 5.5, 0);
+  const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.05, 16), new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.1, metalness: 0.5 }));
+  lens.rotation.x = Math.PI / 2;
+  lens.position.set(-2.9, 5.5, 0.37);
+  g.add(arm, box, lens);
+  return g;
+}
+
+/** ETC 門架：兩支立柱與橫跨整個路面的桁架，每個車道上方一組讀取器 */
+function gantry(reach: number): THREE.Group {
+  const g = new THREE.Group();
+  const m = metal();
+  g.add(pole(7, 0.2, m), pole(7, 0.2, m, -reach));
+  for (const [y, z] of [[6.3, -0.35], [6.3, 0.35], [7.0, 0]]) {
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(reach + 0.5, 0.16, 0.16), m);
+    beam.position.set(-reach / 2, y, z);
+    g.add(beam);
+  }
+  const dark = new THREE.MeshStandardMaterial({ color: 0x2a2e31, roughness: 0.5 });
+  for (let x = -2.5; x > -reach + 1; x -= 3.75) {
+    const reader = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.35, 0.3), dark);
+    reader.position.set(x, 5.95, 0.25);
+    g.add(reader);
+  }
+  // 門架側面的編號牌
+  const tag = panel(1.2, 0.5, (c, w, h) => {
+    c.fillStyle = '#f4f4f0';
+    c.fillRect(0, 0, w, h);
+    c.fillStyle = '#111';
+    c.font = `700 120px ${FONT}`;
+    c.fillText('ETC', w / 2, h / 2 + 6);
+  });
+  tag.position.set(-0.8, 6.65, 0.45);
+  g.add(tag);
+  return g;
 }
 
 const pole = (h: number, r: number, mat: THREE.Material, x = 0) => {

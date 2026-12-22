@@ -61,6 +61,8 @@ export interface Quality {
   /** 樹、石頭、遊客等路邊物件密度 0~1 */
   props: number;
   viewDistance: number;
+  /** 長路線分段載入的半徑（公尺）；更遠只剩粗地形與遠山 */
+  stream: number;
   /** 地形網格的格子倍率，越大越粗 */
   terrainCell: number;
   /** 改用 MeshLambertMaterial */
@@ -81,28 +83,28 @@ export const QUALITY: Record<QualityId, Quality> = {
     cascades: 4, shadowMap: 4096, shadowFar: 1800, shadowRadius: 2, lampShadows: true,
     post: true, ao: 'half', aa: 'taa', ssrSteps: 44, godRays: true, fogSteps: 24, cloudSteps: 36, motionBlur: true, flare: true, depthOfField: true,
     ssgi: true, contactShadows: true, aerial: true, lens: true, road: 2, terrainDetail: true, blades: 1, detailedTrees: true, carDetail: true, cloudSeaSteps: 26,
-    cloudSeaLayers: 1, rainDrops: 6000, grass: 1, props: 1, viewDistance: 16000, terrainCell: 1, cheapMaterials: false, carReflection: 1, anisotropy: 16, spatialAudio: true, voices: 40,
+    cloudSeaLayers: 1, rainDrops: 6000, grass: 1, props: 1, viewDistance: 16000, stream: 2600, terrainCell: 1, cheapMaterials: false, carReflection: 1, anisotropy: 16, spatialAudio: true, voices: 40,
   },
   high: {
     label: '高', scale: { min: 0.75, max: 1 }, targetFps: 60, fpsCap: 0, dynamicScale: true,
     cascades: 3, shadowMap: 2048, shadowFar: 900, shadowRadius: 1.5, lampShadows: true,
     post: true, ao: 'half', aa: 'smaa', ssrSteps: 26, godRays: true, fogSteps: 14, cloudSteps: 0, motionBlur: true, flare: true, depthOfField: false,
     ssgi: false, contactShadows: false, aerial: false, lens: false, road: 1, terrainDetail: false, blades: 0, detailedTrees: false, carDetail: true, cloudSeaSteps: 0,
-    cloudSeaLayers: 14, rainDrops: 4000, grass: 0.5, props: 0.8, viewDistance: 9000, terrainCell: 1, cheapMaterials: false, carReflection: 0, anisotropy: 8, spatialAudio: true, voices: 32,
+    cloudSeaLayers: 14, rainDrops: 4000, grass: 0.5, props: 0.8, viewDistance: 9000, stream: 2200, terrainCell: 1, cheapMaterials: false, carReflection: 0, anisotropy: 8, spatialAudio: true, voices: 32,
   },
   medium: {
     label: '中', scale: { min: 0.6, max: 0.85 }, targetFps: 60, fpsCap: 60, dynamicScale: true,
     cascades: 2, shadowMap: 1024, shadowFar: 260, shadowRadius: 1, lampShadows: false,
     post: true, ao: 'off', aa: 'fxaa', ssrSteps: 0, godRays: false, fogSteps: 0, cloudSteps: 0, motionBlur: false, flare: false, depthOfField: false,
     ssgi: false, contactShadows: false, aerial: false, lens: false, road: 0, terrainDetail: false, blades: 0, detailedTrees: false, carDetail: false, cloudSeaSteps: 0,
-    cloudSeaLayers: 8, rainDrops: 2000, grass: 0.2, props: 0.5, viewDistance: 5000, terrainCell: 1.5, cheapMaterials: false, carReflection: 0, anisotropy: 4, spatialAudio: true, voices: 22,
+    cloudSeaLayers: 8, rainDrops: 2000, grass: 0.2, props: 0.5, viewDistance: 5000, stream: 1600, terrainCell: 1.5, cheapMaterials: false, carReflection: 0, anisotropy: 4, spatialAudio: true, voices: 22,
   },
   low: {
     label: '低', scale: { min: 0.5, max: 0.75 }, targetFps: 30, fpsCap: 30, dynamicScale: true,
     cascades: 1, shadowMap: 1024, shadowFar: 34, shadowRadius: 1, lampShadows: false,
     post: false, ao: 'off', aa: 'off', ssrSteps: 0, godRays: false, fogSteps: 0, cloudSteps: 0, motionBlur: false, flare: false, depthOfField: false,
     ssgi: false, contactShadows: false, aerial: false, lens: false, road: 0, terrainDetail: false, blades: 0, detailedTrees: false, carDetail: false, cloudSeaSteps: 0,
-    cloudSeaLayers: 4, rainDrops: 800, grass: 0, props: 0.25, viewDistance: 2200, terrainCell: 2, cheapMaterials: true, carReflection: 0, anisotropy: 1, spatialAudio: false, voices: 12,
+    cloudSeaLayers: 4, rainDrops: 800, grass: 0, props: 0.25, viewDistance: 2200, stream: 1000, terrainCell: 2, cheapMaterials: true, carReflection: 0, anisotropy: 1, spatialAudio: false, voices: 12,
   },
 };
 

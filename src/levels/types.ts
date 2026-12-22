@@ -1,4 +1,5 @@
 import type { EnvironmentPreset } from '../env/presets';
+import type { MotorwayInfo } from './highway';
 
 export interface LevelMode {
   id: string;
@@ -9,13 +10,34 @@ export interface LevelMode {
 
 /** 路邊的停車場與觀景台：緊貼道路外緣的一塊平地 */
 export interface Lot {
-  kind: 'viewpoint' | 'rest' | 'summit';
+  kind: 'viewpoint' | 'rest' | 'summit' | 'service';
   name: string;
   /** 中心的里程（公尺） */
   s: number;
   side: 1 | -1;
   length: number;
   depth: number;
+}
+
+/** OSM 建築物輪廓（關卡區域座標），points 相對於 center */
+export interface Building {
+  town: string;
+  /** 最近的道路里程（公尺） */
+  s: number;
+  levels: number;
+  kind: string;
+  name: string | null;
+  points: [number, number][];
+  center: [number, number];
+}
+
+/** 計時檢查點 */
+export interface Checkpoint {
+  id: string;
+  name: string;
+  /** 里程（公尺） */
+  s: number;
+  elevation: number;
 }
 
 /** 新增關卡就是新增一個 LevelDefinition。 */
@@ -61,6 +83,20 @@ export interface LevelDefinition {
     summit?: { title: string; subtitle: string };
   };
   modes: LevelMode[];
+  /** 長路線：場景依車子位置分段載入與釋放 */
+  stream?: {
+    /** 一段的長度（公尺） */
+    section: number;
+  };
+  /** 依序經過的計時檢查點（第一個是起點） */
+  checkpoints?: Checkpoint[];
+  /** 沿路的路段名稱（小地圖顯示）：從這個里程開始 */
+  segments?: { name: string; s: number }[];
+  /** 里程對照 [s, 公里]，有值時取代 kmStart + s 的換算 */
+  kms?: [number, number][];
+  buildings?: Building[];
+  /** 國道：多車道單向、中央分隔與隔音牆、交流道與設施，以及換段資訊 */
+  motorway?: MotorwayInfo;
   /** npm run scan -- --fix 產生的修正（public/levels/<id>/fixes.json） */
   fixes?: LevelFixes;
 }
@@ -70,4 +106,28 @@ export interface LevelFixes {
   cuts: { s: number; length: number }[];
   /** 路邊設施的高度修正，鍵為「種類:取樣點:側」 */
   props: Record<string, number>;
+}
+
+/** 里程 s（公尺）換成公里數；有里程對照表時用表內插（真實里程牌不一定等距） */
+export function kmAt(def: Pick<LevelDefinition, 'kmStart' | 'kms'>, s: number): number {
+  const t = def.kms;
+  if (!t?.length) return (def.kmStart ?? 0) + s / 1000;
+  let i = 0;
+  while (i < t.length - 2 && t[i + 1][0] < s) i++;
+  const [s0, k0] = t[i];
+  const [s1, k1] = t[Math.min(i + 1, t.length - 1)];
+  return s1 === s0 ? k0 + (s - s0) / 1000 : k0 + ((k1 - k0) * (s - s0)) / (s1 - s0);
+}
+
+/** kmAt 的反函數：公里數換成里程 s（公尺） */
+export function sAtKm(def: Pick<LevelDefinition, 'kmStart' | 'kms'>, km: number): number {
+  const t = def.kms;
+  if (!t?.length) return (km - (def.kmStart ?? 0)) * 1000;
+  // 國3 北上的里程是遞減的
+  const dir = t[t.length - 1][1] < t[0][1] ? -1 : 1;
+  let i = 0;
+  while (i < t.length - 2 && dir * t[i + 1][1] < dir * km) i++;
+  const [s0, k0] = t[i];
+  const [s1, k1] = t[Math.min(i + 1, t.length - 1)];
+  return k1 === k0 ? s0 + (km - k0) * 1000 : s0 + ((s1 - s0) * (km - k0)) / (k1 - k0);
 }

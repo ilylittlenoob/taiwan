@@ -43,7 +43,7 @@ export interface EnvironmentPreset {
 
 const NEUTRAL: Grade = { shadows: [1, 1, 1], highlights: [1, 1, 1], saturation: 1.05, contrast: 1.04 };
 
-const BASE: EnvironmentPreset = {
+export const BASE: EnvironmentPreset = {
   hour: 15.6, timeScale: 0.04, season: 'spring', overcast: 0, rain: 0, wet: 0, snow: 0,
   turbidity: 3, rayleigh: 1.2, cloudCover: 0.4, cloudShadow: 0.45, fogDensity: 0.0008, godRays: 0.5, grade: NEUTRAL,
 };

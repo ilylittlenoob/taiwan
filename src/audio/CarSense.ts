@@ -1,7 +1,7 @@
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { Quaternion, Vector3 } from 'three';
 import { clamp } from '../core/math';
-import { ROAD, type RoadPath } from '../levels/RoadPath';
+import { type RoadPath } from '../levels/RoadPath';
 import type { VehicleSim } from '../vehicle/VehicleSim';
 import type { CarSound } from './CarAudio';
 
@@ -51,7 +51,7 @@ export class CarSense {
         const offset = Math.abs((w.contact.x - p.x) * p.rx + (w.contact.z - p.z) * p.rz);
         return {
           slip: w.slip * place.wet, slideSpeed: w.slideSpeed, grounded: w.grounded,
-          gravel: clamp((offset - ROAD.lane - 0.1) / 0.3, 0, 1),
+          gravel: clamp((offset - road.w.lane - 0.1) / 0.3, 0, 1),
           bump: this.bumps[i],
           x: w.mount.x, y: w.mount.y - w.length, z: w.mount.z,
         };

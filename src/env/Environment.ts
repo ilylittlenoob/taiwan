@@ -58,6 +58,8 @@ export class Environment {
   }
 
   private bank = 0;
+  /** 霧的最低濃度：低畫質的長路線只載入 1 km，用霧遮住更遠處 */
+  minFog = 0;
 
   constructor(
     private readonly scene: THREE.Scene,
@@ -114,6 +116,7 @@ export class Environment {
       this.sea = { bottom: p.cloudSea.y + rise, top: p.cloudSea.y + rise + p.cloudSea.thickness * 1.25, time: this.clouds.time, haze, noise: this.clouds.noise };
     }
     density += p.rain * 0.0022;
+    density = Math.max(density, this.minFog);
     this.fog.density = density;
     this.mist = clamp(density * 55 + p.rain * 0.6, 0, 1);
     ATMO[7] = p.valleyFog?.density ?? 0;

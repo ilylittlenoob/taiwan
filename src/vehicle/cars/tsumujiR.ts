@@ -1,3 +1,4 @@
+import { ellipse, rect, round } from './parts';
 import type { CarSpec } from './types';
 
 /** 前中置雙轉子跑車 */
@@ -44,7 +45,7 @@ export default {
     { id: 'silver', label: '鈦銀', upper: 0x9a9fa4, lower: 0x9a9fa4, metalness: 0.75 },
   ],
   shape: {
-    front: 2.14, rear: -2.14, corner: 0.46, halfWidth: 0.872, taperFront: 0.09, taperRear: 0.08, flare: [0.022, 0.03], arch: 0.375, bow: [0.26, 0.17], smooth: true,
+    front: 2.14, rear: -2.14, corner: 0.46, halfWidth: 0.872, taperFront: 0.09, taperRear: 0.08, flare: [0.022, 0.03], arch: 0.397, bow: [0.26, 0.17], smooth: true,
     belt: [[-2.14, 0.8], [-1.95, 0.88], [-1.4, 0.92], [-0.6, 0.85], [0.55, 0.82], [1.2, 0.8], [1.7, 0.69], [2.0, 0.56], [2.14, 0.47]],
     roof: [[-1.68, 0.905], [-0.95, 1.16], [-0.65, 1.215], [-0.35, 1.225], [-0.1, 1.195], [0.0, 1.165], [0.55, 0.82]],
     cabin: [0.735, 0.525], cowl: 0.55, roofFront: 0, roofRear: -0.95, hatchEnd: -1.68, split: 0.45, tuck: [0.08, 0.11], sill: 0.15, hoodCrown: 0.055,
@@ -55,6 +56,19 @@ export default {
     mouths: [{ y: [0.2, 0.34], w: 0.4, oval: true }],
     tail: { style: 'bar', y: [0.62, 0.74], x: [0.3, 0.7] },
     wing: { style: 'hoop', y: 0.86, z: -1.92, w: 1.42, h: 0.2 },
-    exhausts: [-0.5], plate: { front: 0.4, rear: 0.54 }, rim: { radius: 0.222, spokes: 5, color: 0xa7abb0 },
+    interior: { dash: 'retro', color: 0x161618, seat: 0x26262a, trim: 0x34353a, seats: 'sport', wheel: 'three', shifter: 'manual' },
+    fenders: [0.045, 0.04],
+    graphics: [
+      // 大橢圓進氣口與兩顆小圓燈
+      { on: 'front', pts: ellipse(0, 0.27, 0.42, 0.07), mat: 'black', mirror: false },
+      { on: 'front', pts: ellipse(0, 0.27, 0.38, 0.05), mat: 'grille', out: 0.008, mirror: false },
+      ...round('front', 0.6, 0.3, 0.034, 'amber'),
+      // 燻黑透明的全寬尾燈面板，裡面三顆圓燈
+      { on: 'rear', pts: rect(-0.8, 0.615, 0.8, 0.745), mat: 'gloss', round: 0.04, mirror: false },
+      ...round('rear', 0.38, 0.68, 0.045, 'reverse', { out: 0.007 }),
+      ...round('rear', 0.53, 0.68, 0.05, 'tail', { out: 0.007 }),
+      ...round('rear', 0.68, 0.68, 0.05, 'tail', { out: 0.007 }),
+    ],
+    exhausts: [-0.4], plate: { front: 0.4, rear: 0.54 }, rim: { radius: 0.222, spokes: 5, color: 0xa7abb0 },
   },
 } satisfies CarSpec as CarSpec;

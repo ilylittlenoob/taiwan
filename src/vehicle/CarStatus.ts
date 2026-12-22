@@ -5,12 +5,14 @@ import type { VehicleSim } from './VehicleSim';
 /** 汽油密度 g/L、每度電耗油 g/kWh */
 const FUEL_DENSITY = 745;
 const BSFC = 285;
-const TANK = 50;
+export const TANK = 50;
 
 /** 車機「車輛」頁的數值：油耗、水溫、油溫、胎溫。只供顯示，不影響操控。 */
 export class CarStatus {
   /** 剩餘油量（公升） */
   fuel = TANK * 0.82;
+  /** 油量最低降到多少；國道開啟油量系統時為 0（真的會沒油） */
+  floor = TANK * 0.1;
   /** 累計用油（公升）與里程（公尺） */
   used = 0;
   distance = 0;
@@ -51,7 +53,7 @@ export class CarStatus {
     const grams = coasting ? 0 : (kw * BSFC) / 3600 + (car.rpm / 1000) * peak * 0.00075;
     const litres = (grams / FUEL_DENSITY) * dt;
     this.used += litres;
-    this.fuel = Math.max(TANK * 0.1, this.fuel - litres); // 不會真的沒油
+    this.fuel = Math.max(this.floor, this.fuel - litres);
     this.distance += v * dt;
     this.rate += ((grams / FUEL_DENSITY) * 3600 - this.rate) * (1 - Math.exp(-dt * 2));
 

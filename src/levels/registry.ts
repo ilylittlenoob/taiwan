@@ -1,0 +1,102 @@
+import { Corridor } from './Corridor';
+import { motorway, RoadPath } from './RoadPath';
+import { HIGHWAY_MODES, legId, loadLeg } from './highway';
+import { planEdges, planMotorwayEdges, type EdgePlan, type Side } from './roadside';
+import { TerrainField } from './TerrainField';
+import { TEST_LEVEL } from './testTrack';
+import type { LevelDefinition, LevelMode } from './types';
+import { loadWuling, WULING_MODES } from './wuling';
+import { loadWulingFull, WULING_FULL_MODES } from './wulingFull';
+
+/** 關卡清單與載入。不依賴畫面，地形 worker 也用這裡。 */
+export interface LevelEntry {
+  id: string;
+  name: string;
+  description: string;
+  modes: LevelMode[];
+  /** 依序的計時檢查點名稱（選單用，和 LevelDefinition.checkpoints 對應）；有值時可以選全程、單段或自由駕駛 */
+  stops?: string[];
+  /** 國道路線（n1s、n3n）：選單改成國道的出發頁 */
+  route?: string;
+  load(): Promise<LevelDefinition>;
+}
+
+/** 讀取關卡定義，並套用掃描工具產生的修正（沒有修正檔就略過） */
+export async function loadLevel(entry: LevelEntry): Promise<LevelDefinition> {
+  const def = await entry.load();
+  try {
+    // 國道的分段用分段自己的 id（highway-n1s-3）
+    const res = await fetch(`${import.meta.env.BASE_URL}levels/${def.motorway ? def.id : entry.id}/fixes.json`);
+    if (res.ok && res.headers.get('content-type')?.includes('json')) def.fixes = (await res.json()) as LevelDefinition['fixes'];
+  } catch {
+    // 沒有修正檔
+  }
+  return def;
+}
+
+export const LEVELS: LevelEntry[] = [
+  {
+    id: 'wuling',
+    name: '武嶺（台14甲）',
+    description: '鳶峰到武嶺，海拔 2750 爬升到 3275 公尺，全長 7.4 公里。真實道路與地形。',
+    modes: WULING_MODES,
+    load: loadWuling,
+  },
+  {
+    id: 'wuling-full',
+    name: '台14甲 全程：霧社 → 武嶺',
+    description: '霧社出發，經清境、翠峰、鳶峰、昆陽到武嶺，海拔 1150 爬升到 3275 公尺，全長 31 公里。有分段計時與存檔。',
+    modes: WULING_FULL_MODES,
+    stops: ['霧社', '清境', '翠峰', '鳶峰', '昆陽', '武嶺'],
+    load: loadWulingFull,
+  },
+  {
+    id: 'highway',
+    name: '國道：台北 → 高雄（國1 南下）',
+    description: '中山高速公路，台北交流道到高雄端 349 km，真實路線與地形。三線道、中央分隔、ETC 門架與服務區。',
+    modes: HIGHWAY_MODES,
+    route: 'n1s',
+    load: () => loadLeg('n1s', 0),
+  },
+  {
+    id: 'highway3',
+    name: '國道：高雄 → 台北（國3 北上）',
+    description: '福爾摩沙高速公路，大鵬灣端到汐止 421 km，山線隧道與高架橋。開到終點會接回國1 南下，整圈約 770 km。',
+    modes: HIGHWAY_MODES,
+    route: 'n3n',
+    load: () => loadLeg('n3n', 0),
+  },
+  {
+    id: 'test',
+    name: '測試環道',
+    description: '環形練習場，有髮夾彎、S 彎與一段隧道。',
+    modes: TEST_LEVEL.modes,
+    load: async () => TEST_LEVEL,
+  },
+];
+
+/** 關卡的純計算部分：道路、地形、路緣與整地。主執行緒與地形 worker 各建一份，結果相同。 */
+export interface LevelCore {
+  road: RoadPath;
+  terrain: TerrainField | null;
+  edges: Record<Side, EdgePlan>;
+  corridor: Corridor | null;
+}
+
+/** 依 id 讀取關卡；國道的每一段是 highway-<路線>-<段> */
+export async function loadById(id: string): Promise<LevelDefinition> {
+  const leg = /^highway-(\w+)-(\d+)$/.exec(id);
+  if (leg) return loadLevel({ id, name: '', description: '', modes: HIGHWAY_MODES, load: () => loadLeg(leg[1], Number(leg[2])) });
+  const entry = LEVELS.find((l) => l.id === id);
+  if (!entry) throw new Error(`沒有關卡 ${id}`);
+  return loadLevel(entry);
+}
+export { legId };
+
+export function levelCore(def: LevelDefinition): LevelCore {
+  const road = new RoadPath(def.points, def.closed, def.motorway ? motorway(def.motorway.lanes) : undefined);
+  const terrain = def.macro ? new TerrainField(road, def) : null;
+  const side = (s: Side) => (def.motorway ? planMotorwayEdges(road, s, def.motorway.walls, def.lots) : planEdges(road, terrain, s, def.highway));
+  const edges = { [-1]: side(-1), 1: side(1) } as Record<Side, EdgePlan>;
+  return { road, terrain, edges, corridor: terrain ? new Corridor(road, terrain, edges, def.fixes) : null };
+}

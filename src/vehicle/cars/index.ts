@@ -3,7 +3,7 @@ import type { CarSpec } from './types';
 export * from './types';
 
 /** 這個資料夾裡每個車輛檔案都會自動加入 */
-const files = import.meta.glob<{ default: CarSpec }>(['./*.ts', '!./index.ts', '!./types.ts'], { eager: true });
+const files = import.meta.glob<{ default: CarSpec }>(['./*.ts', '!./index.ts', '!./types.ts', '!./parts.ts'], { eager: true });
 
 export const CARS: CarSpec[] = Object.values(files)
   .map((f) => f.default)

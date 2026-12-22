@@ -54,6 +54,7 @@ export class Hud {
   private car!: CarSpec;
   private promptKey = '';
   private toastTimer = 0;
+  private readonly flashEl = document.createElement('div');
 
   constructor(root: HTMLElement) {
     this.el.className = 'hud';
@@ -66,7 +67,8 @@ export class Hud {
     const toast = document.createElement('p');
     toast.className = 'toast';
     toast.setAttribute('role', 'status');
-    root.append(this.el, toast);
+    this.flashEl.className = 'flash';
+    root.append(this.el, toast, this.flashEl);
     const $ = (s: string) => this.el.querySelector<HTMLElement>(s)!;
     this.parts = { speed: $('.speed'), gear: $('.gear'), mode: $('.mode'), info: $('.info'), prompts: $('.prompts'), dial: $('.dial'), toast };
     this.setCar(carById(DEFAULT_CAR));
@@ -105,6 +107,14 @@ export class Hud {
       this.promptKey = key;
       p.prompts.innerHTML = promptsHtml(s.device, s.input, s.manual, awd);
     }
+  }
+
+  /** 測速照相的閃光 */
+  flash(): void {
+    const f = this.flashEl;
+    f.classList.remove('on');
+    void f.offsetWidth;
+    f.classList.add('on');
   }
 
   toast(text: string): void {

@@ -1,3 +1,4 @@
+import { lamp, rect, round } from './parts';
 import type { CarSpec } from './types';
 
 /** 四門四驅渦輪房車 */
@@ -46,7 +47,7 @@ export default {
     { id: 'grey', label: '灰鐵', upper: 0x4d5257, lower: 0x4d5257, metalness: 0.6 },
   ],
   shape: {
-    front: 2.23, rear: -2.23, corner: 0.27, halfWidth: 0.87, taperFront: 0.055, taperRear: 0.045, flare: [0.024, 0.028], arch: 0.385, bow: [0.13, 0.07], smooth: true,
+    front: 2.23, rear: -2.23, corner: 0.27, halfWidth: 0.87, taperFront: 0.055, taperRear: 0.045, flare: [0.024, 0.028], arch: 0.407, bow: [0.13, 0.07], smooth: true,
     belt: [[-2.23, 0.97], [-2.0, 1.01], [-1.3, 1.02], [-0.4, 0.97], [0.72, 0.95], [1.4, 0.89], [1.95, 0.84], [2.23, 0.77]],
     roof: [[-1.5, 1.018], [-0.95, 1.36], [-0.7, 1.41], [-0.3, 1.435], [0.0, 1.415], [0.14, 1.38], [0.72, 0.95]],
     cabin: [0.76, 0.585], cowl: 0.72, roofFront: 0.14, roofRear: -0.95, hatchEnd: -1.5, split: 0.48, tuck: [0.05, 0.065], sill: 0.17, hoodCrown: 0.03,
@@ -57,8 +58,24 @@ export default {
     mouths: [{ y: [0.23, 0.44], w: 0.56, mesh: true }, { y: [0.56, 0.63], w: 0.34, mesh: true }],
     tail: { style: 'blocks', y: [0.74, 0.93], x: [0.48, 0.85] },
     wing: { style: 'high', y: 1.3, z: -2.03, w: 1.5 },
+    interior: { dash: 'modern', color: 0x141416, seat: 0x23242a, trim: 0x3c4048, seats: 'bucket', wheel: 'three', shifter: 'manual' },
+    fenders: [0.025, 0.02],
+    graphics: [
+      // 大開口梯形格柵（中間有車身色橫樑）、往後掃的透明頭燈
+      { on: 'front', pts: [[-0.46, 0.58], [0.46, 0.58], [0.56, 0.22], [-0.56, 0.22]], round: 0.05, mat: 'black', mirror: false },
+      { on: 'front', pts: [[-0.43, 0.56], [0.43, 0.56], [0.52, 0.24], [-0.52, 0.24]], round: 0.045, mat: 'grille', out: 0.008, mirror: false },
+      { on: 'front', pts: rect(-0.5, 0.44, 0.5, 0.48), mat: 'paint', out: 0.012, mirror: false },
+      ...lamp('front', [[0.46, 0.6], [0.86, 0.6], [1.04, 0.66], [1.02, 0.74], [0.78, 0.74], [0.5, 0.7]], 'lens', { round: 0.025, inset: 0.012 }),
+      ...round('front', 0.58, 0.655, 0.036, 'lens', { ring: 'chrome', out: 0.008 }),
+      ...round('front', 0.74, 0.66, 0.036, 'lens', { ring: 'chrome', out: 0.008 }),
+      ...round('front', 0.7, 0.3, 0.034, 'lens', { ring: 'gloss' }),
+      // 轉角的大尾燈
+      ...lamp('rear', [[0.48, 0.74], [0.92, 0.74], [1.04, 0.9], [0.98, 0.93], [0.5, 0.93]], 'tail', { round: 0.02 }),
+      { on: 'rear', pts: rect(0.54, 0.76, 0.7, 0.8), mat: 'reverse', round: 0.01, out: 0.011 },
+      { on: 'rear', pts: rect(0.72, 0.76, 0.86, 0.8), mat: 'amber', round: 0.01, out: 0.011 },
+    ],
     hoodVents: [{ x: 0, z: 1.38, w: 0.5, d: 0.2 }, { x: 0.45, z: 1.1, w: 0.16, d: 0.22 }, { x: -0.45, z: 1.1, w: 0.16, d: 0.22 }],
     splitter: true, skirts: true,
-    exhausts: [-0.56], plate: { front: 0.51, rear: 0.66 }, rim: { radius: 0.225, spokes: 10, color: 0xc4c8cc },
+    exhausts: [-0.56], plate: { front: 0.32, rear: 0.66 }, rim: { radius: 0.225, spokes: 10, color: 0xc4c8cc },
   },
 } satisfies CarSpec as CarSpec;

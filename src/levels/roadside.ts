@@ -1,11 +1,12 @@
 import { clamp } from '../core/math';
 import type { RoadPath } from './RoadPath';
 import type { TerrainField } from './TerrainField';
-import type { LevelDefinition } from './types';
+import { sAtKm, type LevelDefinition, type Lot } from './types';
 
 /** 路邊設施的自動配置規則。純計算，畫面由 RoadMesh 與 Props 負責。 */
 
-export type EdgeKind = 'rail' | 'wall' | 'concrete';
+/** rail 鋼板護欄、wall 山側駁坎、concrete 水泥護欄、noise 國道隔音牆、open 沒有護欄（服務區出入口） */
+export type EdgeKind = 'rail' | 'wall' | 'concrete' | 'noise' | 'open';
 
 /** 駁坎最低與最高的高度 */
 const WALL = { min: 0.85, max: 3.6 };
@@ -28,7 +29,10 @@ export interface Curve {
 }
 
 export interface RoadProp {
-  kind: 'mirror' | 'curve' | 'route' | 'altitude' | 'speed' | 'summit' | 'km' | 'winding' | 'rockfall' | 'ice' | 'trail';
+  kind:
+    | 'mirror' | 'curve' | 'route' | 'altitude' | 'speed' | 'summit' | 'km' | 'winding' | 'rockfall' | 'ice' | 'trail'
+    // 國道：出口預告、服務區預告、里程牌、百公尺牌、ETC 門架、測速照相與其預告
+    | 'exit' | 'service' | 'mkm' | 'hm' | 'gantry' | 'camera' | 'camwarn';
   index: number;
   side: Side;
   /** 1：給順向駕駛看；-1：給對向看 */
@@ -38,6 +42,8 @@ export interface RoadProp {
   turn?: 1 | -1;
   /** 反光鏡：急彎用兩面 */
   double?: boolean;
+  /** 跨越整個路面的設施（門架）往左延伸的寬度（公尺） */
+  reach?: number;
 }
 
 /** 靠山側是駁坎，臨谷側（或平緩處）是護欄。 */
@@ -82,6 +88,73 @@ export function planEdges(road: RoadPath, terrain: TerrainField | null, side: Si
   return { kinds, wall };
 }
 
+/**
+ * 國道兩側外緣是鋼板護欄（中央分隔另外由 RoadMesh 畫），
+ * OSM 有隔音牆的路段改成隔音牆。walls：[起, 訖] 里程（公尺）。
+ */
+export function planMotorwayEdges(road: RoadPath, side: Side, walls: { from: number; to: number; side: Side }[], lots: Lot[] = []): EdgePlan {
+  const n = road.samples.length;
+  const kinds = Array<EdgeKind>(n).fill('rail');
+  const per = road.length / road.segments;
+  for (const w of walls) if (w.side === side) kinds.fill('noise', Math.max(0, Math.floor(w.from / per)), Math.min(n, Math.ceil(w.to / per) + 1));
+  // 服務區：整段沒有護欄，可以開進停車場（頭尾留 20 m 護欄當分隔）
+  for (const l of lots) if (l.side === side) kinds.fill('open', Math.max(0, Math.round((l.s - l.length / 2 + 20) / per)), Math.min(n, Math.round((l.s + l.length / 2 - 20) / per)));
+  return { kinds, wall: Array<number>(n).fill(0) };
+}
+
+/** 國道的路邊設施：全部由路線資料的交流道、服務區、門架、測速位置算出 */
+export function planMotorwayProps(road: RoadPath, level: LevelDefinition): RoadProp[] {
+  const m = level.motorway!;
+  const n = road.samples.length;
+  const per = road.length / road.segments;
+  const at = (s: number) => Math.round(s / per);
+  const props: RoadProp[] = [];
+  // 隧道裡、洞口與橋頭前後、分段的頭尾不擺設施：地面在那裡會突然變高或變低
+  const ends = [...(level.tunnels ?? []).map(([a, b]) => [a - 40, b + 40]), ...m.bridges.flatMap((b) => [[b.from - 30, b.from + 30], [b.to - 30, b.to + 30]])];
+  const margin = Math.ceil(30 / per);
+  const inside = (i: number) => i >= margin && i <= n - 1 - margin && !ends.some(([a, b]) => i * per >= a && i * per <= b);
+  /** 跨路面的設施固定位置，不挪 */
+  const fixed = (p: RoadProp) => {
+    if (inside(p.index)) props.push(p);
+  };
+  /** 路邊的牌子：被占用時往前挪，至少相距 14 m */
+  const place = (p: RoadProp) => {
+    for (let i = p.index, tries = 0; tries < 40; i--, tries++) {
+      if (!inside(i)) return;
+      if (props.some((o) => o.side === p.side && Math.abs(o.index - i) * per < 14)) continue;
+      props.push({ ...p, index: i });
+      return;
+    }
+  };
+  // 門架從右側路肩跨到中央分隔
+  const reach = road.w.rail - 0.3;
+  for (const g of m.gantries) fixed({ kind: 'gantry', index: at(g.s), side: 1, facing: 1, reach });
+  for (const c of m.cameras) {
+    fixed({ kind: 'camera', index: at(c.s), side: 1, facing: 1 });
+    place({ kind: 'camwarn', index: at(c.s - 300), side: 1, facing: 1 });
+    place({ kind: 'speed', index: at(c.s - 260), side: 1, facing: 1, text: String(c.limit ?? m.speedLimit) });
+  }
+  for (const e of m.exits) {
+    const name = e.name.replace(/(交流道|系統交流道|系統)$/, '');
+    for (const d of [2000, 1000, 500]) place({ kind: 'exit', index: at(e.s - d), side: 1, facing: 1, text: `${e.ref ?? ''}|${name}|${d >= 1000 ? `${d / 1000} 公里` : `${d} 公尺`}` });
+    // 匝道接回主線後的速限
+    place({ kind: 'speed', index: at(e.s + 600), side: 1, facing: 1, text: String(m.speedLimit) });
+  }
+  for (const v of m.services) for (const d of [2000, 500]) place({ kind: 'service', index: at(v.s - d), side: 1, facing: 1, text: `${v.name}|${d >= 1000 ? `${d / 1000} 公里` : `${d} 公尺`}` });
+  // 里程牌每公里、百公尺牌每 100 m：依真實里程
+  const kms = level.kms ?? [];
+  const dir = kms.length > 1 && kms[kms.length - 1][1] < kms[0][1] ? -1 : 1;
+  const km0 = dir > 0 ? Math.ceil((level.kmStart ?? 0) * 10) : Math.floor((level.kmStart ?? 0) * 10);
+  for (let k = km0; k >= 0; k += dir) {
+    const s = sAtKm(level, k / 10);
+    if (s >= road.length) break;
+    if (s < 0) continue;
+    if (k % 10 === 0) place({ kind: 'mkm', index: at(s), side: 1, facing: 1, text: String(k / 10) });
+    else fixed({ kind: 'hm', index: at(s), side: -1, facing: 1 });
+  }
+  return props;
+}
+
 /** 把連續相同的種類合併成區段，to 包含在內。 */
 export function runs(kinds: EdgeKind[]): { kind: EdgeKind; from: number; to: number }[] {
   const out: { kind: EdgeKind; from: number; to: number }[] = [];
@@ -122,6 +195,7 @@ export function planProps(
   level: LevelDefinition,
   extra: { edges?: Record<Side, EdgePlan>; ice?: Float32Array } = {},
 ): RoadProp[] {
+  if (level.motorway) return planMotorwayProps(road, level);
   const signs = level.signs;
   if (!signs) return [];
   const n = road.samples.length;
@@ -141,8 +215,8 @@ export function planProps(
 
   // 里程牌與登山口的位置固定，優先放
   if (level.kmStart !== undefined)
-    for (let km = Math.ceil(level.kmStart); (km - level.kmStart) * 1000 < road.length; km++)
-      place({ kind: 'km', index: Math.round((((km - level.kmStart) * 1000) / road.length) * road.segments), side: 1, facing: 1, text: String(km) });
+    for (let km = Math.ceil(level.kmStart); sAtKm(level, km) < road.length; km++)
+      place({ kind: 'km', index: Math.round((sAtKm(level, km) / road.length) * road.segments), side: 1, facing: 1, text: String(km) });
   for (const t of level.trailheads ?? [])
     place({ kind: 'trail', index: Math.round((t.s / road.length) * road.segments), side: 1, facing: 1, text: t.name });
 

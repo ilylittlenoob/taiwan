@@ -2,10 +2,10 @@ import * as THREE from 'three';
 import { weathered, type Surface } from '../env/atmosphere';
 
 /** 把 PBR 材質換成 MeshLambertMaterial，用於低畫質。保留貼圖、頂點色、自發光與天氣反應。 */
-export function cheapen(root: THREE.Object3D): void {
-  const done = new Map<THREE.Material, THREE.Material>();
+export function cheapen(root: THREE.Object3D, done = new Map<THREE.Material, THREE.Material>()): void {
   const swap = (m: THREE.Material): THREE.Material => {
     if (!(m instanceof THREE.MeshStandardMaterial)) return m;
+    // 分段載入時同一份共用材質會遇到很多次
     const known = done.get(m);
     if (known) return known;
     const l = new THREE.MeshLambertMaterial({

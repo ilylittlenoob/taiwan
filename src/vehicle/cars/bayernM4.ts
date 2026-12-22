@@ -1,3 +1,4 @@
+import { lamp, rect } from './parts';
 import type { CarSpec } from './types';
 
 /** 雙渦輪直六四驅雙門跑車：可切換 4WD／4WD Sport／2WD */
@@ -52,7 +53,7 @@ export default {
     { id: 'black', label: '寶石黑', upper: 0x121316, lower: 0x121316, metalness: 0.6 },
   ],
   shape: {
-    front: 2.45, rear: -2.35, corner: 0.34, halfWidth: 0.94, taperFront: 0.06, taperRear: 0.04, flare: [0.024, 0.03], arch: 0.415, bow: [0.16, 0.08], smooth: true,
+    front: 2.45, rear: -2.35, corner: 0.34, halfWidth: 0.94, taperFront: 0.06, taperRear: 0.04, flare: [0.024, 0.03], arch: 0.437, bow: [0.16, 0.08], smooth: true,
     belt: [[-2.35, 1.0], [-2.1, 1.03], [-1.4, 1.03], [-0.5, 0.98], [0.75, 0.95], [1.5, 0.9], [2.05, 0.83], [2.45, 0.72]],
     roof: [[-1.9, 1.04], [-1.05, 1.31], [-0.7, 1.375], [-0.3, 1.39], [0.0, 1.36], [0.18, 1.32], [0.75, 0.95]],
     cabin: [0.79, 0.6], cowl: 0.75, roofFront: 0.18, roofRear: -1.05, hatchEnd: -1.9, split: 0.5, tuck: [0.05, 0.08], sill: 0.18, hoodCrown: 0.04,
@@ -63,7 +64,23 @@ export default {
     mouths: [{ y: [0.4, 0.68], w: 0.28, mesh: true }, { y: [0.18, 0.34], w: 0.72, mesh: true }],
     tail: { style: 'bar', y: [0.82, 0.94], x: [0.4, 0.9] },
     wing: { style: 'lip', y: 1.04, z: -2.26, w: 1.4 },
+    interior: { dash: 'modern', color: 0x141416, seat: 0xc2581a, trim: 0x1c1d20, seats: 'bucket', wheel: 'three', shifter: 'auto' },
+    fenders: [0.03, 0.025],
+    graphics: [
+      // 直立的大雙腎格柵、細長頭燈與 L 形日行燈、兩側大進氣口
+      ...lamp('front', [[0.035, 0.3], [0.27, 0.3], [0.28, 0.7], [0.04, 0.72]], 'grille', { round: 0.05, frame: 'gloss', inset: 0.016 }),
+      ...[0.36, 0.42, 0.48, 0.54, 0.6, 0.66].map((y) => ({ on: 'front' as const, pts: rect(0.05, y, 0.26, y + 0.012), mat: 'gloss' as const, out: 0.012 })),
+      ...lamp('front', [[0.4, 0.66], [0.86, 0.68], [1.06, 0.74], [1.04, 0.79], [0.7, 0.78], [0.42, 0.72]], 'lens', { round: 0.02, inset: 0.01 }),
+      { on: 'front', pts: [[0.6, 0.735], [0.92, 0.745], [0.92, 0.755], [0.61, 0.747]], mat: 'drl', out: 0.012 },
+      { on: 'front', pts: [[0.6, 0.69], [0.612, 0.69], [0.612, 0.747], [0.6, 0.747]], mat: 'drl', out: 0.012 },
+      { on: 'front', pts: [[0.48, 0.2], [0.86, 0.2], [0.92, 0.52], [0.56, 0.5]], round: 0.04, mat: 'black' },
+      { on: 'front', pts: rect(-0.9, 0.16, 0.9, 0.19), mat: 'carbon', out: 0.022, mirror: false },
+      // 細長包角尾燈
+      ...lamp('rear', [[0.42, 0.83], [0.94, 0.82], [1.08, 0.9], [0.96, 0.93], [0.44, 0.92]], 'tail', { round: 0.015, frame: 'gloss' }),
+      { on: 'rear', pts: rect(0.48, 0.86, 0.62, 0.88), mat: 'reverse', out: 0.01 },
+      { on: 'rear', pts: rect(-0.7, 0.18, 0.7, 0.3), mat: 'carbon', round: 0.02, mirror: false },
+    ],
     splitter: true, skirts: true,
-    exhausts: [-0.62, -0.48, 0.48, 0.62], plate: { front: 0.3, rear: 0.7 }, rim: { radius: 0.255, spokes: 10, color: 0x2b2d31 },
+    exhausts: [-0.62, -0.48, 0.48, 0.62], plate: { front: 0.24, rear: 0.7 }, rim: { radius: 0.255, spokes: 10, color: 0x2b2d31 },
   },
 } satisfies CarSpec as CarSpec;

@@ -367,3 +367,43 @@ kbd {
 .scan-marks { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 19; }
 .scan-marks i { position: absolute; left: -8px; top: -8px; width: 16px; height: 16px; border: 2px solid #fff; box-shadow: 0 0 6px #000; }
 i.red { background: #e8402f; } i.yellow { background: #f0b400; }
+
+/* 測速照相的閃光 */
+.flash {
+  position: absolute;
+  inset: 0;
+  background: #fff;
+  opacity: 0;
+  pointer-events: none;
+}
+.flash.on {
+  animation: flash 0.45s ease-out;
+}
+@keyframes flash {
+  0% { opacity: 0.85; }
+  100% { opacity: 0; }
+}
+
+/* 國道：行程統計與全島地圖 */
+.stats {
+  border-collapse: collapse;
+  margin: 4px 0 10px;
+}
+.stats th {
+  text-align: left;
+  font-weight: 400;
+  opacity: 0.7;
+  padding: 2px 18px 2px 0;
+}
+.stats td {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.island-map {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  max-height: 60vh;
+  background: #16242e;
+  border-radius: 6px;
+}

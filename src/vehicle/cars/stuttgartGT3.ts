@@ -1,3 +1,4 @@
+import { ellipse, lamp, rect } from './parts';
 import type { CarSpec } from './types';
 
 /** 後置自然進氣水平對臥六缸：9000 轉，收油時車尾會甩出 */
@@ -47,7 +48,7 @@ export default {
     { id: 'silver', label: '月光銀', upper: 0xa8adb2, lower: 0xa8adb2, metalness: 0.75 },
   ],
   shape: {
-    front: 2.24, rear: -2.33, corner: 0.4, halfWidth: 0.926, taperFront: 0.08, taperRear: 0.05, flare: [0.02, 0.05], arch: 0.415, bow: [0.24, 0.12], smooth: true,
+    front: 2.24, rear: -2.33, corner: 0.4, halfWidth: 0.926, taperFront: 0.08, taperRear: 0.05, flare: [0.02, 0.05], arch: 0.437, bow: [0.24, 0.12], smooth: true,
     belt: [[-2.33, 0.88], [-2.1, 0.96], [-1.4, 0.97], [-0.4, 0.9], [0.6, 0.83], [1.4, 0.76], [1.95, 0.68], [2.24, 0.58]],
     roof: [[-2.0, 0.97], [-1.5, 1.08], [-0.95, 1.22], [-0.55, 1.28], [-0.2, 1.275], [0.05, 1.24], [0.6, 0.83]],
     cabin: [0.76, 0.55], cowl: 0.6, roofFront: 0.05, roofRear: -0.55, hatchEnd: -2.0, split: 0.45, tuck: [0.06, 0.1], sill: 0.15, hoodCrown: 0.06,
@@ -58,6 +59,26 @@ export default {
     mouths: [{ y: [0.16, 0.36], w: 0.76, mesh: true }],
     tail: { style: 'bar', y: [0.84, 0.89], x: [0.05, 0.9] },
     wing: { style: 'high', y: 1.4, z: -2.05, w: 1.7 },
+    mirror: { z: 0.42, style: 'stalk' },
+    interior: { dash: 'race', color: 0x121214, seat: 0x1b1b1e, trim: 0xd8b818, seats: 'bucket', wheel: 'three', shifter: 'auto', cage: true },
+    fenders: [0.09, 0.07],
+    graphics: [
+      // 葉子板上的橢圓頭燈（四點日行燈）
+      { on: 'hood', pts: ellipse(0.6, 1.88, 0.13, 0.17), mat: 'gloss', out: 0.004 },
+      { on: 'hood', pts: ellipse(0.6, 1.88, 0.115, 0.155), mat: 'lens', out: 0.01 },
+      ...[[0.55, 1.83], [0.65, 1.83], [0.55, 1.93], [0.65, 1.93]].map(([x, z]) => ({ on: 'hood' as const, pts: ellipse(x, z, 0.022, 0.03), mat: 'drl' as const, out: 0.014 })),
+      // 三個進氣口
+      { on: 'front', pts: rect(-0.34, 0.17, 0.34, 0.37), round: 0.04, mat: 'black', mirror: false },
+      { on: 'front', pts: [[0.44, 0.17], [0.84, 0.17], [0.94, 0.38], [0.48, 0.38]], round: 0.04, mat: 'grille' },
+      { on: 'front', pts: rect(0.5, 0.405, 0.8, 0.418), mat: 'drl', out: 0.008 },
+      { on: 'front', pts: rect(-0.9, 0.15, 0.9, 0.17), mat: 'carbon', out: 0.03, mirror: false },
+      // 全寬細燈條、尾燈、引擎蓋格柵
+      { on: 'rear', pts: rect(-0.9, 0.855, 0.9, 0.87), mat: 'tail', out: 0.008, mirror: false },
+      ...lamp('rear', [[0.56, 0.82], [0.92, 0.82], [1.02, 0.88], [0.94, 0.905], [0.58, 0.9]], 'tail', { round: 0.015 }),
+      { on: 'deck', pts: rect(-0.42, -2.0, 0.42, -1.6), mat: 'black', round: 0.04, mirror: false },
+      ...[-1.95, -1.88, -1.81, -1.74, -1.67].map((z) => ({ on: 'deck' as const, pts: rect(-0.4, z, 0.4, z + 0.025), mat: 'paint' as const, out: 0.01, mirror: false })),
+      { on: 'rear', pts: rect(-0.7, 0.16, 0.7, 0.3), mat: 'carbon', round: 0.03, mirror: false },
+    ],
     splitter: true, skirts: true,
     exhausts: [-0.08, 0.08], plate: { front: 0.3, rear: 0.62 }, rim: { radius: 0.255, spokes: 10, color: 0x2a2c30 },
   },

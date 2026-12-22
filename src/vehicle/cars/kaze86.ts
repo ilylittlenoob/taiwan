@@ -1,3 +1,4 @@
+import { lamp, rect, slats } from './parts';
 import type { CarSpec } from './types';
 
 /** 80 年代的輕量後驅掀背跑車 */
@@ -40,7 +41,7 @@ export default {
     { id: 'silver', label: '銀黑', upper: 0xa9afb5, lower: 0x0c0c0e, metalness: 0.7 },
   ],
   shape: {
-    front: 2.04, rear: -2.04, corner: 0.17, halfWidth: 0.812, taperFront: 0.045, taperRear: 0.035, arch: 0.355, bow: [0.06, 0.035], smooth: false,
+    front: 2.04, rear: -2.04, corner: 0.17, halfWidth: 0.812, taperFront: 0.045, taperRear: 0.035, arch: 0.377, bow: [0.06, 0.035], smooth: false,
     belt: [[-2.04, 0.91], [-1.7, 0.93], [0.6, 0.875], [1.25, 0.795], [1.8, 0.69], [2.04, 0.63]],
     roof: [[-1.74, 0.93], [-0.86, 1.265], [-0.7, 1.31], [-0.42, 1.33], [-0.14, 1.315], [0.03, 1.275], [0.6, 0.875]],
     cabin: [0.715, 0.56], cowl: 0.6, roofFront: 0.03, roofRear: -0.86, hatchEnd: -1.74, split: 0.5, tuck: [0.05, 0.05], sill: 0.17, hoodCrown: 0.018,
@@ -51,6 +52,21 @@ export default {
     mouths: [{ y: [0.525, 0.575], w: 0.6, mesh: true }, { y: [0.245, 0.32], w: 0.33 }],
     tail: { style: 'bar', y: [0.672, 0.808], x: [0, 0.7] },
     wing: { style: 'lip', y: 1.0, z: -1.93, w: 1.3 },
+    interior: { dash: 'retro', color: 0x232427, seat: 0x45484f, trim: 0x2c2d30, seats: 'cloth', wheel: 'four', shifter: 'manual' },
+    fenders: [0.012, 0.01],
+    graphics: [
+      // 升降頭燈之間的細長格柵、保險桿上的方向燈、轉角的側標燈
+      { on: 'front', pts: rect(-0.4, 0.53, 0.4, 0.58), mat: 'black', mirror: false },
+      ...slats('front', 0.38, 0.535, 0.575, 3, 'gloss', 0.007),
+      ...lamp('front', rect(0.5, 0.39, 0.72, 0.45), 'amber', { inset: 0.008 }),
+      ...lamp('front', rect(0.8, 0.545, 1.0, 0.6), 'amber', { inset: 0.008 }),
+      // 全寬黑色尾燈面板
+      { on: 'rear', pts: rect(-0.8, 0.665, 0.8, 0.815), mat: 'gloss', mirror: false },
+      { on: 'rear', pts: rect(0.36, 0.68, 0.78, 0.8), mat: 'tail', out: 0.008 },
+      { on: 'rear', pts: rect(0.6, 0.684, 0.77, 0.715), mat: 'amber', out: 0.011 },
+      { on: 'rear', pts: rect(0.24, 0.69, 0.34, 0.79), mat: 'reverse', out: 0.008 },
+      ...slats('rear', 0.2, 0.69, 0.79, 4, 'black', 0.008),
+    ],
     exhausts: [-0.48], plate: { front: 0.42, rear: 0.585 }, rim: { radius: 0.186, spokes: 8, color: 0x55585e }, waistline: true, decal: 'KAZE 86',
   },
 } satisfies CarSpec as CarSpec;

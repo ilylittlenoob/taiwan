@@ -39,6 +39,9 @@ export class DebugPanel {
     return 1 / this.frameTime;
   }
 
+  /** 其他系統附加的列，例如分段載入的狀態 */
+  extra: (() => string[]) | null = null;
+
   update(dt: number, input: InputManager, renderer: Renderer, car: VehicleSim, quality: string): void {
     this.frameTime += (dt - this.frameTime) * 0.05;
     this.elapsed += dt;
@@ -54,6 +57,7 @@ export class DebugPanel {
       `draw calls ${render.calls}  三角形 ${(render.triangles / 1e6).toFixed(2)} M`,
       `幾何 ${memory.geometries}  貼圖 ${memory.textures}`,
       ...gpuCost(renderer),
+      ...(this.extra?.() ?? []),
       '',
       '[轉向]',
       ...steering(car),

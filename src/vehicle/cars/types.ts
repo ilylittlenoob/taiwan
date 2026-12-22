@@ -225,4 +225,48 @@ export interface Shape {
   rim: { radius: number; spokes: number; color: number };
   waistline?: boolean;
   decal?: string;
+  /** 前、後葉子板高出引擎蓋與行李箱的量（公尺）：跑車的蛙眼、寬體 */
+  fenders?: P2;
+  /**
+   * 貼在車身表面的圖形：頭燈、水箱罩、進氣口、尾燈、飾條。有設定時取代 lamps、mouths、tail 的簡易造型。
+   * front／rear：車頭、車尾展開圖，u 是從中央沿車身輪廓量的距離（正為 +X 側），y 是離地高度。
+   * hood／deck：俯視座標 (x, z)，貼在引擎蓋、行李箱上。
+   */
+  graphics?: Graphic[];
+  /** 後照鏡：z 位置、高度（離腰線）、造型 */
+  mirror?: { z: number; y?: number; style: 'classic' | 'aero' | 'stalk' };
+  /** 內裝 */
+  interior?: Interior;
+}
+
+export type GraphicMat = 'lens' | 'tail' | 'reverse' | 'amber' | 'drl' | 'black' | 'gloss' | 'chrome' | 'paint' | 'grille' | 'carbon';
+
+export interface Graphic {
+  on: 'front' | 'rear' | 'hood' | 'deck';
+  /** 多邊形頂點（展開圖座標）；或 circle：[中心 u, 中心 y, 半徑] */
+  pts?: P2[];
+  circle?: [number, number, number];
+  /** 多邊形轉角的圓角半徑 */
+  round?: number;
+  mat: GraphicMat;
+  /** 離車身表面的距離（公尺），越大的疊在越上面；預設 0.004 */
+  out?: number;
+  /** 左右對稱各一個（預設）；false 時只畫一個（通常在中央） */
+  mirror?: boolean;
+}
+
+/** 內裝造型：儀表板形式、內裝顏色、座椅、方向盤 */
+export interface Interior {
+  dash: 'retro' | 'modern' | 'race';
+  /** 內裝主色、座椅顏色、飾板顏色 */
+  color: number;
+  seat: number;
+  trim: number;
+  seats: 'cloth' | 'bucket' | 'sport';
+  /** 方向盤：三幅、四幅、賽車（平底） */
+  wheel: 'three' | 'four' | 'flat';
+  /** 中控台：手排桿、自排桿或旋鈕 */
+  shifter: 'manual' | 'auto';
+  /** 防滾籠 */
+  cage?: boolean;
 }

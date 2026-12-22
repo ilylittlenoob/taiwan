@@ -1,6 +1,8 @@
 import { Matrix4, Vector3 } from 'three';
+import { tunnelBores, tunnelRoof } from '../tunnelShape';
+import { pierPlan } from '../Bridges';
 import { edgeGeometries, embankmentGeometries, roadSurface } from '../RoadMesh';
-import { ROAD, RoadPath } from '../RoadPath';
+import { RoadPath } from '../RoadPath';
 import { barrierBoxes, roadColliderMesh } from '../RoadCollision';
 import { planEdges, planProps, type EdgePlan, type Side } from '../roadside';
 import { propKey, propPlacement } from '../Props';
@@ -57,6 +59,8 @@ export interface ScanResult {
   name: string;
   route?: string;
   kmStart?: number;
+  /** 里程對照（國道、全程） */
+  kms?: [number, number][];
   length: number;
   issues: Issue[];
   /** 俯視圖與剖面圖用：每 8 m 一點 [x, z, y, s] */
@@ -122,8 +126,10 @@ export function scanLevel(def: LevelDefinition, opts: ScanOptions = {}): ScanRes
   const km = (s: number) => s;
   const flatGround = terrain ? null : 0; // 沒有地形的關卡，地面是 y = 0 的平面
 
-  // ── 1. 地形穿出路面、8. 碰撞不一致：沿路每 1 m，左路肩到右路肩 9 點 ──
-  const offsets = Array.from({ length: 9 }, (_, k) => -5.5 + (11 * k) / 8);
+  // ── 1. 地形穿出路面、8. 碰撞不一致：沿路每 1 m，左路肩到右路肩至少 9 點（間距不超過 1.4 m） ──
+  const half = road.w.edge - 0.1;
+  const count = Math.max(9, Math.ceil((2 * half) / 1.4) + 1);
+  const offsets = Array.from({ length: count }, (_, k) => -half + (2 * half * k) / (count - 1));
   const ds = road.length / road.segments;
   let samples = 0;
   for (let i = 0; i < road.segments; i++)
@@ -154,9 +160,9 @@ export function scanLevel(def: LevelDefinition, opts: ScanOptions = {}): ScanRes
     const g1 = (road.at(i + 1).y - p.y) / ds;
     if (!road.closed && (i < 3 || i > road.segments - 3)) continue;
     if (Math.abs(g1 - g0) > LIMITS.grade) found.add('grade', 'yellow', km(p.s), p.x, p.y, p.z, Math.abs(g1 - g0) * 100, '%', `前後坡度 ${(g0 * 100).toFixed(1)}% → ${(g1 * 100).toFixed(1)}%`);
-    const l = road.point(i, -ROAD.edge)[1];
-    const r = road.point(i, ROAD.edge)[1];
-    const tilt = (Math.atan2(Math.abs(r - l), ROAD.edge * 2) * 180) / Math.PI;
+    const l = road.point(i, -road.w.edge)[1];
+    const r = road.point(i, road.w.edge)[1];
+    const tilt = (Math.atan2(Math.abs(r - l), road.w.edge * 2) * 180) / Math.PI;
     if (tilt > LIMITS.tilt) found.add('tilt', 'red', km(p.s), p.x, p.y, p.z, tilt, '°', `左右傾角 ${tilt.toFixed(1)}°`);
     if (Math.abs(p.k) > 1 / LIMITS.radius) found.add('radius', 'yellow', km(p.s), p.x, p.y, p.z, 1 / Math.abs(p.k), 'm', `半徑約 ${(1 / Math.abs(p.k)).toFixed(1)} m（可能是 OSM 資料錯誤）`);
   }
@@ -166,24 +172,50 @@ export function scanLevel(def: LevelDefinition, opts: ScanOptions = {}): ScanRes
   const props = planProps(road, def, { edges, ice });
   const lanes = new LaneIndex(road);
   // 物件底部有一點面積，取周圍幾點中最高的面
-  const ground = (x: number, z: number) => {
+  // 隧道裡只看物件附近的面（上方的山不算地面）
+  const ground = (x: number, z: number, near?: number) => {
     let best: number | null = null;
     for (const [dx, dz] of [[0, 0], [0.06, 0], [-0.06, 0], [0, 0.06], [0, -0.06]]) {
-      const h = index.top(x + dx, z + dz, SOLID);
-      if (h && (best === null || h.y > best)) best = h.y;
+      const hits = near === undefined ? [index.top(x + dx, z + dz, SOLID)] : index.query(x + dx, z + dz, SOLID).filter((h) => h.y < near + 3);
+      for (const h of hits) if (h && (best === null || h.y > best)) best = h.y;
     }
     return best ?? flatGround;
   };
   for (const p of props) {
     const { position: [x, y, z] } = propPlacement(road, p, { edges, corridor, fixes: def.fixes?.props });
     const s = road.at(p.index).s;
-    const g = ground(x, z);
+    const g = ground(x, z, corridor?.field.tunnel[p.index] ? y : undefined);
     const name = PROP_NAMES[p.kind] ?? p.kind;
     if (g === null) continue;
     if (y - g > LIMITS.float) found.add('float', 'red', s, x, y, z, y - g, 'm', `${name}浮空 ${(y - g).toFixed(2)} m`, true, { key: propKey(p), dy: g - y });
     if (g - y > LIMITS.buried) found.add('buried', 'red', s, x, y, z, g - y, 'm', `${name}埋進地裡 ${(g - y).toFixed(2)} m`, true, { key: propKey(p), dy: g - y });
     if (lanes.inLane(x, y, z, p.index)) found.add('intrude', 'red', s, x, y, z, 0, 'm', `${name}在車道上`, true);
   }
+  // 隧道：洞身裡與洞口前 15 m，拱圈內不能有地形或路緣坡面
+  const per = road.length / road.segments;
+  for (const [a, b] of def.tunnels ?? []) {
+    if (!corridor) break;
+    for (let s = Math.max(0, a - 15); s <= Math.min(road.length, b); s += 5) {
+      const i = Math.min(road.segments, Math.round(s / per));
+      for (const bore of tunnelBores(road.w))
+        for (const k of [-0.7, 0, 0.7]) {
+          const off = bore.center + k * bore.half;
+          const [x, y, z] = road.point(i, off);
+          const roof = y + tunnelRoof(k * bore.half, bore.half);
+          const hit = index.query(x, z, GROUND).find((h) => h.y > y + 0.3 && h.y < roof - 0.2);
+          if (hit) found.add('terrain', 'red', s, x, hit.y, z, hit.y - y, 'm', s < a ? '地形擋住隧道洞口' : '地形侵入隧道');
+        }
+    }
+  }
+  // 高架橋的橋墩：柱腳要埋在地面下（地形不能低於柱腳）
+  if (corridor)
+    for (const p of pierPlan(corridor, road.all))
+      for (const side of [-1, 1]) {
+        const [x, , z] = road.point(p.i, side * road.w.rail * 0.5);
+        const g = index.top(x, z, GROUND)?.y;
+        if (g !== undefined && g < p.ground - 1) found.add('float', 'red', road.at(p.i).s, x, g, z, p.ground - 1 - g, 'm', `橋墩浮空 ${(p.ground - 1 - g).toFixed(2)} m`);
+        if (g !== undefined && g > p.deck - 0.5) found.add('buried', 'red', road.at(p.i).s, x, g, z, g - p.deck, 'm', '地形穿出橋面下的帽梁');
+      }
   const post = new Vector3();
   const m = new Matrix4();
   for (const mat of edge.posts) {
@@ -195,7 +227,7 @@ export function scanLevel(def: LevelDefinition, opts: ScanOptions = {}): ScanRes
       found.add('float', 'red', q.sample.s, post.x, base, post.z, base - g, 'm', `護欄支柱浮空 ${(base - g).toFixed(2)} m`);
     }
   }
-  for (const b of barrierBoxes(road)) {
+  for (const b of barrierBoxes(road, road.all, edges)) {
     const [cx, cy, cz] = b.center;
     const [hx, , hz] = b.half;
     const c = Math.cos(b.yaw);
@@ -247,6 +279,7 @@ export function scanLevel(def: LevelDefinition, opts: ScanOptions = {}): ScanRes
     name: def.name,
     route: def.route,
     kmStart: def.kmStart,
+    kms: def.kms,
     length: road.length,
     issues: found.list(),
     path,
@@ -264,6 +297,7 @@ const round = (v: number) => Math.round(v * 10) / 10;
 const PROP_NAMES: Record<string, string> = {
   mirror: '反光鏡', curve: '彎道標誌', route: '省道標誌', altitude: '海拔牌', speed: '速限牌', summit: '終點地標',
   km: '里程牌', winding: '連續彎路牌', rockfall: '落石牌', ice: '路面結冰牌', trail: '登山口牌',
+  exit: '出口預告牌', service: '服務區預告牌', mkm: '國道里程牌', hm: '百公尺牌', gantry: 'ETC 門架', camera: '測速照相', camwarn: '測速預告牌',
 };
 
 /** 最接近 y 的高度（髮夾彎上下層的路面會重疊） */
@@ -304,6 +338,12 @@ class LaneIndex {
     });
   }
 
+  /** 雙向分隔的道路：中央分隔與內側路肩不算車道 */
+  private get inner(): number {
+    const l = this.road.w.lanes;
+    return l && l.length > 1 ? l[0] - (l[1] - l[0]) / 2 : -1;
+  }
+
   inLane(x: number, y: number, z: number, _own: number): boolean {
     const [ci, cj] = [Math.floor(x / 10), Math.floor(z / 10)];
     for (let dj = -1; dj <= 1; dj++)
@@ -313,7 +353,7 @@ class LaneIndex {
           const along = (x - p.x) * p.fx + (z - p.z) * p.fz;
           if (Math.abs(along) > this.ds / 2 + 0.05) continue;
           const off = (x - p.x) * p.rx + (z - p.z) * p.rz;
-          if (Math.abs(off) < ROAD.lane && Math.abs(y - (p.y + p.bank * off)) < 2.5) return true;
+          if (Math.abs(off) < this.road.w.lane && Math.abs(off) > this.inner && Math.abs(y - (p.y + p.bank * off)) < 2.5) return true;
         }
     return false;
   }
