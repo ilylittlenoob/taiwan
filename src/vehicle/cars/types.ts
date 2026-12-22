@@ -27,6 +27,16 @@ export interface CarSpec {
   reverse: number;
   finalDrive: number;
   shiftTime: number;
+  /** 雙離合變速箱：換檔時另一組離合器已經接上，動力幾乎不中斷 */
+  dct?: boolean;
+  /** 選用：設定成自排時改用這組變速箱（例如手排車的八速自排版本） */
+  auto?: Gearbox;
+  /** 變速箱名稱，車庫顯示用，例如「6 速手排」 */
+  gearboxLabel?: string;
+  /** 引擎位置，車庫顯示用 */
+  layout?: 'front' | 'mid' | 'rear';
+  /** 選用：四輪轉向。高速時後輪與前輪同向轉 ratio 倍，車速 from～full（m/s）之間逐漸加入 */
+  rearSteer?: { ratio: number; from: number; full: number };
 
   drive: DriveSpec;
   suspension: {
@@ -101,8 +111,28 @@ export interface DriveSpec {
   lsdPreload: number;
   lsdRatio: number;
   /** 四驅：分給前輪的扭力、中央差速器各模式的鎖定力、後軸左右扭力分配 */
-  awd?: { front: number; center: Record<DiffMode, number>; yaw: number };
+  awd?: {
+    front: number;
+    center: Record<DiffMode, number>;
+    yaw: number;
+    /** 電子分配：後輪比前輪打滑時，前輪扭力往 max 增加；rate 是每秒能改變的比例（分配速度） */
+    active?: { max: number; rate: number };
+    /** 選用：各模式的名稱與前輪基本分配；rwd 為 true 時前輪完全脫開（兩驅模式） */
+    modes?: Partial<Record<DiffMode, { label: string; front?: number; rwd?: boolean }>>;
+  };
 }
+
+/** 一組變速箱：前進檔齒比、終傳比、換檔時間 */
+export interface Gearbox {
+  gears: number[];
+  finalDrive: number;
+  shiftTime: number;
+  dct?: boolean;
+  label?: string;
+}
+
+/** 這台車在某個差速器模式下的名稱 */
+export const diffLabel = (car: CarSpec, mode: DiffMode): string => car.drive.awd?.modes?.[mode]?.label ?? DIFF_LABEL[mode];
 export const DIFF_MODES = ['tarmac', 'gravel', 'snow'] as const;
 export type DiffMode = (typeof DIFF_MODES)[number];
 export const DIFF_LABEL: Record<DiffMode, string> = { tarmac: '柏油', gravel: '砂石', snow: '雪地' };
@@ -126,6 +156,8 @@ export interface SoundSpec {
   crackle: number;
   /** 怠速時不規則抖動 0~1（轉子） */
   brap: number;
+  /** 兩排汽缸各自排氣的時間差（點火間隔的比例），水平對臥與 V 型引擎的低沉起伏 */
+  banks?: number;
   /** 選用：真實錄音循環，依轉速排列。提供後取代合成聲。 */
   samples?: { rpm: number; url: string }[];
 }

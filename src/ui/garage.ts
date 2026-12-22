@@ -3,6 +3,7 @@ import type { MenuPage } from './Menu';
 import type { GameActions } from './pages';
 
 const DRIVE = { FWD: '前輪驅動', RWD: '後輪驅動', AWD: '四輪驅動' };
+const LAYOUT = { front: '前置', mid: '中置', rear: '後置' };
 const AXES: [keyof CarSpec['ratings'], string][] = [['accel', '加速'], ['top', '極速'], ['handling', '操控'], ['brake', '煞車'], ['drift', '甩尾難度']];
 
 function radar(c: CarSpec): string {
@@ -26,7 +27,9 @@ function specs(c: CarSpec): string {
   const { ps, nm } = peakOutput(c);
   const rows = [
     ['引擎', c.engineLabel], ['馬力', `${ps} PS`], ['扭力', `${nm} Nm`], ['車重', `${c.mass} kg`],
-    ['驅動', DRIVE[c.drive.type]], ['變速箱', `${c.gears.length} 速`],
+    ['驅動', DRIVE[c.drive.type] + (c.drive.awd?.active ? '（電子分配）' : '') + (c.rearSteer ? '＋四輪轉向' : '')],
+    ['變速箱', (c.gearboxLabel ?? `${c.gears.length} 速${c.dct ? '雙離合' : ''}`) + (c.auto ? `／自排時 ${c.auto.label ?? `${c.auto.gears.length} 速`}` : '')],
+    ...(c.layout ? [['引擎位置', LAYOUT[c.layout]]] : []),
   ];
   return `<dl class="specs">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
 }

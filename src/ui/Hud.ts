@@ -1,5 +1,5 @@
 import type { DeviceKind, InputSettings } from '../input/bindings';
-import { carById, DEFAULT_CAR, DIFF_LABEL, type CarSpec } from '../vehicle/cars';
+import { carById, DEFAULT_CAR, diffLabel, type CarSpec } from '../vehicle/cars';
 import type { VehicleSim } from '../vehicle/VehicleSim';
 import { promptsHtml } from './glyphs';
 
@@ -99,7 +99,7 @@ export class Hud {
     p.dial.classList.toggle('shift-now', car.rpm > this.car.engine.redline - 350);
     const h = Math.floor(s.hour);
     const time = `${String(h).padStart(2, '0')}:${String(Math.floor((s.hour - h) * 60)).padStart(2, '0')}`;
-    p.info.textContent = (s.song ? `${s.song}\n` : '') + [s.place, s.altitude === null ? '' : `海拔 ${Math.round(s.altitude)} m`, time, s.lights ? '車燈' : '', awd ? `差速器 ${DIFF_LABEL[car.diffMode]}` : ''].filter(Boolean).join('　');
+    p.info.textContent = (s.song ? `${s.song}\n` : '') + [s.place, s.altitude === null ? '' : `海拔 ${Math.round(s.altitude)} m`, time, s.lights ? '車燈' : '', awd ? `${car.car.drive.awd?.modes ? '' : '差速器 '}${diffLabel(car.car, car.diffMode)}` : ''].filter(Boolean).join('　');
     const key = s.device + s.manual + JSON.stringify(s.input.pad) + JSON.stringify(s.input.keys);
     if (key !== this.promptKey) {
       this.promptKey = key;

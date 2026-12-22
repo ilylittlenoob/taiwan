@@ -10,10 +10,11 @@ const time = (id: string, ay: number, grip = 1) =>
   sector(wuling, id, HAIRPINS[0], HAIRPINS[1], ay, grip, (c) => { c.diffMode = grip < 0.6 ? 'snow' : grip < 1 ? 'gravel' : 'tarmac'; });
 
 describe('車款', () => {
-  it('七台車，馬力與扭力符合設定', () => {
+  it('十三台車，馬力與扭力符合設定', () => {
     const spec: Record<string, [number, number]> = {
       kaze86: [128, 149], 'kaze-roadster': [115, 135], 'hayate-sport': [140, 230], raijin70: [230, 324],
       raijin80: [280, 440], 'tsumuji-r': [280, 314], 'rai-evo9': [280, 400],
+      'kaiju-r35': [573, 637], 'kaiju-r32': [280, 353], 'bayern-m4': [530, 650], 'bayern-m2': [480, 550], 'stuttgart-gt3': [510, 450], 'stuttgart-gt4': [420, 420],
     };
     expect(CARS.map((c) => c.id).sort()).toEqual(Object.keys(spec).sort());
     for (const c of CARS) {

@@ -25,7 +25,7 @@ import { pausePage, titlePage, type GameActions } from '../ui/pages';
 import { CarStatus } from '../vehicle/CarStatus';
 import { CarVisual } from '../vehicle/CarVisual';
 import { eyePosition, lampPosition } from '../vehicle/buildCar';
-import { carById, DIFF_LABEL, DIFF_MODES, groundOf } from '../vehicle/cars';
+import { carById, diffLabel, DIFF_MODES, groundOf } from '../vehicle/cars';
 import { FreeCamera } from '../vehicle/FreeCamera';
 import { ChaseCamera } from '../vehicle/ChaseCamera';
 import { Turntable } from '../vehicle/Turntable';
@@ -519,8 +519,10 @@ export class Game {
     if (input.wasPressed('window')) this.toggleWindow();
     const car = this.session?.car;
     if (car?.car.drive.awd && input.wasPressed('diff')) {
-      car.diffMode = DIFF_MODES[(DIFF_MODES.indexOf(car.diffMode) + 1) % DIFF_MODES.length];
-      this.hud.toast(`中央差速器：${DIFF_LABEL[car.diffMode]}`);
+      // 有自訂模式的車只在它的模式之間切換
+      const modes = car.car.drive.awd.modes ? DIFF_MODES.filter((m) => car.car.drive.awd!.modes![m]) : DIFF_MODES;
+      car.diffMode = modes[(modes.indexOf(car.diffMode) + 1) % modes.length];
+      this.hud.toast(`${car.car.drive.awd.modes ? '驅動模式' : '中央差速器'}：${diffLabel(car.car, car.diffMode)}`);
     }
     for (const [action, dir] of [['shiftUp', 1], ['shiftDown', -1]] as const) {
       if (!input.wasPressed(action) || !car) continue;

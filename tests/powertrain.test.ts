@@ -6,6 +6,7 @@ import { DT, skidpad } from './helpers';
 /** 同級實車 0-100 km/h 的約略秒數 */
 const REAL: Record<string, number> = {
   kaze86: 8.5, 'kaze-roadster': 8.8, 'hayate-sport': 7.3, raijin70: 7.0, raijin80: 5.3, 'tsumuji-r': 5.2, 'rai-evo9': 4.9,
+  'kaiju-r35': 2.9, 'kaiju-r32': 5.3, 'bayern-m4': 3.5, 'bayern-m2': 4.1, 'stuttgart-gt3': 3.4, 'stuttgart-gt4': 4.4,
 };
 
 describe('傳動系統', () => {
@@ -114,6 +115,7 @@ describe('傳動系統', () => {
         t += DT;
       }
       out.push(`${c.name.padEnd(14)} ${t.toFixed(2)} s（實車約 ${REAL[c.id]} s）`);
+      console.log(out.at(-1));
       expect(Math.abs(t / REAL[c.id] - 1), out.at(-1)).toBeLessThan(0.15);
     }
     process.env.OUT && (await import('node:fs')).writeFileSync(process.env.OUT, out.join('\n'));

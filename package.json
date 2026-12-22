@@ -9,7 +9,8 @@
     "package": "node tools/package.mjs",
     "preview": "vite preview",
     "test": "vitest run",
-    "scan": "node tools/scan.mjs"
+    "scan": "node tools/scan.mjs",
+    "laptimes": "node tools/laptimes.mjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",

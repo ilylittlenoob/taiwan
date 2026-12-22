@@ -1,5 +1,5 @@
 import { approach, clamp, lerp, smoothstep } from '../core/math';
-import type { CarSpec } from './cars';
+import type { CarSpec, Gearbox } from './cars';
 
 const RPM = 60 / (2 * Math.PI);
 /** 傳動效率；四驅多一組差速器，損耗較大 */
@@ -111,7 +111,8 @@ export class Powertrain {
 
   ratio(gear: number): number {
     if (gear === 0) return 0;
-    return (gear < 0 ? this.car.reverse : this.car.gears[gear - 1]) * this.car.finalDrive;
+    const box = this.box;
+    return (gear < 0 ? this.car.reverse : box.gears[Math.min(gear, box.gears.length) - 1]) * box.finalDrive;
   }
 
   /** 以車速換算某檔位的轉速 */
@@ -119,12 +120,18 @@ export class Powertrain {
     return (Math.abs(speed) / this.car.wheelRadius) * this.ratio(gear) * RPM;
   }
 
+  /** 目前使用的變速箱：自排時若車輛有另一組自排變速箱就用它 */
+  get box(): Gearbox {
+    const c = this.car;
+    return this.automatic && c.auto ? c.auto : c;
+  }
+
   /** 手排換檔，順序為 R、N、1、2…。回傳 false 代表被拒絕。 */
   requestShift(direction: 1 | -1, speed: number, pedal: number): boolean {
     if (this.automatic || this.shifting) return false;
     if (this.manualClutch && pedal < 0.5) return false;
     const next = this.gear + direction;
-    if (next > this.car.gears.length || next < -1) return false;
+    if (next > this.box.gears.length || next < -1) return false;
     if (next === -1 && speed > 1) return false;
     if (next === 1 && speed < -1) return false;
     if (next > 0 && this.rpmAt(next, speed) > this.car.engine.limiter) return false; // 會超轉
@@ -134,10 +141,11 @@ export class Powertrain {
 
   private shiftTo(gear: number): void {
     this.gear = gear;
-    this.shiftTimer = this.car.shiftTime;
+    this.shiftTimer = this.box.shiftTime;
     this.sinceShift = 0;
     this.locked = false;
-    this.engage = 0;
+    // 雙離合：下一檔的離合器早已預備，接合只剩一點滑動
+    this.engage = this.box.dct ? 0.7 : 0;
     this.onShift?.(gear);
   }
 
@@ -157,7 +165,7 @@ export class Powertrain {
     const high = rpm > upAt || (this.rpm > redline * 0.985 && rpm > upAt * 0.88);
     const settled = this.sinceShift > 0.45;
     const lifting = i.throttle < this.demand - 0.15;
-    if (settled && !lifting && i.brake < 0.1 && this.gear < this.car.gears.length && high && this.rpmAt(this.gear + 1, i.speed) > downAt * 1.05)
+    if (settled && !lifting && i.brake < 0.1 && this.gear < this.box.gears.length && high && this.rpmAt(this.gear + 1, i.speed) > downAt * 1.05)
       this.shiftTo(this.gear + 1);
     else if (this.gear > 1 && !i.hold && rpm < downAt && this.rpmAt(this.gear - 1, i.speed) < redline * 0.9) this.shiftTo(this.gear - 1);
   }
@@ -209,11 +217,13 @@ export class Powertrain {
     this.cutTimer = Math.max(0, this.cutTimer - dt);
     let throttle = pedal * i.traction;
     if (this.cutTimer > 0 || (swap && i.speed < -8)) throttle = 0;
-    const phase = this.shifting ? 1 - this.shiftTimer / this.car.shiftTime : 1;
+    const box = this.box;
+    if (this.gear > box.gears.length) this.gear = box.gears.length; // 換成檔數較少的變速箱
+    const phase = this.shifting ? 1 - this.shiftTimer / box.shiftTime : 1;
     const drag = (10 + this.rpm * 0.0048) * this.friction;
     const full = engineTorque(this.car, this.rpm) * airFactor(this.car, i.density);
     let torque: number;
-    if (phase < 1 && this.gear !== 0) {
+    if (phase < 1 && this.gear !== 0 && !box.dct) {
       // 換檔中：動力中斷，同時把轉速對到新檔位（降檔補油、升檔收油）
       const target = clamp(gearbox, idle, e.limiter / RPM);
       torque = clamp((target - this.omega) * e.inertia * 22, -drag * 2.2, full * 0.8);
@@ -230,7 +240,7 @@ export class Powertrain {
     // ── 離合器 ───────────────────────────
     const byHand = this.manualClutch && !this.automatic;
     let grip: number; // 這一刻能傳遞的扭力
-    const open = ratio === 0 || phase < 0.65 || (i.handbrake && !byHand) || (byHand && i.clutch > 0.95);
+    const open = ratio === 0 || (!box.dct && phase < 0.65) || (i.handbrake && !byHand) || (byHand && i.clutch > 0.95);
     if (open) {
       this.engage = 0;
       this.launch = 0;
@@ -240,7 +250,7 @@ export class Powertrain {
       // 沒有熄火：轉速太低時自動放鬆
       grip = this.capacity * this.engage ** 1.6 * smoothstep(idle * 0.45, idle * 0.95, Math.max(this.omega, gearbox));
     } else {
-      this.engage = approach(this.engage, 1, dt / (this.car.shiftTime * 0.35 + 0.02));
+      this.engage = approach(this.engage, 1, dt / (box.shiftTime * 0.35 + 0.02));
       grip = this.capacity * this.engage;
       // 起步：控制打滑量，讓引擎維持在起步轉速，並在一秒多內逐漸接合
       this.launch = pedal > 0.05 ? this.launch + dt : 0;
@@ -267,8 +277,12 @@ export class Powertrain {
         this.omega = gearbox;
         this.locked = true;
         wheel = torque;
+      } else if (grip > 0 && (next - gearbox) * slip <= 0) {
+        // 這一步就會同速：只傳剛好讓兩側同速的扭力，不是整個離合器容量（否則會來回抖動，後驅車會甩尾）
+        this.omega = Math.max(idle * 0.3, gearbox);
+        wheel = clamp(torque - ((gearbox - this.omega) * e.inertia) / dt, -grip, grip);
       } else {
-        this.omega = Math.max(idle * 0.3, grip > 0 && (next - gearbox) * slip <= 0 ? gearbox : next);
+        this.omega = Math.max(idle * 0.3, next);
         wheel = carried;
       }
       this.clutch = this.locked ? '接合' : grip > 0 ? '滑動' : '分離';

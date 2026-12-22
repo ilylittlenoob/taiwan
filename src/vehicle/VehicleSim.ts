@@ -114,6 +114,10 @@ export class VehicleSim {
 
   /** 四驅車的中央差速器模式 */
   diffMode: DiffMode = 'tarmac';
+  /** 四驅目前分給前輪的扭力比例（電子分配會隨打滑改變） */
+  frontShare = 0;
+  /** 四輪轉向：後輪目前的轉角 */
+  rearAngle = 0;
 
   private readonly spring: [number, number];
   private readonly damper: [number, number];
@@ -132,6 +136,7 @@ export class VehicleSim {
   ) {
     const { mass, wheelBase, shape } = car;
     this.power = new Powertrain(car);
+    this.frontShare = car.drive.awd?.front ?? 0;
     const share = [car.frontWeight, 1 - car.frontWeight];
     const spring = (f: number) => (mass * f * 9.81) / 2 / car.suspension.sag;
     const damper = (f: number) => 2 * car.suspension.damping * Math.sqrt((spring(f) * mass * f) / 2);
@@ -251,6 +256,8 @@ export class VehicleSim {
     this.handbrake = approach(this.handbrake, input.handbrake ? 1 : 0, dt * (input.handbrake ? 5 : 10));
     const axle = this.drivetrain(input, dt);
     this.steer(input.steer, dt);
+    const rs = this.car.rearSteer;
+    this.rearAngle = rs ? this.steerAngle * rs.ratio * smoothstep(rs.from, rs.full, Math.abs(this.speed)) : 0;
     this.castWheels();
 
     // 先用同一時刻的狀態算完所有力，再一起施加
@@ -300,7 +307,11 @@ export class VehicleSim {
   private drivenSpeed(): number {
     const [a, b, c, d] = this.wheels.map((w) => w.angularVelocity);
     const type = this.car.drive.type;
-    return type === 'FWD' ? (a + b) / 2 : type === 'RWD' ? (c + d) / 2 : (a + b + c + d) / 4;
+    if (type === 'AWD') {
+      const f = this.frontShare;
+      return ((a + b) / 2) * f + ((c + d) / 2) * (1 - f);
+    }
+    return type === 'FWD' ? (a + b) / 2 : (c + d) / 2;
   }
 
   /** 回傳驅動扭力、折算到輪軸的引擎慣量，以及煞車扭力。 */
@@ -407,8 +418,9 @@ export class VehicleSim {
   /** 計算懸吊負載，並回傳接地點在輪胎座標系的速度。 */
   private suspension(w: Wheel, i: number): Contact {
     const heading = this.fwd.clone();
-    // 右轉時輪子繞車頂軸轉負角度
+    // 右轉時輪子繞車頂軸轉負角度；四輪轉向的後輪同向轉一點
     if (w.front) heading.applyAxisAngle(this.up, -this.steerAngle);
+    else if (this.rearAngle) heading.applyAxisAngle(this.up, -this.rearAngle);
     if (!w.grounded) return { heading, side: new Vector3(), vLong: 0, vLat: 0 };
 
     const arm = w.contact.clone().sub(this.com);
@@ -446,12 +458,32 @@ export class VehicleSim {
     return { vd, kappa, tan, rho, stiffness };
   }
 
+  /**
+   * 四驅的前輪分配。模式可以改基本分配或改成兩驅；
+   * 電子分配在後輪比前輪轉得快（打滑）時，依分配速度把扭力移到前輪，抓地恢復後再移回後輪。
+   */
+  private awdSplit(torque: number, dt: number): number {
+    const awd = this.car.drive.awd!;
+    const mode = awd.modes?.[this.diffMode];
+    if (mode?.rwd) return (this.frontShare = 0);
+    const base = mode?.front ?? awd.front;
+    if (!awd.active) return (this.frontShare = base);
+    const [fl, fr, rl, rr] = this.wheels;
+    const v = Math.max(Math.abs(this.speed), 3);
+    const spin = ((Math.abs(rl.angularVelocity + rr.angularVelocity) - Math.abs(fl.angularVelocity + fr.angularVelocity)) / 2) * this.car.wheelRadius / v;
+    // 預判：要求的驅動力超過後輪抓得住的範圍（起步、低檔全油門）就先分到前輪
+    const demand = smoothstep(0.3, 0.6, Math.abs(torque) / (this.car.mass * 9.81 * this.car.wheelRadius));
+    const target = lerp(base, awd.active.max, Math.max(smoothstep(0.02, 0.12, spin), demand));
+    this.frontShare = approach(this.frontShare || base, target, awd.active.rate * dt);
+    return this.frontShare;
+  }
+
   /** 更新四輪轉速。輪胎很「硬」，用半隱式積分才穩定。 */
   private spinWheels(contacts: Contact[], axle: { torque: number; inertia: number; brake: number }, dt: number): void {
     const { car, handbrake } = this;
     const r = car.wheelRadius;
     const { type, awd, lsdPreload, lsdRatio } = car.drive;
-    const front = type === 'FWD' ? 1 : type === 'RWD' ? 0 : awd!.front;
+    const front = type === 'FWD' ? 1 : type === 'RWD' ? 0 : this.awdSplit(axle.torque, dt);
     // 主動後差速器：過彎時把扭力移到外側後輪
     const vector = awd ? clamp(this.steerAngle * 4, -1, 1) * awd.yaw * (Math.abs(axle.torque) * (1 - front) + 250 * smoothstep(3, 10, this.speed)) : 0;
 
@@ -487,7 +519,7 @@ export class VehicleSim {
       for (const w of a) w.angularVelocity -= move;
       for (const w of b) w.angularVelocity += move;
     };
-    if (awd && handbrake < 0.1) couple([fl, fr], [rl, rr], awd.center[this.diffMode]); // 拉手煞車時中央差速器分離
+    if (awd && handbrake < 0.1 && front > 0) couple([fl, fr], [rl, rr], awd.center[this.diffMode] * (awd.active ? front / Math.max(awd.active.max, 0.01) + 0.25 : 1)); // 拉手煞車時中央差速器分離
     if (this.options.lsd) {
       const lock = lsdPreload + lsdRatio * Math.abs(axle.torque);
       if (type !== 'RWD') couple([fl], [fr], lock * (awd ? 0.3 : 1));

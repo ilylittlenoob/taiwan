@@ -25,7 +25,7 @@ export async function sector(road: RoadPath, carId: string, start: number, end: 
   let hint = start;
   let hit = false;
   let t = 0;
-  while (hint < end && t < 400 && !hit) {
+  while (hint < end && t < 900 && !hit) {
     hint = road.nearest(car.position.x, car.position.z, hint).index;
     const look = Math.round((4 + car.speed * 0.28) / 2);
     const [ax, , az] = road.point(hint + look, 1.2);

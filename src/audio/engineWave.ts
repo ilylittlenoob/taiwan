@@ -16,7 +16,8 @@ export function engineLoop(sampleRate: number, rpm: number, s: SoundSpec, seed: 
   const dry = new Float32Array(n);
   const width = Math.max(8, interval * s.pulse);
   for (let k = 0; k < cycles * s.firings; k++) {
-    const at = (k + (r() - 0.5) * 0.05) * interval;
+    // 兩排汽缸的排氣管長度不同，左右排的脈衝錯開一點
+    const at = (k + (s.banks && k % 2 ? s.banks : 0) + (r() - 0.5) * 0.05) * interval;
     const amp = cylinder[k % s.firings] * (1 + (r() - 0.5) * 0.12);
     for (let i = Math.ceil(at); i < at + width; i++) {
       const u = (i - at) / width;
