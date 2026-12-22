@@ -7,3 +7,6 @@ data/dtm/*
 /reports
 # 家的住址與座標：絕對不可提交
 /config/*.local.json
+# 可以重新下載的大檔（tools/fetch-overture.py）
+/data/overture
+/data/srtm

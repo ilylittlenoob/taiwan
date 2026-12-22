@@ -8,6 +8,7 @@ import { WeatherService } from '../env/WeatherService';
 import { Headlights } from '../env/Headlights';
 import { neutralInput } from '../input/bindings';
 import { InputManager } from '../input/InputManager';
+import { CityLevel } from '../city/CityLevel';
 import { Level, LEVELS, loadLevel, type LevelEntry } from '../levels/Level';
 import { legId, loadById } from '../levels/registry';
 import { END_MARGIN } from '../levels/RoadCollision';
@@ -24,7 +25,7 @@ import { MusicPlayer } from '../media/MusicPlayer';
 import { DebugPanel } from '../ui/DebugPanel';
 import { ScanOverlay } from '../ui/ScanOverlay';
 import { Hud } from '../ui/Hud';
-import type { UnitFrame } from '../ui/headunit/frame';
+import { metres, type UnitFrame } from '../ui/headunit/frame';
 import { HeadUnit } from '../ui/headunit/HeadUnit';
 import { Menu } from '../ui/Menu';
 import { MiniMap } from '../ui/MiniMap';
@@ -105,6 +106,12 @@ export class Game {
   private probe: FpsProbe | null = null;
 
   private roadIndex = START_INDEX;
+  /** 到路面邊緣的距離（城市）；其他關卡為 null */
+  private shoulder: number | null = null;
+  /** 城市：地圖上的導航路線、出發時的路線、正在換到國道 */
+  private navRoad: unknown = null;
+  private firstRoad: unknown = null;
+  private leaving = false;
   private finished = false;
   /** 國道的下一段：開到換段點前先在背景建好（浮動原點） */
   private nextLeg: { id: string; level: Level | null; delta: [number, number]; failed?: boolean; transfer?: boolean; at?: [number, number]; tick: number; warm: boolean; upload?: Object3D[] } | null = null;
@@ -252,6 +259,7 @@ export class Game {
       this.timer = cps ? new RouteTimer(entry.id, mode.id, cps, run ?? { from: 0, to: cps.length - 1, free: false }) : null;
       this.restart();
       this.resume();
+      if (this.session!.level instanceof CityLevel) this.session!.level.home!.target = 1;
       this.unit.restart();
       this.weather.start();
       this.hud.toast(this.music.pending ? '上次的音樂資料夾需要重新授權，請打開車機（M）' : `${entry.name}　${mode.name}`);
@@ -275,7 +283,7 @@ export class Game {
     this.unload();
     this.governor = new ResolutionGovernor(this.quality);
     const env = new Environment(this.scene, this.renderer.gl, mode.env, this.quality);
-    const level = new Level(def);
+    const level = def.city ? new CityLevel(def) : new Level(def);
     level.build(this.quality, this.renderer.gl);
     // 分段載入的範圍很小（低畫質 1 km）時，用霧把載入邊緣遮住：到邊緣剩 10% 能見度
     if (level.stream && this.quality.stream <= 1200) env.minFog = 2.3 / this.quality.stream;
@@ -293,6 +301,7 @@ export class Game {
     this.renderer.configure(this.quality, env, this.governor.scale);
     this.chase.camera.far = this.quality.viewDistance + 4000;
     this.map.setRoad(level.road);
+    this.navRoad = this.firstRoad = level.road;
     this.audio.setStreams(level.streams);
     this.applyCarOptions();
     this.lights = env.light.night > 0.5 || mode.env.rain > 0.3;
@@ -590,6 +599,8 @@ export class Game {
   private step(dt: number): void {
     const s = this.session!;
     const { car, level } = s;
+    // 開得比載入快：等路面建好再繼續
+    if (!level.ready(car.position.x, car.position.z)) return;
     this.prevPos.copy(car.position);
     this.prevRot.copy(car.rotation);
     car.gripScale = this.grip();
@@ -622,9 +633,10 @@ export class Game {
     }
 
     const road = level.road;
-    const q = road.nearest(car.position.x, car.position.z, this.roadIndex);
+    const q = level.locate(car.position.x, car.position.y, car.position.z, this.roadIndex);
     this.roadIndex = q.index;
-    if (Math.abs(q.offset) + 0.8 > road.w.lane && Math.abs(car.speed) > 3)
+    this.shoulder = level.shoulder(car.position.x, car.position.y, car.position.z);
+    if ((this.shoulder ?? Math.abs(q.offset) - road.w.lane) + 0.8 > 0 && Math.abs(car.speed) > 3)
       this.input.haptics.rumble(0.08, clamp(Math.abs(car.speed) / 60, 0.12, 0.4), 120);
     // 輪胎打滑：輕微而持續的震動
     const slip = Math.max(...car.wheels.map((w) => w.slip));
@@ -644,6 +656,7 @@ export class Game {
       this.finished = true;
       this.hud.toast(`抵達${event.name}　總時間 ${clock(event.time)}${event.record ? '　新紀錄！' : event.best === null ? '' : `（最佳 ${clock(event.best)}）`}`);
     }
+    if (level instanceof CityLevel) return this.cityStep(dt, level, car);
     if (!this.finished && !road.closed && q.index >= road.samples.length - FINISH_MARGIN) {
       this.finished = true;
       this.hud.toast(`抵達終點：${level.def.name}`);
@@ -653,6 +666,36 @@ export class Game {
     // 國道服務區的停車場不算開出路外
     const parked = !!level.def.motorway && (level.def.lots ?? []).some((l) => Math.abs(q.sample.s - l.s) < l.length / 2 && q.offset * l.side > 0 && q.offset * l.side < road.w.edge + l.depth + 1);
     const lost = car.uprightness < 0.3 || (!parked && Math.abs(q.offset) > road.w.edge + 2) || car.position.y < q.sample.y - 4;
+    this.stuckTime = lost ? this.stuckTime + dt : 0;
+    if (this.stuckTime > 1.5) this.resetCar();
+  }
+
+  /** 城市：導航目的地、開上國道、翻車或掉到地下時放回 */
+  private cityStep(dt: number, level: CityLevel, car: VehicleSim): void {
+    if (level.road !== this.navRoad) {
+      this.navRoad = level.road;
+      this.map.setRoad(level.road);
+      this.finished = false;
+      if (level.road !== this.firstRoad) this.hud.toast('重新規劃路線');
+    }
+    const { x, y, z } = car.position;
+    const f = new Vector3(0, 0, 1).applyQuaternion(car.rotation);
+    if (!this.finished && level.goal && this.roadIndex >= level.road.samples.length - 12) {
+      this.finished = true;
+      this.hud.toast(`抵達${level.goal.name}`);
+    }
+    if (!this.leaving && Math.abs(car.speed) > 8) {
+      const gate = level.gateAt(x, y, z, Math.atan2(f.x, f.z));
+      if (gate) {
+        this.leaving = true;
+        this.hud.toast(`${gate.name}　上國道`);
+        const hour = this.session!.env.hour;
+        const gap = (m: LevelMode) => Math.min(Math.abs(m.env.hour - hour), 24 - Math.abs(m.env.hour - hour));
+        const mode = [...HIGHWAY_MODES].sort((a, b) => gap(a) - gap(b))[0];
+        void this.startHighway(gate.route, mode, null, { s: gate.s + 60, keep: false }).finally(() => (this.leaving = false));
+      }
+    }
+    const lost = car.uprightness < 0.3 || y < level.world.city.ground(x, z).y - 5;
     this.stuckTime = lost ? this.stuckTime + dt : 0;
     if (this.stuckTime > 1.5) this.resetCar();
   }
@@ -713,6 +756,7 @@ export class Game {
     this.visual.wetness = Math.max(s.mode.env.rain, s.mode.env.wet * 0.5);
     this.visual.update(time, car, this.lights);
     s.lamps.update(this.visual.headlights, env.mist, env.light.night);
+    if (level instanceof CityLevel) level.setNight(env.light.night);
     this.traffic?.render(env.light.night > 0.4, this.chase.camera.position);
 
     if (running)
@@ -726,6 +770,7 @@ export class Game {
     } else if (this.state === 'title') {
       this.orbit += dt * 0.12;
       this.chase.orbit(this.pos, this.rot, this.orbit);
+      if (level instanceof CityLevel) this.porch(level);
     }
     const cam = this.chase.camera;
     if (this.photo) {
@@ -792,7 +837,7 @@ export class Game {
     const frame: UnitFrame = {
       hour: env.hour, night, tunnel, altitude, place: this.place(at), level: def.name, road, index: this.roadIndex,
       x: this.pos.x, z: this.pos.z, yaw: Math.atan2(f.x, f.z),
-      stops: [...(def.lots ?? []), ...(def.trailheads ?? [])],
+      stops: def.city ? def.city.turns.map((t) => ({ name: t.text, s: t.s })) : [...(def.lots ?? []), ...(def.trailheads ?? [])],
       spec: car.car, sim: car, status: this.status, windowOpen: this.windowOpen,
     };
     // 車內視角：網址播放的畫面直接貼在中控台螢幕上
@@ -1182,6 +1227,11 @@ export class Game {
 
   private place(at: number): string {
     const { def } = this.session!.level;
+    const level = this.session!.level;
+    if (level instanceof CityLevel) {
+      const next = level.world.turns.find((t) => t.s > at + 5);
+      return `${level.street(this.pos.x, this.pos.y, this.pos.z)}${next ? `　${metres(next.s - at)} 後${next.text}` : ''}`;
+    }
     if (def.motorway && this.trip)
       return [
         `限速 ${this.limitAt(at)}`, `${def.route ?? ''} ${kmAt(def, at).toFixed(1)}K`, `通行費 NT$ ${this.trip.toll}`,
@@ -1201,11 +1251,22 @@ export class Game {
       view: cam.matrixWorldInverse, body: this.visual.root.matrixWorld,
       place: { tunnel, canyon: level.echo[this.roadIndex] * (1 - tunnel) },
       cabin, window: this.windowAt, playing: this.music.playing || this.unit.web.inCabin,
-      car: running ? this.sense.read(car, level.road, this.roadIndex, { tunnel, cabin, wet: mode.env.rain > 0.3 ? 0.4 : 1 }) : null,
+      car: running ? this.sense.read(car, level.road, this.roadIndex, { tunnel, cabin, wet: mode.env.rain > 0.3 ? 0.4 : 1, shoulder: this.shoulder }) : null,
       ambience: running
         ? { camera: cam.position, altitude: (level.def.baseAltitude ?? 0) + this.pos.y, hour: env.hour, rain: mode.env.rain, snow: mode.env.snow, tunnel, cabin }
         : null,
     });
+  }
+
+  /** 城市的標題畫面：在巷子裡看著家，車子在車庫 */
+  private porch(level: CityLevel): void {
+    const cam = this.chase.camera;
+    const r = level.home!.root;
+    const a = Math.sin(this.orbit) * 0.9;
+    cam.position.copy(r.localToWorld(new Vector3(3.1 + a, 1.55, 6.9)));
+    cam.lookAt(r.localToWorld(new Vector3(1.4, 2.1, -1)));
+    cam.fov = 62;
+    cam.updateProjectionMatrix();
   }
 
   /** 標題畫面的環繞鏡頭：別讓它鑽進山坡。駕駛時由 ChaseCamera 自己處理。 */
@@ -1225,7 +1286,12 @@ export class Game {
     // 從檢查點出發：停在檢查點前 25 m
     if (timer && road && timer.plan.from > 0) this.roadIndex = Math.round(((timer.startS - 25) / road.length) * road.segments);
     else this.roadIndex = START_INDEX;
-    this.resetCar();
+    this.resetCar(true);
+    const level = this.session?.level;
+    if (level instanceof CityLevel) {
+      level.home!.shut();
+      if (this.state !== 'title') level.home!.target = 1;
+    }
   }
 
   /** 把車移到道路里程 s（公尺）前一點的位置 */
@@ -1235,19 +1301,26 @@ export class Game {
     const per = road.length / road.segments;
     this.roadIndex = Math.max(START_INDEX, Math.min(road.segments - START_INDEX - 2, Math.round((s - 25) / per)));
     this.finished = false;
+    if (road && this.session!.level.def.city) this.teleport(...road.point(this.roadIndex, 0), Math.atan2(road.at(this.roadIndex).fx, road.at(this.roadIndex).fz));
     this.resetCar();
   }
 
+  /** 城市：把車移到某個位置（之後 resetCar 會放回最近的街道） */
+  private teleport(x: number, y: number, z: number, yaw: number): void {
+    this.session!.car.place(x, y, z, yaw);
+  }
+
   /** 放回目前路段的右側車道，車頭朝行進方向。 */
-  private resetCar(): void {
+  private resetCar(fresh = false): void {
     const s = this.session;
     if (!s) return;
-    const p = s.level.road.at(this.roadIndex);
-    const [x, y, z] = s.level.road.point(this.roadIndex, s.level.road.w.spawn);
+    const f = new Vector3(0, 0, 1).applyQuaternion(s.car.rotation);
+    const { x, y, z, yaw } = s.level.spawn(this.roadIndex, fresh ? null : { position: s.car.position, yaw: Math.atan2(f.x, f.z) });
     s.level.prepare(x, z);
-    s.car.place(x, y, z, Math.atan2(p.fx, p.fz));
+    s.car.place(x, y, z, yaw);
     // 先讓懸吊沉到定位，畫面才不會從輪胎陷進路面開始
-    for (let i = 0; i < 90; i++) {
+    // 城市裡還沒載入的地方先不模擬，等路面建好
+    for (let i = 0; i < 90 && s.level.ready(x, z); i++) {
       s.car.step({ ...neutralInput(), handbrake: true }, STEP);
       s.world.step(s.events);
       s.car.sync();

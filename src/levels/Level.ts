@@ -8,7 +8,7 @@ import { GrassBlades } from './GrassBlades';
 import { buildLandmarks, type Landmarks } from './Landmarks';
 import { buildProps } from './Props';
 import { buildFlatGround, buildRoadMesh, embankmentGeometries } from './RoadMesh';
-import { RoadPath } from './RoadPath';
+import type { RoadPath, RoadQuery } from './RoadPath';
 import { planProps, type EdgePlan, type Side } from './roadside';
 import { shadedIce, TerrainField } from './TerrainField';
 import { buildTerrain, farGeometry, planTiles, terrainMaterials, terrainMesh, vergeGeometries } from './TerrainMesh';
@@ -22,9 +22,21 @@ import { levelCore } from './registry';
 
 export { LEVELS, loadLevel, type LevelEntry } from './registry';
 
+/** 分段載入：道路關卡是 LevelStream，城市是 CityStream */
+export interface WorldStream {
+  readonly root: Group;
+  attach(world: RAPIER.World): Set<number>;
+  prepare(x: number, z: number): void;
+  warm(x: number, z: number): boolean;
+  update(camera: Vector3, car: Vector3 | null): void;
+  stats(): { loaded: number; total: number; bytes: number; physics: number };
+  dispose(): void;
+}
+
 /** 由 LevelDefinition 組出道路與場景。road、terrain、ice 不依賴畫質，scene 可重建。 */
 export class Level {
-  readonly road: RoadPath;
+  /** 城市關卡是導航路線，會重新規劃 */
+  road: RoadPath;
   readonly terrain: TerrainField | null;
   readonly ice: Float32Array;
   /** 沿路的山壁包圍程度 0~1（回聲）與溪溝位置，聲音用 */
@@ -34,7 +46,7 @@ export class Level {
   /** 道路廊帶的整地高度；沒有地形的關卡為 null */
   readonly corridor: Corridor | null;
   /** 追尾鏡頭的遮擋判斷 */
-  readonly block: CameraBlock;
+  block: Pick<CameraBlock, 'clear'>;
   readonly root = new Group();
   private landmarks: Landmarks | null = null;
   private readonly seen = new Vector3(1e6, 0, 0);
@@ -42,7 +54,7 @@ export class Level {
   private blades: GrassBlades | null = null;
   private release: (() => void) | null = null;
   /** 長路線的分段載入；一般關卡為 null */
-  stream: LevelStream | null = null;
+  stream: WorldStream | null = null;
 
   constructor(readonly def: LevelDefinition) {
     ({ road: this.road, terrain: this.terrain, edges: this.edges, corridor: this.corridor } = levelCore(def));
@@ -70,6 +82,28 @@ export class Level {
   /** 預先建好 (x, z) 附近，每次只做一件事；建好回傳 true */
   warm(x: number, z: number): boolean {
     return this.stream?.warm(x, z) ?? true;
+  }
+
+  /** 車子下面的路面已經有碰撞體 */
+  ready(_x: number, _z: number): boolean {
+    return true;
+  }
+
+  /** 目前在道路（城市為導航路線）的哪裡 */
+  locate(x: number, _y: number, z: number, hint: number): RoadQuery {
+    return this.road.nearest(x, z, hint);
+  }
+
+  /** 重設車子時的位置與朝向：目前路段的右側車道。near 為目前的車（城市用），從頭開始時為 null */
+  spawn(index: number, _near: { position: Vector3; yaw: number } | null): { x: number; y: number; z: number; yaw: number } {
+    const p = this.road.at(index);
+    const [x, y, z] = this.road.point(index, this.road.w.spawn);
+    return { x, y, z, yaw: Math.atan2(p.fx, p.fz) };
+  }
+
+  /** 到路面邊緣的距離（路上為負）；null 表示由 road 的橫向位置判斷 */
+  shoulder(_x: number, _y: number, _z: number): number | null {
+    return null;
   }
 
   /** 車子要放到 (x, z)：分段載入的關卡先把附近建好 */

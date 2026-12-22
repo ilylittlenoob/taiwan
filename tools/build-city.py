@@ -1,0 +1,500 @@
+"""
+產生真實新竹（竹東、竹科、新竹市、竹北）的城市關卡資料 public/levels/hsinchu/。
+
+來源：data/overture/hsinchu/（Overture Maps，由 OpenStreetMap 整理；tools/fetch-overture.py 下載）、
+data/srtm/（SRTM 30 m 地形）、data/osm/highway-points.json（交流道名稱）、public/levels/highway/（國道關卡，算交接里程）。
+需要 pip install pyarrow shapely pyproj numpy pillow
+
+輸出（座標公尺，x 向東、z 向南；高度是相對 base 的公分）：
+- city.json   範圍、交流道、公開版起點、地名
+- roads.json  路網：節點與路段（折線、寬度等級、單行、橋），遊戲用來組街道、規劃路線、跑車流
+- heights.bin 25 m 地形、far.bin 200 m 遠景（uint16）
+- t/x_z.json  500 m 一格：4 m 的土地使用格子（RLE）與建築物輪廓、樓層、種類
+
+這裡不處理、也不記錄任何人的住址：家的位置只在遊戲執行時由本機的 config/home.local.json 讀取。
+"""
+import base64, gzip, heapq, json, math, os, random, shutil, sys, time
+import numpy as np
+import pyarrow.parquet as pq
+import shapely
+from shapely import wkb, STRtree
+from shapely.geometry import LineString, Point, Polygon, box
+from shapely.ops import unary_union
+from PIL import Image, ImageDraw
+from pyproj import Transformer
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
+SRC = os.path.join(ROOT, 'data/overture/hsinchu')
+OUT = os.path.join(ROOT, 'public/levels/hsinchu')
+TILE, CLS, CELL = 500, 4, 25
+tm2 = Transformer.from_crs('EPSG:4326', '+proj=tmerc +lat_0=0 +lon_0=121 +k=0.9999 +x_0=250000 +y_0=0 +ellps=GRS80 +units=m +no_defs', always_xy=True)
+ORIGIN = (253000.0, 2741500.0)  # TWD97 TM2：這個點是關卡的 (0, 0)
+X0, Z0, X1, Z1 = -11000, -9500, 11000, 9500
+t0 = time.time()
+log = lambda *a: print(f'[{time.time() - t0:5.1f}s]', *a, flush=True)
+rows = lambda n: pq.read_table(f'{SRC}/{n}.parquet').to_pylist()
+
+def project(g):
+    """經緯度 → 關卡座標"""
+    return shapely.transform(g, lambda c: np.column_stack([np.subtract(tm2.transform(c[:, 0], c[:, 1])[0], ORIGIN[0]), np.subtract(ORIGIN[1], tm2.transform(c[:, 0], c[:, 1])[1])]))
+geom = lambda r: project(wkb.loads(r['geometry']))
+name = lambda r: ((r.get('names') or {}).get('primary')) or ''
+
+# ── 地形 ─────────────────────────────────────
+def srtm(lat, lon):
+    n = f'N{lat}E{lon}'
+    return np.frombuffer(gzip.open(f'{ROOT}/data/srtm/{n}.hgt.gz').read(), '>i2').reshape(3601, 3601).astype(np.float32)
+dem = np.concatenate([srtm(24, 120)[:, :-1], srtm(24, 121)], axis=1)
+inv = Transformer.from_crs(tm2.target_crs, 'EPSG:4326', always_xy=True)
+def sample_dem(x, z):
+    lon, lat = inv.transform(x + ORIGIN[0], ORIGIN[1] - z)
+    u, v = np.clip((lon - 120) * 3600, 0, 7199), np.clip((25 - lat) * 3600, 0, 3599)
+    i, j = u.astype(int), v.astype(int)
+    a, b = u - i, v - j
+    g = lambda jj, ii: np.maximum(dem[jj, ii], 0)
+    return (g(j, i) * (1 - a) + g(j, i + 1) * a) * (1 - b) + (g(j + 1, i) * (1 - a) + g(j + 1, i + 1) * a) * b
+def blur(h, sigma):
+    r = int(math.ceil(sigma * 3))
+    k = np.exp(-0.5 * (np.arange(-r, r + 1) / sigma) ** 2)
+    k /= k.sum()
+    for ax in (0, 1):
+        p = np.pad(h, [(r, r) if a == ax else (0, 0) for a in (0, 1)], mode='edge')
+        h = np.apply_along_axis(lambda m: np.convolve(m, k, 'valid'), ax, p)
+    return h
+def low(h, r):
+    """鄰域第 25 百分位：SRTM 在市區量到的是屋頂，往下取才接近地面"""
+    s = np.stack([np.roll(np.roll(np.pad(h, r, mode='edge'), a, 0), b, 1)[r:-r, r:-r] for a in range(-r, r + 1) for b in range(-r, r + 1)])
+    return np.percentile(s, 25, axis=0)
+PAD = 500
+gx = np.arange(X0 - PAD, X1 + PAD + 1, CELL)
+gz = np.arange(Z0 - PAD, Z1 + PAD + 1, CELL)
+raw = sample_dem(*np.meshgrid(gx, gz))
+relief = blur(np.abs(raw - blur(raw, 8)), 8)
+hill = np.clip((relief - 4) / 8, 0, 1)
+H = blur(low(raw, 2), 5) * (1 - hill) + blur(raw, 2.2) * hill
+BASE = float(math.floor(H.min()) - 5)
+log('地形', H.shape, '海拔', round(float(H.min())), '～', round(float(H.max())))
+def ground(x, z):
+    """二次 B-spline 內插（和遊戲的 CityGround.base 相同），坡度連續"""
+    x, z = np.asarray(x, float), np.asarray(z, float)
+    u, v = np.clip((x - gx[0]) / CELL, 1, len(gx) - 2.001), np.clip((z - gz[0]) / CELL, 1, len(gz) - 2.001)
+    i, j = np.floor(u + 0.5).astype(int), np.floor(v + 0.5).astype(int)
+    a, b = u - i, v - j
+    w = lambda t: (0.5 * (0.5 - t) ** 2, 0.75 - t * t, 0.5 * (0.5 + t) ** 2)
+    out = 0
+    for dj, wj in zip((-1, 0, 1), w(b)):
+        for di, wi in zip((-1, 0, 1), w(a)):
+            out = out + H[np.clip(j + dj, 0, len(gz) - 1), np.clip(i + di, 0, len(gx) - 1)] * wi * wj
+    return out
+
+# ── 路網 ─────────────────────────────────────
+CLASSES = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'residential', 'service', 'link']
+# 半寬（公尺）：雙向、單行
+HALF = {'motorway': (11, 6.6), 'trunk': (8, 5), 'primary': (8, 5.6), 'secondary': (6.5, 4.6), 'tertiary': (4.6, 3.6), 'residential': (3.2, 2.7), 'service': (2.3, 2.1), 'link': (4.5, 3.2)}
+ALIAS = {'unclassified': 'residential', 'living_street': 'service', 'unknown': 'service'}
+seg = []
+for r in rows('segment'):
+    c = ALIAS.get(r['class'], r['class'])
+    if r['subtype'] != 'road' or c not in CLASSES: continue
+    flags = r['road_flags'] or []
+    fl = {v for f in flags for v in f['values']}
+    if fl & {'is_under_construction', 'is_abandoned', 'is_indoor'}: continue
+    if r['class'] in ('service', 'unknown') and r.get('subclass') in ('driveway', 'parking_aisle', 'drive_through'): continue
+    if 'is_link' in fl: c = 'link'
+    g = geom(r)
+    if not g.intersects(box(X0, Z0, X1, Z1)): continue
+    back = fwd = False
+    for a in r['access_restrictions'] or []:
+        w = a.get('when') or {}
+        if a['access_type'] == 'denied' and not w.get('mode') and not w.get('during'):
+            if w.get('heading') == 'backward': back = True
+            if w.get('heading') == 'forward': fwd = True
+    pts = np.asarray(g.coords)[:, :2]
+    s = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(pts, axis=0).T))])
+    if s[-1] < 0.5: continue
+    span = lambda key: [((f.get('between') or [0, 1])[0] * s[-1], (f.get('between') or [0, 1])[1] * s[-1]) for f in flags if key in f['values']]
+    seg.append(dict(c=c, name=name(r), pts=pts, s=s, one=back or fwd, rev=fwd and not back, bridge=span('is_bridge'), tunnel=span('is_tunnel'),
+                    route=[(q.get('ref'), q.get('name') or '') for q in r.get('routes') or []], conn=sorted((k['at'] * s[-1], k['connector_id']) for k in r['connectors'])))
+log('路段', len(seg))
+
+node_id, nodes, edges = {}, [], []
+def node(cid, p):
+    if cid not in node_id:
+        node_id[cid] = len(nodes)
+        nodes.append([float(p[0]), float(p[1])])
+    return node_id[cid]
+for g in seg:
+    at = lambda q: np.array([np.interp(q, g['s'], g['pts'][:, k]) for k in (0, 1)])
+    for (a, ca), (b, cb) in zip(g['conn'], g['conn'][1:]):
+        if b - a < 0.4: continue
+        inside = [p for p, q in zip(g['pts'], g['s']) if a + 0.3 < q < b - 0.3]
+        line = shapely.simplify(LineString([at(a), *inside, at(b)]), 0.35)
+        pts = np.asarray(line.coords)
+        mid = (a + b) / 2
+        on = lambda spans: any(u - 0.5 <= mid <= v + 0.5 for u, v in spans)
+        if on(g['tunnel']) and (g['c'] == 'motorway' or b - a > 400): continue
+        bridge = on(g['bridge'])
+        # 橋的起訖不一定在節點上：涵蓋一半以上就算橋
+        cover = sum(max(0, min(v, b) - max(u, a)) for u, v in g['bridge']) / (b - a)
+        e = dict(a=node(ca, at(a)), b=node(cb, at(b)), pts=pts, c=g['c'], one=g['one'], name=g['name'], bridge=bridge and cover > 0.5, route=g['route'])
+        if g['rev']: e['a'], e['b'], e['pts'] = e['b'], e['a'], pts[::-1]
+        if e['a'] != e['b'] or len(pts) > 2: edges.append(e)
+P = np.array(nodes)
+log('節點', len(nodes), '路段', len(edges))
+
+# 只留最大的連通塊（孤立的停車場通道不要）
+adj = [[] for _ in nodes]
+for k, e in enumerate(edges):
+    adj[e['a']].append(k); adj[e['b']].append(k)
+seen, best = [False] * len(nodes), []
+for s0 in range(len(nodes)):
+    if seen[s0]: continue
+    comp, stack = [], [s0]
+    seen[s0] = True
+    while stack:
+        n = stack.pop(); comp.append(n)
+        for k in adj[n]:
+            for m in (edges[k]['a'], edges[k]['b']):
+                if not seen[m]: seen[m] = True; stack.append(m)
+    if len(comp) > len(best): best = comp
+keep = set(best)
+edges = [e for e in edges if e['a'] in keep]
+log('連通', len(keep), '節點', len(edges), '路段')
+
+# 高度：沿線每 ≤12 m 一點。平面道路貼地；橋由兩端拉直，跨越處至少高 5.6 m，並以 6% 坡度漸變回地面
+def densify(pts, step=12):
+    out = [pts[0]]
+    for p, q in zip(pts, pts[1:]):
+        n = max(1, math.ceil(math.hypot(*(q - p)) / step))
+        out += [p + (q - p) * k / n for k in range(1, n + 1)]
+    return np.array(out)
+V, vid = [], {}   # 頂點
+def vert(p, key=None):
+    if key is not None and key in vid: return vid[key]
+    V.append(p)
+    if key is not None: vid[key] = len(V) - 1
+    return len(V) - 1
+for e in edges:
+    d = densify(e['pts'])
+    e['v'] = [vert(d[0], e['a']), *[vert(p) for p in d[1:-1]], vert(d[-1], e['b'])]
+V = np.array(V)
+G = ground(V[:, 0], V[:, 1])
+links = [[] for _ in V]
+onb, plain = np.zeros(len(V), bool), np.zeros(len(V), bool)
+for e in edges:
+    for i, j in zip(e['v'], e['v'][1:]):
+        d = float(math.hypot(*(V[i] - V[j]))) or 0.1
+        links[i].append((j, d)); links[j].append((i, d))
+    (onb if e['bridge'] else plain)[e['v']] = True
+free = onb & ~plain
+Y = G.copy()
+def relax(mask, floor, it):
+    idx = [i for i in np.nonzero(mask)[0]]
+    nb = [(np.array([j for j, _ in links[i]]), np.array([1 / d for _, d in links[i]])) for i in idx]
+    for _ in range(it):
+        for i, (j, w) in zip(idx, nb):
+            Y[i] = max(floor[i], (Y[j] * w).sum() / w.sum())
+relax(free, np.full(len(V), -1e9), 250)
+# 立體交叉：橋與其他道路平面相交而不共點
+segs, owner = [], []
+for k, e in enumerate(edges):
+    for i, j in zip(e['v'], e['v'][1:]): segs.append(LineString([V[i], V[j]])); owner.append((k, i, j))
+tree = STRtree(segs)
+req = {}
+bi = [q for q, (k, _, _) in enumerate(owner) if edges[k]['bridge']]
+pairs = tree.query([segs[q] for q in bi], predicate='crosses')
+WEIGHT = {'motorway': 5, 'trunk': 4, 'link': 3}
+for u, v in zip(*pairs):
+    (k, i, j), (k2, i2, j2) = owner[bi[u]], owner[v]
+    e, f = edges[k], edges[k2]
+    if {e['a'], e['b']} & {f['a'], f['b']}: continue
+    if f['bridge']:
+        # 兩座橋相疊：國道、快速道路在上
+        if (WEIGHT.get(e['c'], 0), k) < (WEIGHT.get(f['c'], 0), k2): continue
+        clear = 6.2 + max(0, 5.6)
+    else: clear = 5.8
+    h = max(G[i2], G[j2]) + clear
+    for q in (i, j): req[q] = max(req.get(q, -1e9), h)
+# 長高架橋（國道、快速道路）整段維持 7 m 以上
+for e in edges:
+    if e['bridge'] and e['c'] in ('motorway', 'trunk'):
+        for i in e['v'][1:-1]:
+            if len(e['v']) > 12: req[i] = max(req.get(i, -1e9), G[i] + 7)
+lift = np.full(len(V), -1e9)
+heap = []
+for i, h in req.items():
+    if h > lift[i]: lift[i] = h; heapq.heappush(heap, (-h, i))
+while heap:
+    h, i = heapq.heappop(heap)
+    if -h < lift[i]: continue
+    for j, d in links[i]:
+        n = -h - 0.065 * d
+        if n > lift[j] and n > G[j]: lift[j] = n; heapq.heappush(heap, (-n, j))
+up = lift > Y
+Y = np.maximum(Y, lift)
+soft = up | free
+fl = np.where(up, lift - 0.4, np.where(plain, G, G - 3))
+relax(soft, fl, 40)
+log('橋上頂點', int(free.sum()), '墊高', int(up.sum()), '最高離地', round(float((Y - G).max()), 1), 'm')
+grade = np.array([abs(Y[i] - Y[j]) / max(d, 3) for i in range(len(V)) for j, d in links[i]])
+log('坡度 > 15%：', int((grade > 0.15).sum()), '/', len(grade))
+
+# 國道主線：和國道關卡交接（國1 南下、國3 北上）
+hw = {}
+for r, ref, way in (('n1s', '1', '南'), ('n3n', '3', '北')):
+    d = json.load(open(f'{ROOT}/public/levels/highway/{r}.json'))
+    q = np.array(d['points'], float)
+    q = np.column_stack([q[:, 0] + d['origin']['x'] - ORIGIN[0], ORIGIN[1] - (d['origin']['y'] - q[:, 2])])
+    s = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(q, axis=0).T))])
+    hw[r] = (ref, way, q, s, d['exits'])
+gates = []
+for k, e in enumerate(edges):
+    if e['c'] != 'motorway': continue
+    p, d = e['pts'][0], e['pts'][-1] - e['pts'][0]
+    for r, (ref, way, q, s, ex) in hw.items():
+        if not any(x[0] == ref for x in e['route']): continue
+        i = int(np.argmin(np.hypot(*(q - p).T)))
+        j = min(i + 5, len(q) - 1)
+        t = q[j] - q[max(0, j - 10)]
+        if np.hypot(*(q[i] - p)) < 25 and (t @ d) > 0.7 * np.hypot(*t) * np.hypot(*d):
+            near = min(ex, key=lambda x: abs(x['s'] - s[i]) if x.get('name') else 1e9)
+            e['gate'] = [r, round(float(s[i])), near['name']]
+log('國道交接路段', sum('gate' in e for e in edges), {e['gate'][2] for e in edges if 'gate' in e})
+
+# ── 號誌 ──
+infra = rows('infrastructure')
+used = sorted(keep)
+major = np.zeros(len(nodes), int)
+for e in edges:
+    for n in (e['a'], e['b']): major[n] += 1
+sig = set()
+ptree = STRtree([Point(P[n]) for n in used])
+for r in infra:
+    if r['class'] != 'traffic_signals': continue
+    p = geom(r)
+    c = [used[i] for i in ptree.query(p, predicate='dwithin', distance=28)]
+    c = [n for n in c if major[n] >= 3]
+    if c: sig.add(min(c, key=lambda n: Point(P[n]).distance(p)))
+log('號誌路口', len(sig))
+
+# ── 土地使用格子 ──
+brow = rows('building')
+NX, NZ = (X1 - X0) // CLS, (Z1 - Z0) // CLS
+img = Image.new('L', (NX, NZ), 0)
+draw = ImageDraw.Draw(img)
+GRASS, TOWN, INDUSTRY, PADDY, FLOODED, RIDGE, ORCHARD, FOREST, WATER, GRAVEL, PARK, COURT, SCRUB, CEMETERY, STUBBLE, RAIL = range(16)
+px = lambda c: [((x - X0) / CLS, (z - Z0) / CLS) for x, z in c]
+def fill(g, v):
+    for p in getattr(g, 'geoms', [g]):
+        if p.geom_type != 'Polygon' or p.is_empty: continue
+        if not p.interiors: draw.polygon(px(p.exterior.coords), fill=v); continue
+        m = Image.new('1', img.size, 0); md = ImageDraw.Draw(m); md.polygon(px(p.exterior.coords), fill=1)
+        for h in p.interiors: md.polygon(px(h.coords), fill=0)
+        img.paste(v, mask=m)
+def paddies(g, seed):
+    """田塊：沿多邊形長邊切成約 28×70 m 的水田，中間是田埂。季節錯開：綠、放水、收割後"""
+    r = random.Random(seed)
+    for p in getattr(g, 'geoms', [g]):
+        if p.geom_type != 'Polygon' or p.area < 400: fill(p, PADDY); continue
+        mr = np.asarray(p.minimum_rotated_rectangle.exterior.coords)
+        a, b = mr[1] - mr[0], mr[2] - mr[1]
+        if np.hypot(*a) < np.hypot(*b): a, b = b, a
+        la, lb = np.hypot(*a), np.hypot(*b)
+        o = mr[0] if np.allclose(mr[1] - mr[0], a) else mr[1]
+        na, nb = max(1, round(la / 70)), max(1, round(lb / 30))
+        fill(p, RIDGE)
+        inner = p.buffer(-3)
+        base = r.random()
+        for i in range(na):
+            for j in range(nb):
+                if na * nb > 4000: break
+                q = [o + a * u / na + b * v / nb for u, v in ((i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1))]
+                k = base * 0.6 + r.random() * 0.4
+                f = Polygon(q).buffer(-2.2).intersection(inner)
+                if not f.is_empty: fill(f, PADDY if k < 0.55 else FLOODED if k < 0.78 else STUBBLE)
+LAND = {'residential': TOWN, 'commercial': TOWN, 'retail': TOWN, 'industrial': INDUSTRY, 'railway': RAIL, 'orchard': ORCHARD, 'vineyard': ORCHARD, 'plant_nursery': ORCHARD, 'meadow': SCRUB,
+        'cemetery': CEMETERY, 'grave_yard': CEMETERY, 'park': PARK, 'garden': PARK, 'grass': PARK, 'recreation_ground': PARK, 'golf_course': PARK, 'fairway': PARK, 'pitch': COURT, 'track': COURT,
+        'school': TOWN, 'university': PARK, 'college': PARK, 'hospital': TOWN, 'construction': SCRUB, 'brownfield': SCRUB, 'military': PARK, 'forest': FOREST, 'wood': FOREST, 'scrub': SCRUB,
+        'grassland': SCRUB, 'wetland': SCRUB, 'shingle': GRAVEL, 'sand': GRAVEL, 'beach': GRAVEL}
+polys = []
+for n in ('land', 'land_use'):
+    for r in rows(n):
+        g = geom(r)
+        if g.geom_type in ('Polygon', 'MultiPolygon'): polys.append((g.area, r['class'], g))
+# 丘陵上沒有標示的地方多半是次生林；平地是草地與菜園
+hj, hi = np.meshgrid(np.arange(NZ), np.arange(NX), indexing='ij')
+step = 4
+sub = np.stack(np.gradient(H, CELL))
+slope = blur(np.hypot(*sub), 1.5)
+sj = np.clip(((Z0 + hj * CLS - gz[0]) / CELL).astype(int), 0, len(gz) - 1); si = np.clip(((X0 + hi * CLS - gx[0]) / CELL).astype(int), 0, len(gx) - 1)
+img = Image.fromarray(np.where(slope[sj, si] > 0.07, FOREST, GRASS).astype(np.uint8)); draw = ImageDraw.Draw(img)
+del hj, hi, sj, si
+for area, c, g in sorted(polys, key=lambda p: -p[0]):
+    if c == 'farmland': paddies(g, int(area))
+    elif c in LAND: fill(g, LAND[c])
+for r in rows('water'):
+    g = geom(r)
+    if g.geom_type in ('Polygon', 'MultiPolygon'):
+        if r['class'] == 'ocean': continue
+        # 頭前溪、鳳山溪平時水面只佔河床一部分，其餘是礫石灘
+        if r['class'] == 'river' and g.area > 2e4: fill(g, GRAVEL); fill(g.buffer(-28), WATER)
+        else: fill(g, WATER)
+    elif g.geom_type == 'LineString' and r['class'] in ('river', 'stream', 'canal', 'ditch', 'drain'):
+        w = {'river': 9, 'stream': 1, 'canal': 2}.get(r['class'], 1)
+        draw.line(px(g.coords), fill=WATER, width=w)
+rails = [geom(r) for r in rows('segment') if r['subtype'] == 'rail' and r['class'] in ('standard_gauge', 'narrow_gauge')]
+for g in rails: draw.line(px(g.coords), fill=RAIL, width=2)
+cls = np.asarray(img).copy()
+# 沒有標示土地使用、但房子密集的地方是街區
+dense = Image.new('L', (NX, NZ), 0); dd = ImageDraw.Draw(dense)
+for r in brow:
+    b = r['bbox']
+    if (b['xmax'] - b['xmin']) < 0.003:
+        x, z = tm2.transform((b['xmin'] + b['xmax']) / 2, (b['ymin'] + b['ymax']) / 2)
+        u, v = (x - ORIGIN[0] - X0) / CLS, (ORIGIN[1] - z - Z0) / CLS
+        dd.ellipse([u - 5, v - 5, u + 5, v + 5], fill=1)
+dense = np.asarray(dense)
+cls[(dense == 1) & (cls == GRASS)] = TOWN
+log('土地使用', dict(zip(*[x.tolist() for x in np.unique(cls, return_counts=True)])))
+class_at = lambda x, z: int(cls[min(NZ - 1, max(0, int((z - Z0) / CLS))), min(NX - 1, max(0, int((x - X0) / CLS)))])
+
+# ── 建築 ──
+def region(x, z):
+    """依地區推估樓層用"""
+    d = lambda lat, lon: math.hypot(x - (tm2.transform(lon, lat)[0] - ORIGIN[0]), z - (ORIGIN[1] - tm2.transform(lon, lat)[1]))
+    if d(24.8080, 121.0400) < 1500: return 'hsr'
+    if d(24.8270, 121.0130) < 1800: return 'zhubei'
+    if d(24.8040, 120.9690) < 1500: return 'downtown'
+    if d(24.7790, 121.0090) < 2000: return 'park'
+    if d(24.7365, 121.0900) < 1300: return 'zhudong'
+    return ''
+HOUSE, TOWER, TIN, OFFICE, TEMPLE, SCHOOL, SHOP, SHED = range(8)
+KIND = {'apartments': TOWER, 'house': HOUSE, 'detached': HOUSE, 'residential': HOUSE, 'industrial': OFFICE, 'warehouse': TIN, 'temple': TEMPLE, 'shrine': TEMPLE, 'school': SCHOOL, 'university': SCHOOL,
+        'college': SCHOOL, 'kindergarten': SCHOOL, 'library': SCHOOL, 'office': OFFICE, 'commercial': SHOP, 'retail': SHOP, 'hospital': OFFICE, 'hotel': TOWER, 'dormitory': TOWER, 'public': OFFICE, 'shelter': SHED,
+        'transformer_tower': SHED, 'toilets': SHED, 'roof': SHED, 'garage': SHED, 'carport': SHED, 'shed': SHED, 'greenhouse': SHED, 'farm_auxiliary': SHED}
+def infer(r, g, x, z):
+    c, k = r['class'], class_at(x, z)
+    a = g.area
+    q = random.Random(int(x * 31 + z * 17)).random()
+    reg = region(x, z)
+    kind = KIND.get(c)
+    if kind is None:
+        if k == INDUSTRY: kind = OFFICE if a > 1500 and reg == 'park' else TIN
+        elif a < 28: kind = SHED
+        elif a > 700 and k in (PADDY, FLOODED, RIDGE, STUBBLE, GRASS, SCRUB, ORCHARD, FOREST): kind = TIN
+        elif a > 350 and reg in ('hsr', 'zhubei', 'downtown', 'park'): kind = TOWER if a < 2600 else SHOP
+        else: kind = HOUSE
+    if r['num_floors']: return kind, int(min(45, max(1, r['num_floors'])))
+    if r['height']: return kind, int(max(1, round(r['height'] / 3.2)))
+    if kind == SHED: return kind, 1
+    if kind == TEMPLE: return kind, 1
+    if kind == TIN: return kind, 2 if a > 600 else 1
+    if kind == SCHOOL: return kind, 3 + (q > 0.6)
+    if kind == OFFICE: return kind, 3 + int(q * (6 if reg == 'park' else 3))
+    if kind == SHOP: return kind, 2 + int(q * 4)
+    if kind == TOWER:
+        lo, hi = {'hsr': (14, 26), 'zhubei': (9, 20), 'downtown': (7, 16), 'park': (6, 13), 'zhudong': (5, 12)}.get(reg, (5, 10))
+        return kind, lo + int(q * (hi - lo))
+    if a < 45: return kind, 1 + (q > 0.5)
+    return kind, {'downtown': 3 + int(q * 3), 'hsr': 4 + int(q * 2), 'zhubei': 3 + int(q * 3), 'zhudong': 3 + int(q * 2)}.get(reg, 2 + int(q * 3))
+
+half = lambda e: HALF[e['c']][1 if e['one'] else 0]
+rt = STRtree([LineString(e['pts']) for e in edges])
+tiles = {}
+dropped = cut = 0
+for r in brow:
+    if r['is_underground']: continue
+    g = geom(r)
+    if g.geom_type == 'MultiPolygon': g = max(g.geoms, key=lambda p: p.area)
+    if g.geom_type != 'Polygon' or g.area < 9: continue
+    g = Polygon(g.exterior).simplify(0.5)
+    if not g.is_valid: g = g.buffer(0)
+    if g.geom_type != 'Polygon' or g.is_empty: continue
+    c = g.representative_point()
+    if not (X0 <= c.x < X1 and Z0 <= c.y < Z1): continue
+    near = rt.query(g, predicate='dwithin', distance=14)
+    if len(near):
+        road = [LineString(edges[k]['pts']).buffer(half(edges[k]) + 0.8, cap_style='flat', quad_segs=2) for k in near if not (edges[k]['bridge'] and g.area > 0 and False)]
+        d = g.difference(unary_union(road)) if any(g.intersects(b) for b in road) else g
+        if d is not g:
+            if d.geom_type == 'MultiPolygon': d = max(d.geoms, key=lambda p: p.area)
+            if d.is_empty or d.geom_type != 'Polygon' or d.area < 0.45 * g.area or d.area < 9: dropped += 1; continue
+            d = Polygon(d.exterior).simplify(0.4)
+            if d.buffer(-1).is_empty: dropped += 1; continue
+            g = d; cut += 1
+    kind, levels = infer(r, g, c.x, c.y)
+    i, j = int((c.x - X0) // TILE), int((c.y - Z0) // TILE)
+    ring = np.asarray(shapely.geometry.polygon.orient(g).exterior.coords)[:-1]
+    if len(ring) < 3: continue
+    ox, oz = X0 + i * TILE, Z0 + j * TILE
+    tiles.setdefault((i, j), []).append([kind, levels, *np.round((ring - [ox, oz]) * 10).astype(int).ravel().tolist()])
+log('建築', sum(map(len, tiles.values())), '切掉佔到路的', cut, '移除', dropped)
+
+# 便利商店、市場、廟：只用種類與位置，不用真實店名
+marks = {}
+for r in rows('place'):
+    c = r.get('basic_category') or ''
+    k = 1 if 'convenience' in c else 2 if c in ('restaurant', 'casual_eatery', 'cafe', 'coffee_shop', 'food_and_drink', 'fast_food_restaurant', 'breakfast_restaurant') else 0
+    if not k or (r.get('confidence') or 0) < 0.6: continue
+    p = geom(r)
+    if X0 <= p.x < X1 and Z0 <= p.y < Z1:
+        i, j = int((p.x - X0) // TILE), int((p.y - Z0) // TILE)
+        marks.setdefault((i, j), []).append([k, round((p.x - X0 - i * TILE) * 10), round((p.y - Z0 - j * TILE) * 10)])
+
+# ── 輸出 ──
+shutil.rmtree(OUT, ignore_errors=True)
+os.makedirs(f'{OUT}/t')
+def rle(a):
+    a = a.ravel(); cut_ = np.nonzero(np.diff(a))[0] + 1
+    st = np.concatenate([[0], cut_]); ln = np.diff(np.concatenate([st, [len(a)]]))
+    out = bytearray()
+    for v, n in zip(a[st].tolist(), ln.tolist()):
+        while n > 0: m = min(n, 16); out.append(v << 4 | (m - 1)); n -= m
+    return base64.b64encode(bytes(out)).decode()
+n = TILE // CLS
+nb = [(X1 - X0) // TILE, (Z1 - Z0) // TILE]
+for i in range(nb[0]):
+    for j in range(nb[1]):
+        json.dump({'c': rle(cls[j * n:(j + 1) * n, i * n:(i + 1) * n]), 'b': tiles.get((i, j), []), 'm': marks.get((i, j), [])}, open(f'{OUT}/t/{i}_{j}.json', 'w'), separators=(',', ':'))
+remap, nlist, names, nidx = {}, [], [], {}
+for e in edges:
+    for q in (e['a'], e['b']):
+        if q not in remap: remap[q] = len(nlist); nlist.append(q)
+    if e['name'] and e['name'] not in nidx: nidx[e['name']] = len(names); names.append(e['name'])
+el = []
+for e in edges:
+    # 高度在簡化後的頂點之外也有起伏：保留 ≤12 m 的點，但平直、等坡的合併掉
+    xyz = np.column_stack([V[e['v']], Y[e['v']] * 6])
+    q = np.asarray(shapely.simplify(LineString(xyz), 0.0).coords) if len(xyz) == 2 else None
+    keepi = [0]
+    k = 0
+    while k < len(xyz) - 1:
+        m = min(len(xyz) - 1, k + 8)
+        while m > k + 1:
+            t = np.linspace(0, 1, m - k + 1)[:, None]
+            if np.abs(xyz[k:m + 1] - (xyz[k] * (1 - t) + xyz[m] * t)).max() < 0.4 and math.hypot(*(xyz[m] - xyz[k])[:2]) < 60: break
+            m -= 1
+        keepi.append(m); k = m
+    p = V[e['v']][keepi]; y = Y[e['v']][keepi]
+    f = (1 if e['one'] else 0) | (2 if e['bridge'] else 0)
+    rec = [remap[e['a']], remap[e['b']], CLASSES.index(e['c']), f, nidx.get(e['name'], -1), np.round(np.column_stack([p * 10, (y - BASE) * 100])).astype(int).ravel().tolist()]
+    if 'gate' in e: rec.append(e['gate'])
+    el.append(rec)
+json.dump({'classes': CLASSES, 'half': [HALF[c] for c in CLASSES], 'names': names, 'nodes': len(nlist), 'signals': sorted(remap[q] for q in sig if q in remap), 'edges': el}, open(f'{OUT}/roads.json', 'w'), ensure_ascii=False, separators=(',', ':'))
+np.round((H - BASE) * 100).astype('<u2').tofile(f'{OUT}/heights.bin')
+fx, fz = np.arange(X0 - 20000, X1 + 20001, 200), np.arange(Z0 - 20000, Z1 + 20001, 200)
+F = blur(sample_dem(*np.meshgrid(fx, fz)), 0.8)
+np.round(F * 10).astype('<u2').tofile(f'{OUT}/far.bin')
+# 每 100 m 一格最多的土地使用，遠處的地面顏色用
+K = 100 // CLS
+blk = cls[:NZ // K * K, :NX // K * K].reshape(NZ // K, K, NX // K, K).swapaxes(1, 2).reshape(NZ // K, NX // K, K * K)
+np.stack([(blk == c).sum(-1) for c in range(16)], -1).argmax(-1).astype(np.uint8).tofile(f'{OUT}/cover.bin')
+json.dump([[round(v, 1) for v in np.asarray(g.simplify(1).coords).ravel().tolist()] for g in rails if g.intersects(box(X0, Z0, X1, Z1))], open(f'{OUT}/rails.json', 'w'), separators=(',', ':'))
+PLACES = [('竹東市區', 24.7365, 121.0905), ('新竹科學園區', 24.7790, 121.0090), ('新竹市區', 24.8040, 120.9690), ('竹北高鐵特區', 24.8080, 121.0400), ('竹北市區', 24.8390, 121.0040), ('頭前溪', 24.8130, 121.0100), ('芎林', 24.7750, 121.0790), ('寶山', 24.7560, 120.9990), ('香山', 24.7790, 120.9330), ('南寮', 24.8450, 120.9370)]
+loc = lambda la, lo: [round(tm2.transform(lo, la)[0] - ORIGIN[0]), round(ORIGIN[1] - tm2.transform(lo, la)[1])]
+json.dump({'source': ['Overture Maps Foundation（OpenStreetMap 貢獻者，ODbL；建築輪廓含 Zenodo 8174931，CC BY 4.0）', 'SRTM（NASA）'], 'origin': {'x': ORIGIN[0], 'y': ORIGIN[1]}, 'base': BASE, 'bounds': [X0, Z0, X1, Z1], 'tile': TILE, 'classCell': CLS,
+           'heights': {'x': int(gx[0]), 'z': int(gz[0]), 'cell': CELL, 'nx': len(gx), 'nz': len(gz)}, 'far': {'x': int(fx[0]), 'z': int(fz[0]), 'cell': 200, 'nx': len(fx), 'nz': len(fz)},
+           'home': loc(24.7352, 121.0862), 'places': [{'name': n_, 'at': loc(a, b)} for n_, a, b in PLACES]}, open(f'{OUT}/city.json', 'w'), ensure_ascii=False, indent=1)
+size = sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(OUT) for f in fs)
+log(f'輸出 {size / 1e6:.1f} MB，roads.json {os.path.getsize(OUT + "/roads.json") / 1e6:.1f} MB')
+Image.fromarray((cls * 16).astype(np.uint8)).resize((NX // 5, NZ // 5)).save(sys.argv[1]) if len(sys.argv) > 1 else None

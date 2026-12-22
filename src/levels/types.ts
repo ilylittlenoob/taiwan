@@ -1,5 +1,6 @@
 import type { EnvironmentPreset } from '../env/presets';
 import type { MotorwayInfo } from './highway';
+import type { CityWorld } from './hsinchu';
 
 export interface LevelMode {
   id: string;
@@ -97,6 +98,8 @@ export interface LevelDefinition {
   buildings?: Building[];
   /** 國道：多車道單向、中央分隔與隔音牆、交流道與設施，以及換段資訊 */
   motorway?: MotorwayInfo;
+  /** 開放世界的城市：points 只是導航路線，場景由 src/city/ 建 */
+  city?: CityWorld;
   /** npm run scan -- --fix 產生的修正（public/levels/<id>/fixes.json） */
   fixes?: LevelFixes;
 }

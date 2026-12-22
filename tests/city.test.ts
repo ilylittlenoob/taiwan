@@ -1,0 +1,101 @@
+import fs from 'node:fs';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { City, guide, signal, type CityInfo, type CityRoads, type CityTileData, type Near } from '../src/city/CityData';
+import { layoutHome } from '../src/city/home';
+import { baseMeshes, detailMeshes, owned, type Mesh } from '../src/city/tile';
+
+const dir = 'public/levels/hsinchu/';
+let city: City;
+let from: Near;
+beforeAll(() => {
+  const json = <T>(f: string) => JSON.parse(fs.readFileSync(dir + f, 'utf8')) as T;
+  const bin = fs.readFileSync(`${dir}heights.bin`);
+  city = new City(json<CityInfo>('city.json'), json<CityRoads>('roads.json'), new Uint16Array(bin.buffer, bin.byteOffset, bin.length / 2));
+  from = city.nearest(...city.info.home, null, 200)!;
+}, 30000);
+
+describe('新竹城市資料', () => {
+  it('從竹東開得到國道，路線連續而且遵守單行道', () => {
+    const route = city.route(from, (e) => !!e.gate)!;
+    expect(route).not.toBeNull();
+    for (const [i, r] of route.entries()) {
+      if (r.edge.oneway) expect(r.forward).toBe(true);
+      if (i) expect(r.forward ? r.edge.a : r.edge.b).toBe(route[i - 1].forward ? route[i - 1].edge.b : route[i - 1].edge.a);
+    }
+    const g = guide(city, route, from);
+    expect(g.gate).not.toBeNull();
+    const km = route.reduce((s, r) => s + r.edge.length, 0) / 1000;
+    expect(km).toBeGreaterThan(1);
+    expect(km).toBeLessThan(20);
+    expect(g.turns.length).toBeGreaterThan(2);
+    // 里程標示遞增
+    for (let i = 1; i < g.turns.length; i++) expect(g.turns[i].s).toBeGreaterThanOrEqual(g.turns[i - 1].s);
+  });
+
+  it('平面道路上的地面和路面一樣高（不會穿出來）', () => {
+    let worst = 0;
+    for (let k = 0; k < city.edges.length; k += 37) {
+      const e = city.edges[k];
+      if (e.bridge) continue;
+      const p = city.at(e, e.length / 2);
+      worst = Math.max(worst, city.ground(p.x, p.z).y - p.y);
+    }
+    expect(worst).toBeLessThan(0.3);
+  });
+
+  it('家的車庫面向巷子、前面是平的', () => {
+    const h = layoutHome(city, city.info.home[0], city.info.home[1]);
+    // 車頭朝巷子
+    const [fx, fz] = [Math.sin(h.yaw), Math.cos(h.yaw)];
+    expect((h.road.x - h.x) * fx + (h.road.z - h.z) * fz).toBeGreaterThan(5);
+    for (let d = 0; d < 10; d++) expect(Math.abs(city.ground(h.x + fx * d, h.z + fz * d).y - h.y)).toBeLessThan(0.3);
+  });
+
+  it('同一路口垂直的兩個方向不會同時綠燈', () => {
+    for (let t = 0; t < 60; t++) expect(signal(100, 200, 1, 1, t) === 'green' && signal(100, 200, 1, -1, t) === 'green').toBe(false);
+  });
+});
+
+describe('城市網格', () => {
+  const tileOf = (x: number, z: number) => {
+    const { bounds, tile } = city.info;
+    const [i, j] = [Math.floor((x - bounds[0]) / tile), Math.floor((z - bounds[1]) / tile)];
+    return { i, j, data: JSON.parse(fs.readFileSync(`${dir}t/${i}_${j}.json`, 'utf8')) as CityTileData };
+  };
+  /** 面的方向（由頂點順序算）要和法線一致；回傳朝上的比例 */
+  const check = (m: Mesh) => {
+    let bad = 0;
+    for (let k = 0; k < m.index.length; k += 3) {
+      const [a, b, c] = [0, 1, 2].map((q) => Array.from(m.position.subarray(m.index[k + q] * 3, m.index[k + q] * 3 + 3)));
+      const [u, v] = [b.map((x, i) => x - a[i]), c.map((x, i) => x - a[i])];
+      const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+      const l = Math.hypot(...n);
+      if (l < 0.01) continue;
+      const w = m.normal.subarray(m.index[k] * 3, m.index[k] * 3 + 3);
+      if (n[0] * w[0] + n[1] * w[1] + n[2] * w[2] < 0) bad++;
+    }
+    return bad;
+  };
+
+  it('市區一格：法線朝外、標線朝上、建築不佔到路面', () => {
+    // 新竹市區、竹東
+    for (const name of ['新竹市區', '竹東市區', '竹北高鐵特區']) {
+      const at = city.info.places.find((p) => p.name === name)!.at;
+      const t = tileOf(...at);
+      const edges = owned(city, t.i, t.j);
+      const base = baseMeshes(city, edges, t);
+      const detail = detailMeshes(city, edges, t);
+      for (const m of [base.ground, base.road, base.marks, base.walls, detail.detail, detail.signs]) expect(check(m!)).toBe(0);
+      for (let k = 1; k < base.marks!.normal.length; k += 3) expect(base.marks!.normal[k]).toBeGreaterThan(110);
+      let inside = 0;
+      const w = base.walls!;
+      for (let k = 0; k < w.position.length; k += 12) {
+        const [x, y, z] = w.position.subarray(k, k + 3);
+        const n = city.nearest(x, z, y - 8, 12, (e) => !e.bridge);
+        if (n && n.distance < n.edge.half - 0.3) inside++;
+      }
+      expect(inside / (w.position.length / 12)).toBeLessThan(0.01);
+      expect(detail.spots.pole!.length).toBeGreaterThan(20);
+    }
+  });
+});

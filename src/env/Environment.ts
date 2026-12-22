@@ -170,6 +170,7 @@ export class Environment {
     this.fog.color.setRGB(...l.horizon);
     this.sunDisc.material.color.copy(this.sunColor).multiplyScalar(2);
     ATMO.set(l.dir, 0);
+    ATMO[18] = l.night;
     const glow = l.intensity * 0.055;
     ATMO.set([l.color[0] * glow, l.color[1] * glow * 0.8, l.color[2] * glow * 0.6], 4);
     this.clouds?.setLight(l);

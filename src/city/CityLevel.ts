@@ -1,0 +1,155 @@
+import RAPIER from '@dimforge/rapier3d-compat';
+import { Vector3, type WebGLRenderer } from 'three';
+import type { Quality } from '../core/quality';
+import { Level } from '../levels/Level';
+import { planRoute, type CityWorld } from '../levels/hsinchu';
+import { BARRIER_GROUP, CAR_GROUP, groups, ROAD_GROUP } from '../levels/RoadCollision';
+import { RoadPath, type RoadQuery } from '../levels/RoadPath';
+import type { LevelDefinition } from '../levels/types';
+import { dirAt, type Edge } from './CityData';
+import { CityStream } from './CityStream';
+import { HomeModel } from './HomeModel';
+
+/** 離導航路線多遠算偏離、重新規劃最短間隔（秒） */
+const OFF_ROUTE = 45;
+const REROUTE = 4;
+/** 家附近這個範圍內不顯示路名，只顯示「家」 */
+const PRIVATE = 160;
+
+/** 開放世界的城市關卡：每條街都能開。road 是導航路線，可以隨時重新規劃。 */
+export class CityLevel extends Level {
+  readonly world: CityWorld;
+  home: HomeModel | null = null;
+  /** 導航目的地；null 是最近的國道 */
+  goal: { name: string; at: [number, number] } | null = null;
+  private physicsWorld: RAPIER.World | null = null;
+  private wait = 0;
+  private readonly ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 1, z: 0 });
+
+  constructor(def: LevelDefinition) {
+    super(def);
+    this.world = def.city!;
+    this.block = { clear: (a, b) => this.sight(a, b) };
+  }
+
+  override *steps(q: Quality, _gl: WebGLRenderer): Generator<void> {
+    this.clear();
+    const w = this.world;
+    this.stream = new CityStream(w.city, q, w.base, w.at, w.far, w.seed);
+    this.home = new HomeModel(w.home, w.style, q);
+    this.root.add(this.stream.root, this.home.root);
+    this.root.updateMatrixWorld(true);
+    yield;
+  }
+
+  override physics(world: RAPIER.World): Set<number> {
+    this.physicsWorld = world;
+    const barriers = this.stream!.attach(world);
+    this.home!.attach(world, barriers);
+    return barriers;
+  }
+
+  override clear(): void {
+    this.home?.dispose();
+    this.home = null;
+    super.clear();
+  }
+
+  override update(dt: number, camera: Vector3, car: Vector3 | null = null): void {
+    (this.stream as CityStream | null)?.update(camera, car, dt);
+    this.home?.update(dt, car);
+    this.wait -= dt;
+  }
+
+  setNight(night: number): void {
+    (this.stream as CityStream | null)?.setNight(night);
+    this.home?.setNight(night);
+  }
+
+  /** 號誌的時間 */
+  get clock(): number {
+    return (this.stream as CityStream | null)?.clock ?? 0;
+  }
+
+  /** 路面的碰撞體建好了；還沒建好時物理要等 */
+  override ready(x: number, z: number): boolean {
+    return (this.stream as CityStream).solid(x, z);
+  }
+
+  /** 導航路線上的位置；離開路線一段距離後自動重新規劃 */
+  override locate(x: number, y: number, z: number, hint: number): RoadQuery {
+    let q = this.road.nearest(x, z, hint);
+    const far = (p: RoadQuery) => Math.hypot(x - p.sample.x, z - p.sample.z);
+    if (far(q) > OFF_ROUTE && this.wait <= 0) {
+      this.wait = REROUTE;
+      q = this.road.nearest(x, z);
+      if (far(q) > OFF_ROUTE && this.navigate(this.goal, { x, y, z })) q = this.road.nearest(x, z);
+    }
+    return q;
+  }
+
+  /** 重新規劃路線；回傳是否成功 */
+  navigate(goal: CityLevel['goal'], from: { x: number; y: number; z: number }): boolean {
+    try {
+      const plan = planRoute(this.world.city, this.world.home, from, goal?.at ?? null);
+      if (plan.points.length < 3) return false;
+      this.goal = goal;
+      this.world.turns = plan.turns;
+      this.world.gate = plan.gate;
+      this.road = new RoadPath(plan.points, false);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** 起點是車庫；其他時候放回最近街道的右側車道，朝比較接近目前車頭的方向 */
+  override spawn(_index: number, near: { position: Vector3; yaw: number } | null): { x: number; y: number; z: number; yaw: number } {
+    const { home, city } = this.world;
+    if (!near || Math.hypot(near.position.x - home.x, near.position.z - home.z) < 16) {
+      return { x: home.x, y: home.y, z: home.z, yaw: home.yaw };
+    }
+    const { x, y, z } = near.position;
+    const q = city.nearest(x, z, y, 80) ?? city.nearest(x, z, null, 800);
+    if (!q) return { x: home.x, y: home.y, z: home.z, yaw: home.yaw };
+    const e = q.edge;
+    const along = Math.sin(near.yaw) * q.dx + Math.cos(near.yaw) * q.dz >= 0 || e.oneway ? 1 : -1;
+    const d = e.oneway ? 0 : Math.min(e.half * 0.5, 1.8) * along;
+    return { x: q.x - q.dz * d, y: q.y, z: q.z + q.dx * d, yaw: Math.atan2(q.dx * along, q.dz * along) };
+  }
+
+  /** 到路面邊緣的距離（路上為負），輪胎聲與震動用 */
+  override shoulder(x: number, y: number, z: number): number {
+    const q = this.world.city.nearest(x, z, y, 30);
+    return q ? q.distance - q.edge.half : 30;
+  }
+
+  /** 路名；家附近只顯示「家」 */
+  street(x: number, y: number, z: number): string {
+    const { home, city } = this.world;
+    if (Math.hypot(x - home.x, z - home.z) < PRIVATE) return '家';
+    const q = city.nearest(x, z, y, 40);
+    if (!q) return '';
+    if (q.edge.name) return q.edge.name;
+    return ['國道', '快速道路', '省道', '縣道', '市區道路', '巷道', '小巷', '匝道'][q.edge.cls];
+  }
+
+  /** 開上國道主線了：回傳交接的路線與里程 */
+  gateAt(x: number, y: number, z: number, yaw: number): NonNullable<Edge['gate']> | null {
+    const q = this.world.city.nearest(x, z, y, 14, (e) => !!e.gate);
+    if (!q || q.distance > q.edge.half) return null;
+    const [dx, dz] = dirAt(q.edge, true, false);
+    return Math.sin(yaw) * dx + Math.cos(yaw) * dz > 0.5 ? q.edge.gate : null;
+  }
+
+  /** 鏡頭與車子之間：對真正的碰撞體做射線（建築、橋、車庫），不含會動的車 */
+  private sight(a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }): number {
+    const w = this.physicsWorld;
+    const l = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+    if (!w || l < 0.05) return 1;
+    this.ray.origin = a;
+    this.ray.dir = { x: (b.x - a.x) / l, y: (b.y - a.y) / l, z: (b.z - a.z) / l };
+    const hit = w.castRay(this.ray, l + 0.35, true, RAPIER.QueryFilterFlags.EXCLUDE_KINEMATIC, groups(CAR_GROUP, ROAD_GROUP | BARRIER_GROUP));
+    return hit ? Math.max(0, Math.min(1, (hit.timeOfImpact - 0.35) / l)) : 1;
+  }
+}

@@ -8,7 +8,7 @@ import { ShaderChunk, ShaderLib, type Material, type Texture } from 'three';
  *  [1] 霧的向陽色 rgb、高度霧濃度
  *  [2] 高度霧基準面、垂直衰減、雲影強度、風力
  *  [3] 濕潤、積雪、結冰、葉色轉黃
- *  [4] 花期、空氣透視強度（0 為關閉）、—、—
+ *  [4] 花期、空氣透視強度（0 為關閉）、夜晚程度 0~1、—
  */
 export const ATMO = new Float32Array(20);
 ATMO.set([0, 1, 0, 0, 0, 0, 0, 0, 0, 0.03, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]);

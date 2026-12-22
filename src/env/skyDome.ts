@@ -58,6 +58,9 @@ void main() {`)
       float up = max(direction.y, 0.0);
       texColor += night * vec3(0.004, 0.0075, 0.02) * (1.0 - up * 0.5);
       if (night > 0.01 && showSunDisc > 0.5) texColor += night * milkyWay(direction) * 0.16 * smoothstep(0.0, 0.35, up) * (1.0 - overcast);
+      // 太陽附近的天空亮度可以到好幾倍，直接進光暈會把整個畫面洗白：超過 0.75 的部分壓縮，上限約 1.25
+      float skyLum = max(texColor.r, max(texColor.g, texColor.b));
+      if (skyLum > 0.75 && skyLum < 25.0) texColor *= (0.75 + 0.5 * (1.0 - exp((0.75 - skyLum) * 1.4))) / skyLum;
       texColor = mix(texColor, horizon * mix(0.85, 1.15, up), overcast * 0.6);
       // 地平線附近融入霧色，遠山與天空才接得起來
       texColor = mix(texColor, horizon + texColor * 0.12, exp(-up * 9.0) * 0.85);

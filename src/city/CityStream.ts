@@ -1,0 +1,563 @@
+import RAPIER from '@dimforge/rapier3d-compat';
+import * as THREE from 'three';
+import type { Quality } from '../core/quality';
+import { BARRIER_GROUP, CAR_GROUP, groups, ROAD_GROUP } from '../levels/RoadCollision';
+import { MODEL_LIST, type ModelId } from '../traffic/models';
+import { signal, type City, type CityTileData } from './CityData';
+import type { CityReply, CityRequest } from './cityWorker';
+import { boxAt, CityKit, mergeParts, SIGNAL_LAMPS } from './kit';
+import type { CityFar } from './load';
+import { buildTile, CHUNK, LAND, owned, type Chunk, type Mesh, type SpotKind, type Spots, type TileMeshes } from './tile';
+
+/** 碰撞體只建在車子附近（公尺） */
+const PHYSICS = 110;
+const HYSTERESIS = 250;
+/** 同時交給 worker 的格數 */
+const INFLIGHT = 3;
+
+const CARS: ModelId[] = MODEL_LIST.filter((m) => ['hatch', 'sedan', 'crossover', 'suv', 'taxi'].includes(m));
+const PAINT = [0xf2f2f0, 0xe8e8e6, 0x24262a, 0x8c9196, 0xb9bcc0, 0x2b3d5e, 0x7a1c1c, 0xd8c9a8, 0x5b6068, 0xf4f4f2];
+export const SCOOTER_PAINT = [0xf4f4f2, 0x1f2124, 0xb8252a, 0x2c5f9e, 0xd9d2c0, 0x4c5a58];
+
+interface Tile {
+  i: number;
+  j: number;
+  base: THREE.Group | null;
+  detail: THREE.Group | null;
+  /** 等待 worker 的部分 */
+  wait: { base: boolean; detail: boolean };
+  chunks: Chunk[];
+  signals: { data: Spots; bulbs: THREE.InstancedMesh; state: string } | null;
+}
+
+/** 城市的分段載入：500 m 一格。base（地面、街道、建築）到 quality.stream，detail（招牌、電線桿、機車）只在附近。 */
+export class CityStream {
+  readonly root = new THREE.Group();
+  private readonly tiles = new Map<string, Tile>();
+  private readonly kit: CityKit;
+  private readonly bodies = new Map<string, RAPIER.Collider[]>();
+  private physics: { world: RAPIER.World; barriers: Set<number> } | null = null;
+  private worker: Worker | null = null;
+  private ready = false;
+  private inflight = 0;
+  private readonly nx: number;
+  private readonly nz: number;
+  private readonly near: number;
+  private readonly coarse: { mesh: THREE.Mesh; stamp: string };
+  private time = 0;
+  private tick = 0;
+
+  constructor(
+    private readonly city: City,
+    private readonly q: Quality,
+    base: string,
+    home: [number, number],
+    far: CityFar,
+    /** 起點附近幾格先下載好，開始時不必等 worker */
+    private readonly seed: Map<string, CityTileData>,
+  ) {
+    const { bounds, tile } = city.info;
+    this.nx = (bounds[2] - bounds[0]) / tile;
+    this.nz = (bounds[3] - bounds[1]) / tile;
+    this.near = 220 + q.props * 420;
+    this.kit = new CityKit(q);
+    this.coarse = { mesh: new THREE.Mesh(this.overview(far.cover), this.kit.ground), stamp: '-' };
+    this.coarse.mesh.receiveShadow = false;
+    this.coarse.mesh.userData.timer = '遠山';
+    this.coarse.mesh.position.y = -0.8;
+    const land = new THREE.Mesh(this.land(far.far), this.kit.ground);
+    land.userData.timer = '遠山';
+    this.root.add(this.coarse.mesh, land, this.railway(far.rails));
+    this.start(base, home);
+  }
+
+  setNight(night: number): void {
+    this.kit.setNight(night);
+  }
+
+  stats(): { loaded: number; total: number; bytes: number; physics: number } {
+    let bytes = 0;
+    let loaded = 0;
+    for (const t of this.tiles.values()) {
+      if (t.base) loaded++;
+      for (const g of [t.base, t.detail])
+        g?.traverse((o) => {
+          const geo = (o as THREE.Mesh).geometry;
+          if (geo && !geo.userData.shared) for (const a of [...Object.values(geo.attributes), geo.index]) bytes += (a?.array as ArrayBufferView | undefined)?.byteLength ?? 0;
+        });
+    }
+    return { loaded, total: this.nx * this.nz, bytes, physics: this.bodies.size };
+  }
+
+  attach(world: RAPIER.World): Set<number> {
+    this.physics = { world, barriers: this.physics?.barriers ?? new Set() };
+    return this.physics.barriers;
+  }
+
+  /** 路面已經有碰撞體，車子可以放上去 */
+  solid(x: number, z: number): boolean {
+    return this.bodies.has(`${Math.floor(x / CHUNK)},${Math.floor(z / CHUNK)}`);
+  }
+
+  warm(): boolean {
+    return true;
+  }
+
+  /** 車子放到 (x, z)：已下載的格子立刻建好，並建立碰撞體 */
+  prepare(x: number, z: number): void {
+    for (const t of this.around(x, z, 260)) {
+      const data = this.seed.get(`${t.i}_${t.j}`);
+      if (t.base || !data) continue;
+      const { meshes, chunks } = buildTile(this.city, t.i, t.j, data, owned(this.city, t.i, t.j), 'base');
+      this.setBase(t, meshes, chunks);
+    }
+    this.collide(x, z);
+  }
+
+  update(camera: THREE.Vector3, car: THREE.Vector3 | null, dt = 0): void {
+    this.time += dt;
+    const at = car ?? camera;
+    if (car) this.collide(car.x, car.z);
+    if (++this.tick % 4 === 0) {
+      this.request(at.x, at.z);
+      this.release(at.x, at.z);
+      this.refreshCoarse();
+    }
+    for (const t of this.tiles.values()) if (t.signals && this.distance(t, at.x, at.z) < 500) this.lights(t.signals);
+  }
+
+  /** 號誌的時間；車流也讀這個 */
+  get clock(): number {
+    return this.time;
+  }
+
+  dispose(): void {
+    this.worker?.terminate();
+    this.worker = null;
+    if (this.physics) for (const key of [...this.bodies.keys()]) this.drop(key);
+    for (const t of this.tiles.values()) this.unload(t, true);
+    this.tiles.clear();
+    this.root.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+    this.root.clear();
+    this.kit.dispose();
+  }
+
+  // ── 載入 ─────────────────────────────────────
+
+  private tile(i: number, j: number): Tile | null {
+    if (i < 0 || j < 0 || i >= this.nx || j >= this.nz) return null;
+    const key = `${i}_${j}`;
+    let t = this.tiles.get(key);
+    if (!t) this.tiles.set(key, (t = { i, j, base: null, detail: null, wait: { base: false, detail: false }, chunks: [], signals: null }));
+    return t;
+  }
+
+  private distance(t: { i: number; j: number }, x: number, z: number): number {
+    const { bounds, tile } = this.city.info;
+    const [x0, z0] = [bounds[0] + t.i * tile, bounds[1] + t.j * tile];
+    return Math.hypot(Math.max(x0 - x, 0, x - x0 - tile), Math.max(z0 - z, 0, z - z0 - tile));
+  }
+
+  private around(x: number, z: number, r: number): Tile[] {
+    const { bounds, tile } = this.city.info;
+    const out: Tile[] = [];
+    const n = Math.ceil(r / tile);
+    const [ci, cj] = [Math.floor((x - bounds[0]) / tile), Math.floor((z - bounds[1]) / tile)];
+    for (let j = cj - n; j <= cj + n; j++)
+      for (let i = ci - n; i <= ci + n; i++) if (this.distance({ i, j }, x, z) < r) {
+        const t = this.tile(i, j);
+        if (t) out.push(t);
+      }
+    return out;
+  }
+
+  private request(x: number, z: number): void {
+    if (!this.ready || !this.worker) return;
+    const list: { t: Tile; part: 'base' | 'detail'; d: number }[] = [];
+    if (this.inflight >= INFLIGHT) return;
+    for (const t of this.around(x, z, this.q.stream)) {
+      const d = this.distance(t, x, z);
+      if (!t.base && !t.wait.base) list.push({ t, part: 'base', d });
+      else if (t.base && !t.detail && !t.wait.detail && d < this.near) list.push({ t, part: 'detail', d: d + 150 });
+    }
+    list.sort((a, b) => a.d - b.d);
+    for (const { t, part } of list.slice(0, INFLIGHT - this.inflight)) {
+      t.wait[part] = true;
+      this.inflight++;
+      this.send({ type: 'tile', i: t.i, j: t.j, part });
+    }
+  }
+
+  private release(x: number, z: number): void {
+    for (const [key, t] of this.tiles) {
+      const d = this.distance(t, x, z);
+      if (d > this.near + HYSTERESIS && t.detail) this.unload(t, false);
+      if (d > this.q.stream + HYSTERESIS) {
+        this.unload(t, true);
+        if (!t.wait.base && !t.wait.detail) this.tiles.delete(key);
+      }
+    }
+  }
+
+  private unload(t: Tile, all: boolean): void {
+    for (const key of all ? (['base', 'detail'] as const) : (['detail'] as const)) {
+      const g = t[key];
+      if (!g) continue;
+      g.traverse((o) => {
+        const geo = (o as THREE.Mesh).geometry;
+        if (geo && !geo.userData.shared) geo.dispose();
+        if (o instanceof THREE.InstancedMesh) o.dispose();
+      });
+      g.removeFromParent();
+      t[key] = null;
+    }
+    if (all) {
+      t.chunks = [];
+      t.signals = null;
+    }
+  }
+
+  private send(m: CityRequest): void {
+    this.worker!.postMessage(m);
+  }
+
+  private start(base: string, home: [number, number]): void {
+    if (typeof Worker === 'undefined') return;
+    this.worker = new Worker(new URL('./cityWorker.ts', import.meta.url), { type: 'module' });
+    this.worker.onmessage = (e: MessageEvent<CityReply>) => {
+      const m = e.data;
+      if (m.type === 'ready') this.ready = true;
+      else if (m.type === 'error') {
+        console.error('城市 worker：', m.message);
+        this.inflight = Math.max(0, this.inflight - 1);
+      } else {
+        this.inflight--;
+        const t = this.tiles.get(`${m.i}_${m.j}`);
+        if (!t) return;
+        t.wait[m.part] = false;
+        if (m.part === 'base') {
+          if (!t.base) this.setBase(t, m.meshes, m.chunks);
+        } else if (t.base && !t.detail) this.setDetail(t, m.meshes);
+      }
+    };
+    this.send({ type: 'init', base, home });
+  }
+
+  // ── 畫面 ─────────────────────────────────────
+
+  private setBase(t: Tile, m: TileMeshes, chunks: Chunk[]): void {
+    const g = new THREE.Group();
+    const { kit } = this;
+    const add = (mesh: Mesh | undefined, mat: THREE.Material, cast: boolean, timer: string) => {
+      if (!mesh) return;
+      const o = new THREE.Mesh(geometry(mesh), mat);
+      o.castShadow = cast;
+      o.receiveShadow = true;
+      o.userData.timer = timer;
+      g.add(o);
+    };
+    add(m.ground, kit.ground, false, '地形');
+    add(m.road, kit.road, true, '道路');
+    add(m.marks, kit.marks, false, '道路');
+    add(m.rails, kit.detail, true, '道路');
+    add(m.walls, kit.walls, true, '建築');
+    const far = this.spots(m.spots.tree, kit.geo.far, kit.plants);
+    if (far) g.add(far);
+    for (const k of ['bamboo', 'palm'] as const) {
+      const o = this.spots(m.spots[k], kit.geo[k], kit.plants);
+      if (o) g.add(o);
+    }
+    const s = m.spots.signal;
+    if (s?.length) {
+      g.add(this.spots(s, kit.geo.signal, kit.props)!);
+      const bulbs = new THREE.InstancedMesh(kit.geo.bulb, kit.bulbs, s.length / 5);
+      bulbs.setColorAt(0, new THREE.Color());
+      g.add(bulbs);
+      t.signals = { data: s, bulbs, state: '' };
+      this.lights(t.signals);
+      bulbs.computeBoundingSphere();
+    }
+    g.updateMatrixWorld(true);
+    t.base = g;
+    t.chunks = chunks;
+    this.root.add(g);
+  }
+
+  private setDetail(t: Tile, m: TileMeshes): void {
+    const g = new THREE.Group();
+    const { kit } = this;
+    if (m.detail) {
+      const o = new THREE.Mesh(geometry(m.detail), kit.detail);
+      o.castShadow = o.receiveShadow = true;
+      o.userData.timer = '街景';
+      g.add(o);
+    }
+    if (m.signs) {
+      const o = new THREE.Mesh(geometry(m.signs), kit.signs);
+      o.userData.timer = '街景';
+      g.add(o);
+    }
+    if (m.wires?.length) {
+      const w = new THREE.BufferGeometry();
+      w.setAttribute('position', new THREE.BufferAttribute(m.wires, 3));
+      g.add(new THREE.LineSegments(w, kit.wires));
+    }
+    const put = (k: SpotKind, geo: THREE.BufferGeometry, mat: THREE.Material, colors?: number[]) => {
+      const o = this.spots(m.spots[k], geo, mat, colors);
+      if (o) g.add(o);
+    };
+    put('tree', kit.geo.tree, kit.plants);
+    put('palm', kit.geo.palm, kit.plants);
+    put('bamboo', kit.geo.bamboo, kit.plants);
+    put('pole', kit.geo.pole, kit.props);
+    put('lamp', kit.geo.lamp, kit.props);
+    put('lamp', kit.geo.lampHead, kit.lampGlow);
+    put('scooter', kit.geo.scooter, kit.props, SCOOTER_PAINT);
+    put('scooter', kit.geo.scooterTrim, kit.props, [0xffffff]);
+    const cars = m.spots.car;
+    if (cars?.length)
+      CARS.forEach((id, k) => {
+        const mine: number[] = [];
+        for (let i = 0; i < cars.length; i += 5) if (cars[i + 4] % CARS.length === k) mine.push(...cars.subarray(i, i + 5));
+        const list = new Float32Array(mine);
+        const model = kit.cars[id]!;
+        const paint = this.spots(list, model.paint, kit.props, id === 'taxi' ? [0xf2c21c] : PAINT);
+        const trim = this.spots(list, model.trim, kit.props, [0xffffff]);
+        if (paint) g.add(paint, trim!);
+      });
+    g.updateMatrixWorld(true);
+    t.detail = g;
+    this.root.add(g);
+  }
+
+  /** 每 5 個數一個實例；有 colors 時第 5 個數是顏色編號，否則是大小 */
+  private spots(s: Spots | undefined, geo: THREE.BufferGeometry, mat: THREE.Material, colors?: number[]): THREE.InstancedMesh | null {
+    if (!s?.length) return null;
+    geo.userData.shared = true;
+    const n = s.length / 5;
+    const o = new THREE.InstancedMesh(geo, mat, n);
+    const m = new THREE.Matrix4();
+    const c = new THREE.Color();
+    for (let i = 0; i < n; i++) {
+      const [x, y, z, yaw, v] = s.subarray(i * 5, i * 5 + 5);
+      const k = colors ? 1 : v;
+      m.makeRotationY(yaw).scale(new THREE.Vector3(k, k, k)).setPosition(x, y, z);
+      o.setMatrixAt(i, m);
+      if (colors) o.setColorAt(i, c.set(colors[Math.floor(v) % colors.length]));
+    }
+    o.castShadow = mat !== this.kit.lampGlow;
+    o.receiveShadow = true;
+    o.computeBoundingSphere();
+    o.userData.timer = '街景';
+    return o;
+  }
+
+  /** 號誌燈號：狀態改變才重寫 */
+  private lights(s: NonNullable<Tile['signals']>): void {
+    const n = s.data.length / 5;
+    const states = Array.from({ length: n }, (_, i) => signal(s.data[i * 5], s.data[i * 5 + 2], -Math.sin(s.data[i * 5 + 3]), -Math.cos(s.data[i * 5 + 3]), this.time));
+    const key = states.map((v) => v[0]).join('');
+    if (key === s.state) return;
+    s.state = key;
+    const m = new THREE.Matrix4();
+    const c = new THREE.Color();
+    states.forEach((v, i) => {
+      const [x, y, z, yaw] = s.data.subarray(i * 5, i * 5 + 4);
+      const [lx, ly, lz] = SIGNAL_LAMPS[v];
+      m.makeRotationY(yaw);
+      m.scale(new THREE.Vector3(1, 1, 0.35));
+      m.setPosition(x + lx * Math.cos(yaw) + lz * Math.sin(yaw), y + ly, z - lx * Math.sin(yaw) + lz * Math.cos(yaw));
+      s.bulbs.setMatrixAt(i, m);
+      s.bulbs.setColorAt(i, c.set(v === 'red' ? 0xff2414 : v === 'yellow' ? 0xffb010 : 0x18f070).multiplyScalar(2.2));
+    });
+    s.bulbs.instanceMatrix.needsUpdate = true;
+    s.bulbs.instanceColor!.needsUpdate = true;
+  }
+
+  // ── 遠景 ─────────────────────────────────────
+
+  /** 全區 100 m 一格的地形；已載入的格子從索引拿掉 */
+  private overview(cover: Uint8Array): THREE.BufferGeometry {
+    const [x0, z0, x1, z1] = this.city.info.bounds;
+    const C = 100;
+    const [nx, nz] = [(x1 - x0) / C, (z1 - z0) / C];
+    return grid(nx, nz, (i, j) => {
+      const [x, z] = [x0 + i * C, z0 + j * C];
+      const c = cover[Math.min(nz - 1, j) * nx + Math.min(nx - 1, i)];
+      return [x, this.city.terrain(x, z), z, LAND[c], c === 3 || c === 4 || c === 5 || c === 14 ? 1 : 0];
+    });
+  }
+
+  private refreshCoarse(): void {
+    let stamp = '';
+    const loaded = new Set<number>();
+    for (const t of this.tiles.values()) if (t.base) loaded.add(t.j * this.nx + t.i);
+    stamp = [...loaded].join();
+    if (stamp === this.coarse.stamp) return;
+    this.coarse.stamp = stamp;
+    const k = this.city.info.tile / 100;
+    const [nx, nz] = [this.nx * k, this.nz * k];
+    const idx: number[] = [];
+    for (let j = 0; j < nz; j++)
+      for (let i = 0; i < nx; i++) {
+        if (loaded.has(Math.floor(j / k) * this.nx + Math.floor(i / k))) continue;
+        const a = j * (nx + 1) + i;
+        idx.push(a, a + nx + 1, a + 1, a + 1, a + nx + 1, a + nx + 2);
+      }
+    this.coarse.mesh.geometry.setIndex(idx);
+  }
+
+  /** 新竹以外的大地形；海面是平的 */
+  private land(far: Uint16Array): THREE.BufferGeometry {
+    const f = this.city.info.far;
+    const [x0, z0, x1, z1] = this.city.info.bounds;
+    const g = grid(f.nx - 1, f.nz - 1, (i, j) => {
+      const [x, z] = [f.x + i * f.cell, f.z + j * f.cell];
+      const h = far[j * f.nx + i] / 10;
+      const color = h < 0.6 ? 0x3d5a66 : h < 60 ? 0x7c8258 : h < 160 ? 0x5a6e3c : 0x3f5a2c;
+      return [x, h - this.city.info.base - 0.5, z, color, 0];
+    }, (i, j) => {
+      const [x, z] = [f.x + (i + 0.5) * f.cell, f.z + (j + 0.5) * f.cell];
+      return !(x > x0 && x < x1 && z > z0 && z < z1);
+    });
+    return g;
+  }
+
+  /** 高鐵、台鐵、內灣線：路堤或高架的簡單軌道 */
+  private railway(rails: number[][]): THREE.Mesh {
+    const parts: THREE.BufferGeometry[] = [];
+    const [x0, z0, x1, z1] = this.city.info.bounds;
+    const inside = (x: number, z: number) => x > x0 && x < x1 && z > z0 && z < z1;
+    // 逐點的高度：跨越道路時抬高，再沿線平滑
+    for (const line of rails) {
+      const pts: [number, number, number][] = [];
+      for (let k = 0; k + 3 < line.length; k += 2) {
+        const [ax, az, bx, bz] = line.slice(k, k + 4);
+        const l = Math.hypot(bx - ax, bz - az);
+        const n = Math.max(1, Math.round(l / 25));
+        for (let q = 0; q < n; q++) {
+          const [x, z] = [ax + ((bx - ax) * q) / n, az + ((bz - az) * q) / n];
+          if (inside(x, z)) pts.push([x, 0, z]);
+          else if (pts.length) break;
+        }
+      }
+      if (pts.length < 3) continue;
+      const raw = pts.map(([x, , z]) => {
+        const g = this.city.ground(x, z);
+        return g.y + (g.road < 4 ? 6.4 : 0.7);
+      });
+      // 取附近 250 m 的最大值再平滑，坡度才緩
+      const top = raw.map((_, i) => Math.max(...raw.slice(Math.max(0, i - 6), i + 7)));
+      pts.forEach((p, i) => {
+        const w = top.slice(Math.max(0, i - 6), i + 7);
+        p[1] = w.reduce((a, b) => a + b, 0) / w.length;
+      });
+      for (let i = 0; i < pts.length - 1; i++) {
+        const [a, b] = [pts[i], pts[i + 1]];
+        const l = Math.hypot(b[0] - a[0], b[2] - a[2]);
+        if (l > 60) continue;
+        const yaw = Math.atan2(b[0] - a[0], b[2] - a[2]);
+        const [x, y, z] = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
+        const g = this.city.terrain(x, z);
+        const high = y - g > 2.5;
+        const seg = [boxAt(4.6, high ? 1 : 1.4, l + 0.4, 0, high ? -0.7 : -0.9, 0, high ? 0xb8b6ae : 0x807a70), ...[-0.72, 0.72].map((k) => boxAt(0.09, 0.14, l + 0.2, k, -0.13, 0, 0x6a5850))];
+        if (high && i % 2 === 0 && this.city.ground(x, z).road > 1.5) seg.push(boxAt(1.8, y - g, 1.6, 0, (g - y) / 2 - 1.2, 0, 0xaaa89f));
+        const m = mergeParts(seg);
+        m.rotateX(-Math.atan2(b[1] - a[1], l)).rotateY(yaw).translate(x, y, z);
+        parts.push(m);
+      }
+    }
+    const mesh = new THREE.Mesh(parts.length ? mergeParts(parts) : new THREE.BufferGeometry(), this.kit.props);
+    mesh.castShadow = mesh.receiveShadow = true;
+    return mesh;
+  }
+
+  // ── 碰撞 ─────────────────────────────────────
+
+  private collide(x: number, z: number): void {
+    const p = this.physics;
+    if (!p) return;
+    const keep = new Set<string>();
+    for (let cj = Math.floor((z - PHYSICS) / CHUNK); cj <= Math.floor((z + PHYSICS) / CHUNK); cj++)
+      for (let ci = Math.floor((x - PHYSICS) / CHUNK); ci <= Math.floor((x + PHYSICS) / CHUNK); ci++) keep.add(`${ci},${cj}`);
+    for (const key of [...this.bodies.keys()]) if (!keep.has(key)) {
+      const [ci, cj] = key.split(',').map(Number);
+      const d = Math.hypot(Math.max(ci * CHUNK - x, 0, x - (ci + 1) * CHUNK), Math.max(cj * CHUNK - z, 0, z - (cj + 1) * CHUNK));
+      if (d > PHYSICS + 40) this.drop(key);
+    }
+    for (const key of keep) {
+      if (this.bodies.has(key)) continue;
+      const [ci, cj] = key.split(',').map(Number);
+      // 路段跨格：同一個小格的三角形可能來自旁邊的格，周圍都載入才建
+      const near = this.around((ci + 0.5) * CHUNK, (cj + 0.5) * CHUNK, 260);
+      if (near.some((t) => !t.base)) continue;
+      const made: RAPIER.Collider[] = [];
+      for (const t of near)
+        for (const c of t.chunks) {
+          if (c.key !== key) continue;
+          const wall = c.kind === 'wall';
+          const col = p.world.createCollider(
+            RAPIER.ColliderDesc.trimesh(c.verts, c.idx).setFriction(wall ? 0.15 : 0.6).setCollisionGroups(groups(wall ? BARRIER_GROUP : ROAD_GROUP, CAR_GROUP)),
+          );
+          if (wall) p.barriers.add(col.handle);
+          made.push(col);
+        }
+      this.bodies.set(key, made);
+    }
+  }
+
+  private drop(key: string): void {
+    const p = this.physics!;
+    for (const c of this.bodies.get(key) ?? []) {
+      p.barriers.delete(c.handle);
+      p.world.removeCollider(c, false);
+    }
+    this.bodies.delete(key);
+  }
+}
+
+function geometry(m: Mesh): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry();
+  const n = m.position.length / 3;
+  g.setAttribute('position', new THREE.BufferAttribute(m.position, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(m.normal, 3, true));
+  g.setAttribute('color', new THREE.BufferAttribute(linear(m.color), m.color.length / n, true));
+  if (m.facade) g.setAttribute('facade', new THREE.BufferAttribute(m.facade, 4));
+  if (m.uv) g.setAttribute('uv', new THREE.BufferAttribute(m.uv, 2));
+  g.setIndex(new THREE.BufferAttribute(m.index, 1));
+  g.computeBoundingSphere();
+  return g;
+}
+
+/** 頂點色是 sRGB，轉成線性（16 位元，暗部才不會斷階） */
+const TABLE = Uint16Array.from({ length: 256 }, (_, v) => Math.round(new THREE.Color().setRGB(v / 255, 0, 0, THREE.SRGBColorSpace).r * 65535));
+function linear(c: Uint8Array): Uint16Array {
+  return Uint16Array.from(c, (v) => TABLE[v]);
+}
+
+function grid(nx: number, nz: number, at: (i: number, j: number) => [number, number, number, number, number], keep: (i: number, j: number) => boolean = () => true): THREE.BufferGeometry {
+  const n = (nx + 1) * (nz + 1);
+  const pos = new Float32Array(n * 3);
+  const col = new Float32Array(n * 4);
+  const c = new THREE.Color();
+  for (let j = 0, k = 0; j <= nz; j++)
+    for (let i = 0; i <= nx; i++, k++) {
+      const [x, y, z, color, field] = at(i, j);
+      pos.set([x, y, z], k * 3);
+      c.set(color);
+      col.set([c.r, c.g, c.b, field], k * 4);
+    }
+  const idx: number[] = [];
+  for (let j = 0; j < nz; j++)
+    for (let i = 0; i < nx; i++) {
+      if (!keep(i, j)) continue;
+      const a = j * (nx + 1) + i;
+      idx.push(a, a + nx + 1, a + 1, a + 1, a + nx + 1, a + nx + 2);
+    }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.BufferAttribute(col, 4));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}

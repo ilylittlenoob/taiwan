@@ -1,6 +1,7 @@
 import { Corridor } from './Corridor';
 import { motorway, RoadPath } from './RoadPath';
 import { HIGHWAY_MODES, legId, loadLeg } from './highway';
+import { HSINCHU_MODES, loadHsinchu } from './hsinchu';
 import { planEdges, planMotorwayEdges, type EdgePlan, type Side } from './roadside';
 import { TerrainField } from './TerrainField';
 import { TEST_LEVEL } from './testTrack';
@@ -65,6 +66,13 @@ export const LEVELS: LevelEntry[] = [
     modes: HIGHWAY_MODES,
     route: 'n3n',
     load: () => loadLeg('n3n', 0),
+  },
+  {
+    id: 'hsinchu',
+    name: '新竹：從家裡出發',
+    description: '從竹東的家開出巷子，新竹縣市的每條街都能開：竹科、新竹市區、竹北高鐵、頭前溪。導航會帶你上國道，接到國1 或國3。',
+    modes: HSINCHU_MODES,
+    load: loadHsinchu,
   },
   {
     id: 'test',

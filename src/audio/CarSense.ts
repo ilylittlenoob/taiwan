@@ -40,7 +40,7 @@ export class CarSense {
   }
 
   /** 每個畫面幀讀取一次 */
-  read(car: VehicleSim, road: RoadPath, index: number, place: { tunnel: number; cabin: number; wet: number }): CarSound {
+  read(car: VehicleSim, road: RoadPath, index: number, place: { tunnel: number; cabin: number; wet: number; shoulder?: number | null }): CarSound {
     const p = road.at(index);
     const speed = Math.abs(car.speed);
     const sound: CarSound = {
@@ -51,7 +51,7 @@ export class CarSense {
         const offset = Math.abs((w.contact.x - p.x) * p.rx + (w.contact.z - p.z) * p.rz);
         return {
           slip: w.slip * place.wet, slideSpeed: w.slideSpeed, grounded: w.grounded,
-          gravel: clamp((offset - road.w.lane - 0.1) / 0.3, 0, 1),
+          gravel: clamp(((place.shoulder ?? offset - road.w.lane) - 0.1) / 0.3, 0, 1),
           bump: this.bumps[i],
           x: w.mount.x, y: w.mount.y - w.length, z: w.mount.z,
         };
