@@ -1,0 +1,57 @@
+import { CARS, carById, peakOutput, type CarSpec } from '../vehicle/cars';
+import type { MenuPage } from './Menu';
+import type { GameActions } from './pages';
+
+const DRIVE = { FWD: '前輪驅動', RWD: '後輪驅動', AWD: '四輪驅動' };
+const AXES: [keyof CarSpec['ratings'], string][] = [['accel', '加速'], ['top', '極速'], ['handling', '操控'], ['brake', '煞車'], ['drift', '甩尾難度']];
+
+function radar(c: CarSpec): string {
+  const at = (i: number, r: number) => {
+    const a = (i / AXES.length) * Math.PI * 2 - Math.PI / 2;
+    return [Math.cos(a) * r, Math.sin(a) * r];
+  };
+  const ring = (r: (i: number) => number) => AXES.map((_, i) => at(i, r(i)).map((v) => v.toFixed(1)).join(',')).join(' ');
+  return `<svg class="radar" viewBox="-118 -84 236 160" role="img" aria-label="${AXES.map(([k, l]) => `${l} ${c.ratings[k]}`).join('，')}">
+    ${[0.25, 0.5, 0.75, 1].map((k) => `<polygon points="${ring(() => 60 * k)}" class="web"/>`).join('')}
+    ${AXES.map((_, i) => `<path d="M0 0L${at(i, 60).join(' ')}" class="web"/>`).join('')}
+    <polygon points="${ring((i) => c.ratings[AXES[i][0]] * 6)}" class="value"/>
+    ${AXES.map(([, l], i) => {
+      const [x, y] = at(i, 72);
+      return `<text x="${x.toFixed(1)}" y="${(y + 4).toFixed(1)}" text-anchor="${Math.abs(x) < 5 ? 'middle' : x > 0 ? 'start' : 'end'}">${l}</text>`;
+    }).join('')}
+  </svg>`;
+}
+
+function specs(c: CarSpec): string {
+  const { ps, nm } = peakOutput(c);
+  const rows = [
+    ['引擎', c.engineLabel], ['馬力', `${ps} PS`], ['扭力', `${nm} Nm`], ['車重', `${c.mass} kg`],
+    ['驅動', DRIVE[c.drive.type]], ['變速箱', `${c.gears.length} 速`],
+  ];
+  return `<dl class="specs">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
+}
+
+/** 車庫：左右換車，車子在轉盤上旋轉，切換後立即生效。 */
+export function garagePage(a: GameActions): MenuPage {
+  const s = a.settings;
+  const car = carById(s.car);
+  const paint = car.paints.find((p) => p.id === s.paints[car.id]) ?? car.paints[0];
+  const step = <T>(list: T[], v: T, d: number) => list[(list.indexOf(v) + d + list.length) % list.length];
+  return {
+    title: '車庫',
+    leave: () => a.showGarage(false),
+    body: `${radar(car)}${specs(car)}`,
+    items: [
+      {
+        label: '車款',
+        hint: car.description,
+        value: () => car.name,
+        change: (d) => { s.car = step(CARS, car, d).id; a.apply(); },
+        confirm: () => a.menu.back(),
+      },
+      { label: '塗裝', hint: car.description, value: () => paint.label, change: (d) => { s.paints[car.id] = step(car.paints, paint, d).id; a.apply(); } },
+      ...(car.shape.wing ? [{ label: '尾翼', hint: '所有車共用這個設定', value: () => (s.spoiler ? '開' : '關'), change: () => { s.spoiler = !s.spoiler; a.apply(); } }] : []),
+      { label: '選用這台車', confirm: () => a.menu.back() },
+    ],
+  };
+}

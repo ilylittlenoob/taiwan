@@ -1,0 +1,201 @@
+import * as THREE from 'three';
+import { clamp, damp, lerp, noise2, smoothstep } from '../core/math';
+import type { Quality } from '../core/quality';
+import { ATMO } from './atmosphere';
+import { CloudSea } from './CloudSea';
+import { lightAt, type LightState } from './lighting';
+import { Precipitation } from './Precipitation';
+import type { EnvironmentPreset } from './presets';
+import { makeMountains, makeSky } from './skyDome';
+import { makeStars, MIDNIGHT_LST, skyRotation } from './stars';
+import { SunShadows } from './SunShadows';
+
+/** 各季節的 [葉色轉黃, 花期] */
+const SEASON = { spring: [0, 1], autumn: [0.85, 0], winter: [0.55, 0] } as const;
+
+export interface FrameInfo {
+  camera: THREE.PerspectiveCamera;
+  velocity: THREE.Vector3;
+  /** 車子沿道路的里程與距終點的公尺數 */
+  s: number;
+  remaining: number;
+}
+
+/** 天空、太陽、陰影、霧、雲海與降水，全部由 EnvironmentPreset 與時刻決定。 */
+export class Environment {
+  readonly root = new THREE.Group();
+  /** 光柱與鏡頭光暈的光源：放在極遠處的太陽 */
+  readonly sunDisc = new THREE.Mesh(
+    new THREE.SphereGeometry(75, 16, 12),
+    new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, fog: false }),
+  );
+  readonly sunDir = new THREE.Vector3();
+  /** ray-march 雲海的狀態；沒有雲海時為 null */
+  sea: { bottom: number; top: number; time: number; haze: number; noise: THREE.Texture } | null = null;
+  light: LightState;
+  hour: number;
+  /** 空氣中水氣的濃度 0~1，影響車燈光束 */
+  mist = 0;
+
+  private readonly sun: SunShadows;
+  private readonly hemi = new THREE.HemisphereLight();
+  private readonly fog = new THREE.FogExp2(0, 0);
+  private readonly sky: ReturnType<typeof makeSky>;
+  private readonly stars = makeStars();
+  private readonly clouds: CloudSea | null;
+  private readonly rain: Precipitation;
+  private readonly snow: Precipitation;
+  private readonly mountains: ReturnType<typeof makeMountains>;
+  private readonly pmrem: THREE.PMREMGenerator;
+  private envMap: THREE.WebGLRenderTarget | null = null;
+  private envHour = -99;
+  private readonly lightDir = new THREE.Vector3();
+  private readonly sunColor = new THREE.Color();
+  private time = 0;
+
+  get elapsed(): number {
+    return this.time;
+  }
+
+  private bank = 0;
+
+  constructor(
+    private readonly scene: THREE.Scene,
+    renderer: THREE.WebGLRenderer,
+    readonly preset: EnvironmentPreset,
+    quality: Quality,
+  ) {
+    this.hour = preset.hour;
+    this.light = lightAt(this.hour, preset.overcast);
+    this.pmrem = new THREE.PMREMGenerator(renderer);
+    this.sun = new SunShadows(quality);
+    this.sky = makeSky(preset, !quality.cloudSteps);
+    this.rain = new Precipitation(quality.rainDrops, 'rain');
+    this.snow = new Precipitation(quality.rainDrops, 'snow');
+    this.mountains = preset.silhouettes ? makeMountains() : [];
+    this.clouds = preset.cloudSea ? new CloudSea(preset.cloudSea, quality.cloudSeaSteps ? 1 : quality.cloudSeaLayers) : null;
+    scene.fog = this.fog;
+    this.root.add(this.sun.root, this.hemi, this.sky, this.stars, this.rain.mesh, this.snow.mesh, ...this.mountains);
+    if (this.clouds) this.root.add(this.clouds.root);
+    scene.add(this.root);
+
+    const [yellow, bloom] = SEASON[preset.season];
+    ATMO.set([Math.max(preset.wet, preset.rain), preset.snow, preset.snow, yellow, bloom, quality.aerial ? (preset.cloudSea ? 2.4 : 1.6) : 0], 12);
+    this.applyLight();
+  }
+
+  update(dt: number, f: FrameInfo): void {
+    const p = this.preset;
+    this.time += dt;
+    this.hour = (this.hour + (dt * p.timeScale) / 60 + 24) % 24;
+    this.applyLight();
+    ATMO[3] = this.time;
+    ATMO[11] = 1 + 0.35 * Math.sin(this.time * 0.21);
+
+    let density = p.fogDensity;
+    let haze = 0;
+    let rise = 0;
+    if (p.cloudSea && this.clouds) {
+      let target: number;
+      if (p.upslope) {
+        // 午後上坡霧：一波一波湧上來，能見度忽高忽低
+        const surge = smoothstep(0.32, 0.72, noise2(this.time * 0.035, 3.7) * 0.7 + noise2(this.time * 0.11, 8.1) * 0.3);
+        target = lerp(0.03, 1, surge);
+        rise = Math.max(0, f.camera.position.y - p.cloudSea.y - p.cloudSea.thickness - lerp(150, 25, surge));
+      } else {
+        // 晴天的霧帶約每 600 m 一段，隨時間沿路飄移；接近終點時散開，留下展望
+        const wave = Math.sin((f.s - 330 + this.time * 2.5) / 95);
+        target = smoothstep(0.7, 1, wave) * smoothstep(120, 320, f.remaining) * 0.6;
+      }
+      this.bank = damp(this.bank, target, 0.8, dt);
+      density = lerp(density, p.cloudSea.bankDensity, this.bank ** 1.5);
+      haze = this.bank * 0.9;
+      this.clouds.update(dt, f.camera.position, haze, rise);
+      this.sea = { bottom: p.cloudSea.y + rise, top: p.cloudSea.y + rise + p.cloudSea.thickness * 1.25, time: this.clouds.time, haze, noise: this.clouds.noise };
+    }
+    density += p.rain * 0.0022;
+    this.fog.density = density;
+    this.mist = clamp(density * 55 + p.rain * 0.6, 0, 1);
+    ATMO[7] = p.valleyFog?.density ?? 0;
+    ATMO[8] = (p.valleyFog?.y ?? 0) + rise;
+    ATMO[9] = p.valleyFog?.falloff ?? 0.03;
+    ATMO[10] = p.cloudShadow * (1 - this.light.night) * (1 - haze);
+
+    const u = this.sky.material.uniforms;
+    u.haze.value = Math.max(haze, p.rain * 0.7);
+    u.time.value = this.time * 14;
+    const st = this.stars.material.uniforms;
+    // 恆星時每小時前進一小時，星空隨時間繞著北極星轉
+    skyRotation(MIDNIGHT_LST[p.season] + this.hour, undefined, st.turn.value);
+    u.skyTurn.value.copy(st.turn.value);
+    st.night.value = this.light.night * (1 - p.overcast);
+    st.haze.value = u.haze.value;
+    st.time.value = this.time;
+    this.stars.visible = this.light.night > 0.05;
+    this.sky.position.copy(f.camera.position);
+    this.sunDisc.position.copy(f.camera.position).addScaledVector(this.sunDir, 5000);
+    this.sunDisc.updateMatrixWorld();
+    this.rain.update(dt, p.rain, new THREE.Color(...this.light.horizon).addScalar(0.05), f.velocity);
+    this.snow.update(dt, p.snow * 0.35, new THREE.Color(...this.light.hemiSky).multiplyScalar(1.1), f.velocity);
+    this.sun.update(f.camera, this.lightDir);
+  }
+
+  /** 光柱強度：太陽在地平線上且未被厚雲遮住時才有 */
+  get godRays(): number {
+    const { sunDir, night } = this.light;
+    return this.preset.godRays * (1 - night) * smoothstep(-0.04, 0.05, sunDir[1]) * (1 - this.preset.overcast * 0.6);
+  }
+
+  dispose(): void {
+    this.scene.remove(this.root);
+    this.scene.environment = null;
+    this.envMap?.dispose();
+    this.pmrem.dispose();
+    this.sun.dispose();
+  }
+
+  private applyLight(): void {
+    const l = (this.light = lightAt(this.hour, this.preset.overcast));
+    l.exposure *= 1 - this.preset.snow * 0.32; // 雪地反光強，光圈縮小
+    this.lightDir.set(...l.dir);
+    this.sunDir.set(...l.sunDir);
+    this.sunColor.setRGB(...l.color);
+    this.sun.setLight(this.sunColor, l.intensity);
+    this.hemi.color.setRGB(...l.hemiSky);
+    this.hemi.groundColor.setRGB(...l.hemiGround);
+    this.hemi.intensity = l.hemi * 0.9;
+    this.fog.color.setRGB(...l.horizon);
+    this.sunDisc.material.color.copy(this.sunColor).multiplyScalar(2);
+    ATMO.set(l.dir, 0);
+    const glow = l.intensity * 0.055;
+    ATMO.set([l.color[0] * glow, l.color[1] * glow * 0.8, l.color[2] * glow * 0.6], 4);
+    this.clouds?.setLight(l);
+    for (const m of this.mountains) m.material.color.setRGB(...l.horizon).multiplyScalar(m.userData.shade as number);
+
+    const u = this.sky.material.uniforms;
+    u.sunPosition.value.copy(this.sunDir);
+    u.horizon.value.setRGB(...l.horizon);
+    u.night.value = l.night;
+    u.overcast.value = this.preset.overcast;
+    if (Math.abs(this.hour - this.envHour) > 0.12) this.bakeReflections();
+  }
+
+  /** 由目前的天空產生環境反射貼圖。太陽移動約 2 度才重做一次。 */
+  private bakeReflections(): void {
+    this.envHour = this.hour;
+    const u = this.sky.material.uniforms;
+    const at = this.sky.position.clone();
+    const scene = new THREE.Scene();
+    this.sky.position.set(0, 0, 0);
+    u.showSunDisc.value = 0; // 太陽本身由平行光負責，放進來會產生亮斑
+    scene.add(this.sky); // 會自動從 root 移出
+    const next = this.pmrem.fromScene(scene, 0, 0.1, 20000);
+    this.root.add(this.sky);
+    this.sky.position.copy(at);
+    u.showSunDisc.value = 1;
+    this.scene.environment = next.texture;
+    this.scene.environmentIntensity = 0.45;
+    this.envMap?.dispose();
+    this.envMap = next;
+  }
+}

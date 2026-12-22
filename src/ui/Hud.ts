@@ -1,0 +1,117 @@
+import type { DeviceKind, InputSettings } from '../input/bindings';
+import { carById, DEFAULT_CAR, DIFF_LABEL, type CarSpec } from '../vehicle/cars';
+import type { VehicleSim } from '../vehicle/VehicleSim';
+import { promptsHtml } from './glyphs';
+
+/** 錶面刻度到紅線之後約 1000 轉 */
+const dialMax = (car: CarSpec) => Math.ceil((car.engine.redline + 900) / 1000) * 1000;
+/** 指針角度：-215° 到 35° */
+const angle = (rpm: number, max: number) => -215 + (Math.min(rpm, max) / max) * 250;
+const polar = (deg: number, r: number) => `${(100 + Math.cos((deg * Math.PI) / 180) * r).toFixed(1)} ${(100 + Math.sin((deg * Math.PI) / 180) * r).toFixed(1)}`;
+const arc = (from: number, to: number, r: number) => `M${polar(from, r)}A${r} ${r} 0 ${to - from > 180 ? 1 : 0} 1 ${polar(to, r)}`;
+
+function dial(car: CarSpec): string {
+  const max = dialMax(car);
+  const { redline } = car.engine;
+  let marks = '';
+  for (let k = 0; k <= max; k += 500) {
+    const a = angle(k, max);
+    const major = k % 1000 === 0;
+    marks += `<path d="M${polar(a, major ? 78 : 83)}L${polar(a, 89)}" class="${k >= redline - 100 ? 'hot' : ''}" stroke-width="${major ? 2.5 : 1.2}"/>`;
+    if (major) marks += `<text x="${polar(a, 66).split(' ')[0]}" y="${polar(a, 66).split(' ')[1]}">${k / 1000}</text>`;
+  }
+  return `<svg viewBox="0 0 200 200" aria-hidden="true">
+    <circle cx="100" cy="100" r="96" class="face-bg"/>
+    <path d="${arc(angle(redline, max), angle(max, max), 92)}" class="zone"/>
+    ${marks}
+    ${car.engine.turbos ? `<path d="${arc(-215, -120, 52)}" class="boost-bg"/><path d="${arc(-215, -120, 52)}" class="boost" pathLength="1"/>` : ''}
+    <path d="M100 104L98.6 100L${polar(0, 84).replace(/ .*/, '')} 100L98.6 100Z" class="needle"/>
+    <circle cx="100" cy="100" r="7" class="hub"/>
+  </svg>`;
+}
+
+export interface HudState {
+  device: DeviceKind;
+  input: InputSettings;
+  manual: boolean;
+  altitude: number | null;
+  /** 例如「台14甲 29.3K」 */
+  place: string;
+  hour: number;
+  lights: boolean;
+  /** 正在播放的歌名，沒有時為空字串 */
+  song: string;
+  /** 車內視角：儀表板與車機已有的資訊不重複顯示 */
+  cockpit: boolean;
+}
+
+/** 轉速表、車速、檔位、海拔與操作提示。 */
+export class Hud {
+  private readonly el = document.createElement('div');
+  private readonly parts: Record<'speed' | 'gear' | 'mode' | 'info' | 'prompts' | 'toast' | 'dial', HTMLElement>;
+  private needle!: SVGElement;
+  private boost: SVGElement | null = null;
+  private car!: CarSpec;
+  private promptKey = '';
+  private toastTimer = 0;
+
+  constructor(root: HTMLElement) {
+    this.el.className = 'hud';
+    this.el.innerHTML = `
+      <ul class="prompts"></ul>
+      <p class="info"></p>
+      <div class="dial"><div class="gauge"></div>
+        <div class="readout"><strong class="gear">1</strong><small class="mode">AT</small><span class="speed">0</span><small>km/h</small></div>
+      </div>`;
+    const toast = document.createElement('p');
+    toast.className = 'toast';
+    toast.setAttribute('role', 'status');
+    root.append(this.el, toast);
+    const $ = (s: string) => this.el.querySelector<HTMLElement>(s)!;
+    this.parts = { speed: $('.speed'), gear: $('.gear'), mode: $('.mode'), info: $('.info'), prompts: $('.prompts'), dial: $('.dial'), toast };
+    this.setCar(carById(DEFAULT_CAR));
+    this.visible = false;
+  }
+
+  /** 換車時重畫轉速表 */
+  setCar(car: CarSpec): void {
+    if (car === this.car) return;
+    this.car = car;
+    this.el.querySelector('.gauge')!.innerHTML = dial(car);
+    this.needle = this.el.querySelector<SVGElement>('.needle')!;
+    this.boost = this.el.querySelector<SVGElement>('.boost');
+    this.promptKey = '';
+  }
+
+  set visible(v: boolean) {
+    this.el.hidden = !v;
+  }
+
+  update(car: VehicleSim, s: HudState): void {
+    const p = this.parts;
+    this.el.classList.toggle('cockpit', s.cockpit);
+    p.speed.textContent = String(Math.round(Math.abs(car.speed) * 3.6));
+    p.gear.textContent = car.gear < 0 ? 'R' : car.gear === 0 ? 'N' : String(car.gear);
+    p.mode.textContent = s.manual ? 'MT' : 'AT';
+    this.needle.style.transform = `rotate(${angle(car.rpm, dialMax(this.car)).toFixed(1)}deg)`;
+    this.boost?.style.setProperty('stroke-dasharray', `${car.boost.toFixed(2)} 1`);
+    const awd = !!this.car.drive.awd;
+    p.dial.classList.toggle('shift-now', car.rpm > this.car.engine.redline - 350);
+    const h = Math.floor(s.hour);
+    const time = `${String(h).padStart(2, '0')}:${String(Math.floor((s.hour - h) * 60)).padStart(2, '0')}`;
+    p.info.textContent = (s.song ? `${s.song}\n` : '') + [s.place, s.altitude === null ? '' : `海拔 ${Math.round(s.altitude)} m`, time, s.lights ? '車燈' : '', awd ? `差速器 ${DIFF_LABEL[car.diffMode]}` : ''].filter(Boolean).join('　');
+    const key = s.device + s.manual + JSON.stringify(s.input.pad) + JSON.stringify(s.input.keys);
+    if (key !== this.promptKey) {
+      this.promptKey = key;
+      p.prompts.innerHTML = promptsHtml(s.device, s.input, s.manual, awd);
+    }
+  }
+
+  toast(text: string): void {
+    const t = this.parts.toast;
+    t.textContent = text;
+    t.classList.add('show');
+    clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => t.classList.remove('show'), 3500);
+  }
+}

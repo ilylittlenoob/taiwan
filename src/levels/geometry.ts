@@ -1,0 +1,74 @@
+import * as THREE from 'three';
+import { rng } from '../core/math';
+import type { RoadPath } from './RoadPath';
+
+export type Vec3 = [number, number, number];
+
+/** 沿道路掃出的帶狀模型。crossSection 的點要由左到右，面才會朝上。 */
+export function ribbon(
+  road: RoadPath,
+  crossSection: (i: number) => Vec3[],
+  from = 0,
+  to = road.segments,
+): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const uv: number[] = [];
+  const idx: number[] = [];
+  let m = 0;
+  for (let i = from; i <= to; i++) {
+    const pts = crossSection(road.wrap(i));
+    m = pts.length;
+    let u = 0;
+    pts.forEach((p, j) => {
+      if (j > 0) u += Math.hypot(p[0] - pts[j - 1][0], p[1] - pts[j - 1][1], p[2] - pts[j - 1][2]);
+      pos.push(...p);
+      uv.push(u, (i / road.segments) * road.length);
+    });
+  }
+  for (let i = 0; i < to - from; i++)
+    for (let j = 0; j < m - 1; j++) {
+      const a = i * m + j;
+      idx.push(a, a + 1, a + m, a + 1, a + m + 1, a + m);
+    }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+/** 可重複的顆粒貼圖 */
+export function grain(base: number, spread: number, seed: number, size = 256): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const ctx = c.getContext('2d')!;
+  const img = ctx.createImageData(size, size);
+  const r = rng(seed);
+  for (let i = 0; i < img.data.length; i += 4) {
+    const v = base + (r() - 0.5) * spread + (r() > 0.97 ? spread * 0.6 : 0);
+    img.data[i] = img.data[i + 1] = img.data[i + 2] = v;
+    img.data[i + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 8;
+  return t;
+}
+
+/** 整個模型塗上同一個頂點色，方便合併成單一 mesh */
+export function tint(g: THREE.BufferGeometry, color: THREE.ColorRepresentation): THREE.BufferGeometry {
+  const c = new THREE.Color(color);
+  const a = new Float32Array(g.attributes.position.count * 3);
+  for (let i = 0; i < a.length; i += 3) c.toArray(a, i);
+  g.setAttribute('color', new THREE.BufferAttribute(a, 3));
+  return g;
+}
+
+export function instanced(geo: THREE.BufferGeometry, mat: THREE.Material, list: THREE.Matrix4[]): THREE.InstancedMesh {
+  const mesh = new THREE.InstancedMesh(geo, mat, list.length);
+  list.forEach((m, i) => mesh.setMatrixAt(i, m));
+  mesh.castShadow = mesh.receiveShadow = true;
+  return mesh;
+}

@@ -1,0 +1,522 @@
+import RAPIER from '@dimforge/rapier3d-compat';
+import { Quaternion, Vector3 } from 'three';
+import { approach, clamp, lerp, smoothstep } from '../core/math';
+import type { DriveInput } from '../input/bindings';
+import { BARRIER_GROUP, CAR_GROUP, ROAD_GROUP, groups } from '../levels/RoadCollision';
+import { airDensity, Powertrain } from './Powertrain';
+import { carById, DEFAULT_CAR, groundOf, MOUNT_Y, SPRING_REST, type CarSpec, type DiffMode } from './cars';
+
+export interface Wheel {
+  readonly mount: Vector3;
+  readonly front: boolean;
+  grounded: boolean;
+  compression: number;
+  /** 懸吊目前長度（上支點到輪心） */
+  length: number;
+  load: number;
+  /** 累積轉角，畫面用 */
+  spin: number;
+  angularVelocity: number;
+  /** 縱向滑移率 */
+  kappa: number;
+  /** 0~1，超過抓地峰值多少 */
+  slip: number;
+  /** 側滑角（rad） */
+  alpha: number;
+  /** 胎面相對路面的滑動速度（m/s） */
+  slideSpeed: number;
+  readonly contact: Vector3;
+  readonly normal: Vector3;
+}
+
+/** 可在設定中切換的車輛選項 */
+export interface VehicleOptions {
+  transmission: 'auto' | 'manual';
+  /** 手排時由玩家控制離合器 */
+  clutch: 'auto' | 'manual';
+  lsd: boolean;
+  /** 車身穩定與循跡控制 */
+  esc: EscMode;
+  /** 反打輔助 */
+  counter: CounterLevel;
+}
+
+export const ESC_MODES = ['on', 'sport', 'off'] as const;
+export type EscMode = (typeof ESC_MODES)[number];
+export const COUNTER_LEVELS = ['off', 'low', 'medium', 'high'] as const;
+export type CounterLevel = (typeof COUNTER_LEVELS)[number];
+
+/** 反打輔助的強度：0 完全由玩家控制，1 由系統對準行進方向 */
+const COUNTER_ASSIST: Record<CounterLevel, number> = { off: 0, low: 0.35, medium: 0.65, high: 0.95 };
+/** 車身滑移角超過這個範圍後，逐漸解除速度感應的轉向限制（6~10 度） */
+const SLIDE_FROM = 0.105;
+const SLIDE_FULL = 0.175;
+/** 放手時前輪能對準行進方向的比例；轉向機的摩擦讓它回不滿 */
+const CASTER = 0.85;
+
+interface Contact {
+  heading: Vector3;
+  side: Vector3;
+  vLong: number;
+  vLat: number;
+}
+
+const RAY_LIFT = 0.3;
+const UP = new Vector3(0, 1, 0);
+/** 低於此速度時滑移率改用固定分母，避免除以零 */
+const SLIP_FLOOR = 3;
+/** 縱向抓地峰值的滑移率 */
+const PEAK_SLIP = 0.1;
+const WHEEL_INERTIA = 0.9;
+const ROLLING = 130;
+/** 防鎖死：煞車時前後輪允許的滑移率 */
+const ABS_SLIP = [0.08, 0.07];
+
+/**
+ * 正規化的簡化 Pacejka：sin(C·atan(B·ρ))，ρ = 1 為峰值 1.0。
+ * C 越大，過了峰值掉得越快。
+ */
+export const tireCurve = (rho: number, falloff = 1.32) => Math.sin(falloff * Math.atan(Math.tan(Math.PI / (2 * falloff)) * rho));
+
+/** 射線懸吊的車。所有數值來自 CarSpec；只負責物理，不知道畫面的存在。 */
+export class VehicleSim {
+  readonly body: RAPIER.RigidBody;
+  /** 順序：左前、右前、左後、右後 */
+  readonly wheels: Wheel[];
+  readonly position = new Vector3();
+  readonly rotation = new Quaternion();
+  readonly velocity = new Vector3();
+  options: VehicleOptions = { transmission: 'auto', clutch: 'auto', lsd: true, esc: 'on', counter: 'low' };
+  /** 沿車頭方向的速度（m/s），倒車為負 */
+  speed = 0;
+  steerAngle = 0;
+  /** 這一步收到的轉向輸入 */
+  steerInput = 0;
+  /** 目前打到底能達到的前輪轉角（扣掉行進方向後） */
+  steerLimit = 0;
+  /** 車身滑移角：行進方向相對車頭，右側為正；反打就是往同號的方向打 */
+  slipAngle = 0;
+  /** 偏航速度（rad/s），右轉為正 */
+  yawRate = 0;
+  /** 0~1，甩尾中（轉向限制已解除的程度） */
+  sliding = 0;
+  /** 穩定控制正在介入的程度 0~1 */
+  escWork = 0;
+  /** 引擎、離合器與變速箱 */
+  readonly power: Powertrain;
+  /** 海拔（公尺），影響空氣密度：馬力與風阻 */
+  altitude = 0;
+  /** 目前的空氣阻力（N） */
+  dragForce = 0;
+  braking = false;
+  /** 路面抓地倍率，雨雪用 */
+  gripScale = 1;
+
+  /** 四驅車的中央差速器模式 */
+  diffMode: DiffMode = 'tarmac';
+
+  private readonly spring: [number, number];
+  private readonly damper: [number, number];
+  private handbrake = 0;
+  /** 上一步的側向加速度，用來分辨「正常過彎」和「車尾正在甩出」 */
+  private lateral = 0;
+  private readonly fwd = new Vector3();
+  private readonly up = new Vector3();
+  private readonly com = new Vector3();
+  private readonly angvel = new Vector3();
+  private readonly ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
+
+  constructor(
+    private readonly world: RAPIER.World,
+    readonly car: CarSpec = carById(DEFAULT_CAR),
+  ) {
+    const { mass, wheelBase, shape } = car;
+    this.power = new Powertrain(car);
+    const share = [car.frontWeight, 1 - car.frontWeight];
+    const spring = (f: number) => (mass * f * 9.81) / 2 / car.suspension.sag;
+    const damper = (f: number) => 2 * car.suspension.damping * Math.sqrt((spring(f) * mass * f) / 2);
+    this.spring = [spring(share[0]), spring(share[1])];
+    this.damper = [damper(share[0]), damper(share[1])];
+    const yaw = mass * (wheelBase / 2) ** 2 * car.yawInertia;
+    const com = { x: 0, y: car.comHeight ?? 0.03, z: (car.frontWeight - 0.5) * wheelBase };
+    const height = 0.34;
+    this.body = world.createRigidBody(
+      RAPIER.RigidBodyDesc.dynamic()
+        .setAdditionalMassProperties(mass, com, { x: yaw * 0.9, y: yaw, z: mass * 0.37 }, { x: 0, y: 0, z: 0, w: 1 })
+        .setCcdEnabled(true)
+        .setCanSleep(false),
+    );
+    const r = 0.1;
+    world.createCollider(
+      RAPIER.ColliderDesc.roundCuboid(shape.halfWidth - r, height - r, (shape.front - shape.rear) / 2 - r, r)
+        .setTranslation(0, groundOf(car) + 0.185 + height, (shape.front + shape.rear) / 2)
+        .setDensity(0)
+        .setFriction(0.15)
+        .setRestitution(0.1)
+        .setCollisionGroups(groups(CAR_GROUP, ROAD_GROUP | BARRIER_GROUP))
+        .setActiveEvents(RAPIER.ActiveEvents.CONTACT_FORCE_EVENTS)
+        .setContactForceEventThreshold(1500),
+      this.body,
+    );
+    // 本地 +Z 為車頭，所以左側是 +X
+    this.wheels = [
+      [1, 1],
+      [-1, 1],
+      [1, -1],
+      [-1, -1],
+    ].map(([x, z]) => ({
+      mount: new Vector3((x * car.track) / 2, MOUNT_Y, (z * wheelBase) / 2),
+      front: z > 0,
+      grounded: false,
+      compression: 0,
+      length: SPRING_REST,
+      load: 0,
+      spin: 0,
+      angularVelocity: 0,
+      kappa: 0,
+      slip: 0,
+      alpha: 0,
+      slideSpeed: 0,
+      contact: new Vector3(),
+      normal: new Vector3(0, 1, 0),
+    }));
+  }
+
+  dispose(): void {
+    this.world.removeRigidBody(this.body);
+  }
+
+  /** 放到路面上。yaw 為繞 Y 軸的角度，0 朝 +Z。 */
+  place(x: number, roadY: number, z: number, yaw: number): void {
+    this.body.setTranslation({ x, y: roadY - groundOf(this.car) + 0.05, z }, true);
+    this.body.setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }, true);
+    this.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    this.power.reset();
+    this.steerAngle = this.handbrake = this.lateral = 0;
+    for (const w of this.wheels) {
+      w.angularVelocity = 0;
+      w.slip = 0;
+      w.slideSpeed = 0;
+    }
+    this.sync();
+  }
+
+  get rpm(): number {
+    return this.power.rpm;
+  }
+
+  /** -1 倒車、0 空檔 */
+  get gear(): number {
+    return this.power.gear;
+  }
+
+  /** 引擎負載 0~1，換檔斷油時為 0 */
+  get load(): number {
+    return this.power.load;
+  }
+
+  /** 渦輪增壓 0~1；自然進氣恆為 0 */
+  get boost(): number {
+    return this.power.boost;
+  }
+
+  /** 車身上方向的 Y 分量；小於 0 代表翻車 */
+  get uprightness(): number {
+    return this.up.y;
+  }
+
+  /** 手排：+1 升檔、-1 降檔。會讓引擎超轉的降檔會被拒絕。 */
+  requestShift(direction: 1 | -1, pedal = 0): boolean {
+    this.power.automatic = this.options.transmission === 'auto';
+    this.power.manualClutch = this.options.clutch === 'manual';
+    return this.power.requestShift(direction, this.speed, pedal);
+  }
+
+  /** world.step() 之後呼叫，讀回剛體狀態。 */
+  sync(): void {
+    this.position.copy(this.body.translation() as Vector3);
+    this.rotation.copy(this.body.rotation() as Quaternion);
+    this.velocity.copy(this.body.linvel() as Vector3);
+    this.angvel.copy(this.body.angvel() as Vector3);
+    this.com.copy(this.body.worldCom() as Vector3);
+    this.fwd.set(0, 0, 1).applyQuaternion(this.rotation);
+    this.up.copy(UP).applyQuaternion(this.rotation);
+    this.speed = this.velocity.dot(this.fwd);
+  }
+
+  /** world.step() 之前呼叫，施加這一步的力。 */
+  step(input: DriveInput, dt: number): void {
+    this.sync();
+    this.handbrake = approach(this.handbrake, input.handbrake ? 1 : 0, dt * (input.handbrake ? 5 : 10));
+    const axle = this.drivetrain(input, dt);
+    this.steer(input.steer, dt);
+    this.castWheels();
+
+    // 先用同一時刻的狀態算完所有力，再一起施加
+    const contacts = this.wheels.map((w, i) => this.suspension(w, i));
+    this.spinWheels(contacts, axle, dt);
+    const parked = axle.accel < 0.02 && this.velocity.length() < 0.4;
+    const forces = this.wheels.map((w, i) => this.tireForce(w, contacts[i], parked, dt));
+    const right = new Vector3().crossVectors(this.fwd, this.up);
+    this.lateral = forces.reduce((s, f) => s + f.dot(right), 0) / this.car.mass;
+    this.wheels.forEach((w, i) => {
+      w.spin += w.angularVelocity * dt;
+      if (w.grounded) this.body.applyImpulseAtPoint(forces[i].multiplyScalar(dt), w.contact, true);
+    });
+
+    // 風阻 = 0.5 × 空氣密度 × Cd × 正面面積 × 速度²
+    const { cd, area } = this.car.aero;
+    const v = this.velocity.length();
+    const k = 0.5 * airDensity(this.altitude) * cd * area * v;
+    this.dragForce = k * v;
+    const drag = this.velocity.clone().multiplyScalar(-k * dt);
+    if (this.car.downforce) drag.addScaledVector(this.up, -this.car.downforce * this.speed ** 2 * dt);
+    this.body.applyImpulse(drag, true);
+    this.escWork = 0;
+    if (this.options.esc !== 'off' && this.speed > 3 && this.wheels.some((w) => w.grounded)) this.stabilise(right, dt);
+  }
+
+  /**
+   * 車身穩定：只阻尼「車頭轉得比行進路線快」的部分，正常過彎完全不受影響，轉向才不會軟。
+   * 甩尾角度過大時再加強，手煞車才不會直接打轉。
+   */
+  private stabilise(right: Vector3, dt: number): void {
+    const yaw = -this.angvel.dot(this.up); // 右轉為正
+    const slide = yaw - this.lateral / this.speed;
+    const drift = -Math.atan2(this.velocity.dot(right), this.speed); // 車頭指向行進方向右側為正
+    const growing = slide * drift > 0;
+    // 運動模式：容許約 25 度的甩尾，快要打轉時才介入
+    const sport = this.options.esc === 'sport';
+    const free = sport ? 0.42 : this.handbrake > 0.1 ? 0.3 : 0.12;
+    const over = growing ? smoothstep(free, free + 0.35, Math.abs(drift)) : 0;
+    this.escWork = over;
+    const damp = ((sport ? 0.35 : this.handbrake > 0.1 ? 0.5 : 1.6) + over * (sport ? 6 : 9)) * (this.car.stability ?? 1);
+    const inertia = this.car.mass * (this.car.wheelBase / 2) ** 2 * this.car.yawInertia;
+    this.body.applyTorqueImpulse(this.up.clone().multiplyScalar(slide * damp * inertia * dt), true);
+  }
+
+  /** 驅動輪的平均轉速 */
+  private drivenSpeed(): number {
+    const [a, b, c, d] = this.wheels.map((w) => w.angularVelocity);
+    const type = this.car.drive.type;
+    return type === 'FWD' ? (a + b) / 2 : type === 'RWD' ? (c + d) / 2 : (a + b + c + d) / 4;
+  }
+
+  /** 回傳驅動扭力、折算到輪軸的引擎慣量，以及煞車扭力。 */
+  private drivetrain(input: DriveInput, dt: number) {
+    const p = this.power;
+    p.automatic = this.options.transmission === 'auto';
+    p.manualClutch = this.options.clutch === 'manual';
+    const driven = this.drivenSpeed();
+    let traction = 1;
+    if (this.options.esc !== 'off') {
+      // 循跡控制：驅動輪空轉時收掉部分動力；運動模式容許明顯打滑
+      const sport = this.options.esc === 'sport';
+      const v = Math.max(Math.abs(this.speed), SLIP_FLOOR);
+      const spin = (Math.abs(driven) * this.car.wheelRadius - Math.abs(this.speed)) / v;
+      traction = sport ? lerp(1, 0.3, clamp((spin - 0.35) / 0.4, 0, 1)) : lerp(1, 0.12, clamp((spin - 0.09) / 0.16, 0, 1));
+    }
+    const out = p.step({
+      throttle: input.throttle, brake: input.brake, clutch: input.clutch, driven, speed: this.speed, traction,
+      handbrake: this.handbrake > 0.3, hold: this.sliding > 0.5, density: airDensity(this.altitude),
+    }, dt);
+    const swap = p.automatic && p.gear < 0; // 自排倒車時油門與煞車對調
+    const pedal = swap ? input.throttle : input.brake;
+    this.braking = pedal > 0.05;
+    return {
+      ...out,
+      accel: swap ? input.brake : input.throttle,
+      brake: pedal * this.car.mass * 3.1 * this.car.brake.power * (this.car.wheelRadius / 0.295),
+    };
+  }
+
+  /**
+   * 轉向分兩種情況，依車身滑移角平順切換：
+   *
+   * 沒有滑動：搖桿行程對應前輪側滑角，推到底剛好是輪胎極限（做法參考 AC Advanced Gamepad Assist，MIT）。
+   * 等於速度感應轉向，高速時不會打過頭。
+   *
+   * 滑動中：解除限制，打到底就是前輪的最大轉角。放手時回正力矩把前輪拉向車子實際行進的方向，
+   * 也就是真車甩尾時方向盤自己轉回去的現象；反打輔助只是把前輪留在抓地最好的角度附近。
+   */
+  private steer(input: number, dt: number): void {
+    this.steerInput = input;
+    const { max, rate, reach } = this.car.steer;
+    const { peakFront } = this.car.tire;
+    const right = new Vector3().crossVectors(this.fwd, this.up);
+    this.yawRate = -this.angvel.dot(this.up);
+    const moving = smoothstep(2, 5, this.speed);
+    this.slipAngle = Math.atan2(this.velocity.dot(right), Math.max(Math.abs(this.speed), 1)) * smoothstep(1, 3, this.velocity.length());
+    const lever = this.car.wheelBase * (1 - this.car.frontWeight);
+    // 前輪位置的行進方向；前輪對準它就沒有側向力
+    const course = this.speed > 1 ? Math.atan2(this.velocity.dot(right) + this.yawRate * lever, this.speed) : 0;
+
+    // 沒有滑動：高速回正略弱於 1，直線上才不會漂
+    const speedy = smoothstep(4, 10, this.speed);
+    const held = lerp(input * max, course * 0.94 + input * peakFront * reach, speedy);
+
+    const loose = smoothstep(SLIDE_FROM, SLIDE_FULL, Math.abs(this.slipAngle)) * moving;
+    this.sliding = loose;
+    const rest = clamp(course * CASTER, -max, max);
+    const open = rest + (input > 0 ? max - rest : max + rest) * input;
+    // 反打輔助：以行進方向為中心，且車尾滑得越開，越不理會往彎內打的輸入
+    const inward = input * this.slipAngle < 0 ? 1 - smoothstep(0.2, 0.55, Math.abs(this.slipAngle)) : 1;
+    const guided = clamp(course + input * inward * peakFront * reach * 1.5, -max, max);
+    const assisted = lerp(open, guided, COUNTER_ASSIST[this.options.counter]);
+    const target = clamp(lerp(held, assisted, loose), -max, max);
+    this.steerLimit = lerp(Math.min(max, lerp(max, peakFront * reach, speedy)), max, loose);
+
+    // 往車尾滑出的方向打（反打）比較快；放手時由回正力矩帶動，力矩隨前輪側滑角變化
+    const counter = (target - this.steerAngle) * this.slipAngle > 0;
+    const torque = tireCurve(Math.abs(this.steerAngle - course) / peakFront, this.car.tire.falloff);
+    const hands = Math.abs(input) > 0.05 ? 1 : lerp(1, 0.25 + 0.55 * torque, loose);
+    this.steerAngle = approach(this.steerAngle, target, dt * rate * hands * (counter ? 1 + 0.6 * loose : 1));
+  }
+
+  private castWheels(): void {
+    const max = RAY_LIFT + SPRING_REST + this.car.wheelRadius;
+    for (const w of this.wheels) {
+      const o = w.mount.clone().addScaledVector(UP, RAY_LIFT).applyQuaternion(this.rotation).add(this.position);
+      this.ray.origin = o;
+      this.ray.dir = { x: -this.up.x, y: -this.up.y, z: -this.up.z };
+      const hit = this.world.castRayAndGetNormal(
+        this.ray,
+        max,
+        true,
+        undefined,
+        groups(CAR_GROUP, ROAD_GROUP),
+        undefined,
+        this.body,
+      );
+      w.grounded = !!hit && hit.normal.y > 0.3;
+      if (hit && w.grounded) {
+        w.compression = max - hit.timeOfImpact;
+        w.contact.copy(o).addScaledVector(this.up, -hit.timeOfImpact);
+        w.normal.copy(hit.normal as Vector3);
+      } else {
+        w.compression = 0;
+        w.load = 0;
+        w.slip = 0;
+        w.slideSpeed = 0;
+      }
+      w.length = SPRING_REST - Math.min(w.compression, SPRING_REST);
+    }
+  }
+
+  /** 計算懸吊負載，並回傳接地點在輪胎座標系的速度。 */
+  private suspension(w: Wheel, i: number): Contact {
+    const heading = this.fwd.clone();
+    // 右轉時輪子繞車頂軸轉負角度
+    if (w.front) heading.applyAxisAngle(this.up, -this.steerAngle);
+    if (!w.grounded) return { heading, side: new Vector3(), vLong: 0, vLat: 0 };
+
+    const arm = w.contact.clone().sub(this.com);
+    const pv = new Vector3().crossVectors(this.angvel, arm).add(this.velocity);
+    const closing = -pv.dot(w.normal);
+    const axle = w.front ? 0 : 1;
+    const s = this.car.suspension;
+    let load = w.compression * this.spring[axle] + closing * this.damper[axle] * (closing > 0 ? 0.85 : 1.2);
+    load += (w.compression - this.wheels[i ^ 1].compression) * (w.front ? s.rollFront : s.rollRear);
+    if (w.compression > 0.2) load += (w.compression - 0.2) * 110000; // 觸底緩衝
+    w.load = clamp(load, 0, this.car.mass * 9.81 * 2);
+
+    heading.addScaledVector(w.normal, -heading.dot(w.normal)).normalize();
+    const side = new Vector3().crossVectors(heading, w.normal);
+    return { heading, side, vLong: pv.dot(heading), vLat: pv.dot(side) };
+  }
+
+  private grip(w: Wheel): number {
+    // 負載越大，單位抓地略降，重量轉移才會影響平衡
+    const sensitivity = clamp(1.06 - w.load * 0.000026, 0.8, 1.06);
+    const { gripFront, gripRear, slickLoss } = this.car.tire;
+    const surface = Math.max(0.15, 1 - (1 - this.gripScale) * slickLoss);
+    return w.load * surface * (w.front ? gripFront : gripRear) * sensitivity;
+  }
+
+  /** 合成滑移：縱向與側向共用同一份抓地力。 */
+  private slipOf(w: Wheel, c: Contact) {
+    const vd = Math.max(Math.abs(c.vLong), SLIP_FLOOR);
+    const kappa = (w.angularVelocity * this.car.wheelRadius - c.vLong) / vd;
+    const tan = c.vLat / vd;
+    const { peakFront, peakRear, falloff } = this.car.tire;
+    const rho = Math.hypot(kappa / PEAK_SLIP, tan / (w.front ? peakFront : peakRear));
+    // 每單位 ρ 的力；ρ 趨近 0 時為曲線起始斜率
+    const stiffness = this.grip(w) * (rho > 1e-3 ? tireCurve(rho, falloff) / rho : falloff * Math.tan(Math.PI / (2 * falloff)));
+    return { vd, kappa, tan, rho, stiffness };
+  }
+
+  /** 更新四輪轉速。輪胎很「硬」，用半隱式積分才穩定。 */
+  private spinWheels(contacts: Contact[], axle: { torque: number; inertia: number; brake: number }, dt: number): void {
+    const { car, handbrake } = this;
+    const r = car.wheelRadius;
+    const { type, awd, lsdPreload, lsdRatio } = car.drive;
+    const front = type === 'FWD' ? 1 : type === 'RWD' ? 0 : awd!.front;
+    // 主動後差速器：過彎時把扭力移到外側後輪
+    const vector = awd ? clamp(this.steerAngle * 4, -1, 1) * awd.yaw * (Math.abs(axle.torque) * (1 - front) + 250 * smoothstep(3, 10, this.speed)) : 0;
+
+    this.wheels.forEach((w, i) => {
+      const c = contacts[i];
+      const s = this.slipOf(w, c);
+      const k = w.grounded ? s.stiffness / PEAK_SLIP / s.vd : 0;
+      const share = (w.front ? front : 1 - front) / 2;
+      const inertia = WHEEL_INERTIA + axle.inertia * share;
+      // 索引 2 為左後輪，右轉（steer > 0）時在外側
+      const torque = axle.torque * share + (w.front ? 0 : i === 2 ? vector : -vector) / 2;
+      const denom = inertia + dt * r * r * k;
+      let omega = (inertia * w.angularVelocity + dt * (torque + r * k * c.vLong)) / denom;
+
+      const brake = (axle.brake * (w.front ? car.brake.front : 1 - car.brake.front)) / 2 + (ROLLING * r) / 4 + (w.front ? 0 : handbrake * 2500);
+      omega = approach(omega, 0, (brake * dt) / denom);
+
+      // 滑移率上限：煞車時防鎖死；手煞車保留部分側向抓地，車尾是「滑出去」而不是立刻打轉
+      if (Math.abs(c.vLong) > 2 && (axle.brake > 0 || handbrake > 0)) {
+        const hand = w.front ? 0 : handbrake * car.handbrakeSlip * (this.options.esc === 'off' ? 1.15 : 1);
+        const min = (Math.abs(c.vLong) * (1 - Math.max(ABS_SLIP[w.front ? 0 : 1], hand))) / r;
+        if (omega * Math.sign(c.vLong) < min) omega = Math.sign(c.vLong) * min;
+      }
+      w.angularVelocity = omega;
+    });
+
+    const [fl, fr, rl, rr] = this.wheels;
+    // 限滑差速器：把兩側轉速拉近，扭力上限為 lock
+    const couple = (a: Wheel[], b: Wheel[], lock: number) => {
+      const mean = (g: Wheel[]) => g.reduce((s, w) => s + w.angularVelocity, 0) / g.length;
+      const diff = mean(a) - mean(b);
+      const move = Math.min(Math.abs(diff) / 2, (lock * dt) / (WHEEL_INERTIA * a.length)) * Math.sign(diff);
+      for (const w of a) w.angularVelocity -= move;
+      for (const w of b) w.angularVelocity += move;
+    };
+    if (awd && handbrake < 0.1) couple([fl, fr], [rl, rr], awd.center[this.diffMode]); // 拉手煞車時中央差速器分離
+    if (this.options.lsd) {
+      const lock = lsdPreload + lsdRatio * Math.abs(axle.torque);
+      if (type !== 'RWD') couple([fl], [fr], lock * (awd ? 0.3 : 1));
+      if (type !== 'FWD') couple([rl], [rr], lock);
+    }
+  }
+
+  private tireForce(w: Wheel, c: Contact, parked: boolean, dt: number): Vector3 {
+    if (!w.grounded) return new Vector3();
+    let fx: number;
+    let fy: number;
+    if (parked) {
+      // 幾乎停住時直接抵銷速度，車子才不會在坡上慢慢滑
+      const limit = this.grip(w);
+      const cancel = (v: number) => clamp((-v * this.car.mass * 0.15) / dt, -limit, limit);
+      fx = cancel(c.vLong);
+      fy = cancel(c.vLat);
+      w.angularVelocity = c.vLong / this.car.wheelRadius;
+      w.slip = 0;
+      w.slideSpeed = 0;
+    } else {
+      const s = this.slipOf(w, c);
+      w.kappa = s.kappa;
+      w.alpha = Math.atan(s.tan);
+      fx = (s.stiffness * s.kappa) / PEAK_SLIP;
+      fy = (-s.stiffness * s.tan) / (w.front ? this.car.tire.peakFront : this.car.tire.peakRear);
+      w.slideSpeed = Math.hypot(w.angularVelocity * this.car.wheelRadius - c.vLong, c.vLat);
+      w.slip = clamp((s.rho - 1.1) / 2, 0, 1) * clamp(w.slideSpeed / 1.5, 0, 1);
+    }
+    return new Vector3().addScaledVector(w.normal, w.load).addScaledVector(c.heading, fx).addScaledVector(c.side, fy);
+  }
+}

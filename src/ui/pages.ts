@@ -1,0 +1,331 @@
+import { activeOption, CUSTOM, customOptions, QUALITY, QUALITY_ORDER, type CustomKey } from '../core/quality';
+import type { GameSettings } from '../core/Settings';
+import { clamp } from '../core/math';
+import { bindKey, bindPad, defaultKeys, defaultPad, type KeyAction, type PadAction } from '../input/bindings';
+import type { InputManager } from '../input/InputManager';
+import { steerCurve, applyDeadzone } from '../input/GamepadSource';
+import { lookCurve } from '../vehicle/lookMath';
+import { LEVELS, type LevelEntry } from '../levels/Level';
+import type { LevelMode } from '../levels/types';
+import { carById } from '../vehicle/cars';
+import { COUNTER_LEVELS, ESC_MODES, type CounterLevel, type EscMode } from '../vehicle/VehicleSim';
+import { GROUPS, type Group } from '../audio/groups';
+import { OUTPUT_MODES, type OutputMode } from '../audio/spatial';
+import { garagePage } from './garage';
+import { keyGlyph, padGlyph } from './glyphs';
+import type { Menu, MenuItem, MenuPage } from './Menu';
+
+/** 選單需要遊戲做的事 */
+export interface GameActions {
+  settings: GameSettings;
+  input: InputManager;
+  menu: Menu;
+  play(level: LevelEntry, mode: LevelMode): void;
+  resume(): void;
+  backToRoad(): void;
+  restart(): void;
+  toTitle(): void;
+  /** 進入照片模式 */
+  photo(): void;
+  /** 顯示或收起車庫轉盤 */
+  showGarage(on: boolean): void;
+  /** 環繞輸出的實際狀況，例如「目前輸出 6 聲道」 */
+  surroundNote(): string;
+  /** 設定改變後套用並存檔 */
+  apply(): void;
+}
+
+const ACTIONS: [PadAction, string][] = [
+  ['throttle', '油門'], ['brake', '煞車／倒車'], ['handbrake', '手煞車'], ['clutch', '離合器（手動離合時）'], ['shiftUp', '升檔'], ['shiftDown', '降檔'],
+  ['lights', '車燈'], ['diff', '差速器模式（四驅）'], ['camera', '切換視角'], ['lookBack', '看後方（按住）'], ['reset', '回到路上'], ['pause', '暫停'],
+  ['window', '車窗'], ['unit', '車機'], ['volumeUp', '音樂大聲'], ['volumeDown', '音樂小聲'], ['trackNext', '下一首'], ['trackPrev', '上一首'],
+];
+const KEYS: [KeyAction, string][] = [['steerLeft', '左轉'], ['steerRight', '右轉'], ...ACTIONS];
+
+const cycle = <T>(list: readonly T[], v: T, d: number): T => list[(list.indexOf(v) + d + list.length) % list.length];
+
+export function titlePage(a: GameActions): MenuPage {
+  return {
+    hero: '台灣山路',
+    title: 'Taiwan Mountain Roads',
+    items: [
+      { label: '開始駕駛', hint: '武嶺，清晨', confirm: () => a.play(LEVELS[0], LEVELS[0].modes[0]) },
+      { label: '選擇關卡', confirm: () => a.menu.push(() => levelPage(a)) },
+      { label: '車庫', hint: `目前：${carById(a.settings.car).name}`, confirm: () => { a.showGarage(true); a.menu.push(() => garagePage(a)); } },
+      { label: '設定', confirm: () => a.menu.push(() => settingsPage(a)) },
+      { label: '關於', confirm: () => a.menu.push(aboutPage) },
+    ],
+  };
+}
+
+function levelPage(a: GameActions): MenuPage {
+  return {
+    title: '選擇關卡',
+    items: LEVELS.map((l) => ({
+      label: l.name,
+      hint: l.description,
+      confirm: () =>
+        a.menu.push(() => ({
+          title: l.name,
+          items: l.modes.map((m) => ({ label: m.name, hint: m.description, confirm: () => a.play(l, m) })),
+        })),
+    })),
+  };
+}
+
+export function pausePage(a: GameActions): MenuPage {
+  return {
+    title: '已暫停',
+    back: a.resume,
+    items: [
+      { label: '繼續', confirm: a.resume },
+      { label: '回到路上', hint: '放回目前位置的車道上', confirm: a.backToRoad },
+      { label: '照片模式', hint: '自由移動鏡頭，調整景深、曝光與濾鏡', confirm: a.photo },
+      { label: '從頭開始', confirm: a.restart },
+      { label: '設定', confirm: () => a.menu.push(() => settingsPage(a)) },
+      { label: '回主選單', confirm: a.toTitle },
+    ],
+  };
+}
+
+function settingsPage(a: GameActions): MenuPage {
+  const go = (label: string, build: () => MenuPage, hint?: string): MenuItem => ({ label, hint, confirm: () => a.menu.push(build) });
+  return {
+    title: '設定',
+    items: [
+      go('畫面', () => graphicsPage(a), '畫質、解析度與 FPS'),
+      go('車輛', () => carPage(a), '變速箱、輔助、尾翼'),
+      go('視角', () => lookPage(a), '右類比靈敏度、反轉、自動回正'),
+      go('搖桿', () => padPage(a), '死區、靈敏度、震動、按鈕配置'),
+      go('鍵盤', () => keyboardPage(a)),
+      go('聲音', () => soundPage(a), '輸出方式、各類聲音的音量'),
+    ],
+  };
+}
+
+const OUTPUT_LABEL: Record<OutputMode, string> = { headphones: '耳機（HRTF）', stereo: '立體聲喇叭', surround: '5.1／7.1 環繞' };
+const GROUP_LABEL: Record<Group, string> = { engine: '引擎與排氣', tyre: '輪胎與碰撞', ambient: '環境與風', music: '音樂', ui: '介面' };
+
+function soundPage(a: GameActions): MenuPage {
+  const s = a.settings;
+  const slider = (label: string, get: () => number, set: (v: number) => void): MenuItem => ({
+    label,
+    value: () => `${get()}`,
+    change: (d) => {
+      set(clamp(get() + d * 5, 0, 100));
+      a.apply();
+    },
+  });
+  return {
+    title: '聲音',
+    items: [
+      slider('總音量', () => s.volume, (v) => (s.volume = v)),
+      {
+        label: '輸出方式',
+        hint: s.output === 'surround' ? a.surroundNote() : s.output === 'headphones' ? '戴耳機時最準，聽得出前後上下' : '左右聲像，適合一般喇叭',
+        value: () => OUTPUT_LABEL[s.output],
+        change: (d) => {
+          s.output = cycle(OUTPUT_MODES, s.output, d);
+          a.apply();
+        },
+      },
+      ...GROUPS.map((g) => slider(GROUP_LABEL[g], () => s.groups[g], (v) => (s.groups[g] = v))),
+    ],
+  };
+}
+
+function toggle(a: GameActions, label: string, get: () => boolean, set: (v: boolean) => void, hint?: string): MenuItem {
+  return {
+    label,
+    hint,
+    value: () => (get() ? '開' : '關'),
+    change: () => {
+      set(!get());
+      a.apply();
+    },
+  };
+}
+
+function graphicsPage(a: GameActions): MenuPage {
+  const s = a.settings;
+  const custom = () => Object.keys(s.graphics).length > 0;
+  return {
+    title: '畫面',
+    items: [
+      {
+        label: '畫質',
+        hint: '超高適合 RTX 4070 級顯卡。切換後會重建場景，約需幾秒。',
+        value: () => QUALITY[s.quality].label + (custom() ? '（自訂）' : ''),
+        change: (d) => {
+          s.quality = cycle(QUALITY_ORDER, s.quality, d);
+          s.graphics = {};
+          a.apply();
+        },
+      },
+      ...(Object.keys(CUSTOM) as CustomKey[]).map((k): MenuItem => {
+        const options = customOptions(k);
+        return {
+          label: CUSTOM[k].label,
+          hint: '個別調整會覆蓋上面的畫質預設',
+          value: () => options[activeOption(k, s.quality, s.graphics) ?? '']?.label ?? '自動',
+          change: (d) => {
+            s.graphics[k] = cycle(Object.keys(options), activeOption(k, s.quality, s.graphics) ?? Object.keys(options)[0], d);
+            a.apply();
+          },
+        };
+      }),
+      toggle(a, '顯示 FPS', () => s.showFps, (v) => (s.showFps = v)),
+    ],
+  };
+}
+
+const COUNTER_LABEL: Record<CounterLevel, string> = { off: '關', low: '低', medium: '中', high: '高' };
+const ESC_LABEL: Record<EscMode, string> = { on: '開', sport: '運動模式', off: '關' };
+const DRIVE_MODES: { label: string; esc: EscMode; counter: CounterLevel }[] = [
+  { label: '新手', esc: 'on', counter: 'high' },
+  { label: '一般', esc: 'on', counter: 'low' },
+  { label: '甩尾', esc: 'sport', counter: 'low' },
+  { label: '擬真', esc: 'off', counter: 'off' },
+];
+
+function carPage(a: GameActions): MenuPage {
+  const s = a.settings;
+  return {
+    title: '車輛',
+    items: [
+      { label: '變速箱', hint: '手排時以升檔、降檔鍵換檔', value: () => (s.transmission === 'auto' ? '自排' : '手排'), change: () => { s.transmission = s.transmission === 'auto' ? 'manual' : 'auto'; a.apply(); } },
+      ...(s.transmission === 'manual' ? [{ label: '離合器', hint: '手動：換檔前要踩住離合器，起步時慢慢放開', value: () => (s.clutch === 'auto' ? '自動' : '手動'), change: () => { s.clutch = s.clutch === 'auto' ? 'manual' : 'auto'; a.apply(); } }] : []),
+      {
+        label: '駕駛模式', hint: '一次設定下面兩項輔助。擬真模式全部關閉。',
+        value: () => DRIVE_MODES.find((m) => m.esc === s.esc && m.counter === s.counter)?.label ?? '自訂',
+        change: (d) => {
+          const i = DRIVE_MODES.findIndex((m) => m.esc === s.esc && m.counter === s.counter);
+          const m = DRIVE_MODES[i < 0 ? 1 : (i + d + DRIVE_MODES.length) % DRIVE_MODES.length];
+          s.esc = m.esc;
+          s.counter = m.counter;
+          a.apply();
+        },
+      },
+      { label: '反打輔助', hint: '車尾滑出時幫忙把前輪留在抓得住地的角度。高：幾乎自動反打', value: () => COUNTER_LABEL[s.counter], change: (d) => { s.counter = cycle(COUNTER_LEVELS, s.counter, d); a.apply(); } },
+      { label: '穩定控制（ESC）', hint: '開：壓住甩尾與空轉。運動模式：允許甩尾，快打轉才介入。關：完全由你控制', value: () => ESC_LABEL[s.esc], change: (d) => { s.esc = cycle(ESC_MODES, s.esc, d); a.apply(); } },
+      toggle(a, '限滑差速器', () => s.lsd, (v) => (s.lsd = v), '讓左右驅動輪一起出力，甩尾與出彎較容易控制'),
+      toggle(a, '尾翼', () => s.spoiler, (v) => (s.spoiler = v)),
+      toggle(a, '排氣噴火', () => s.flames, (v) => (s.flames = v), '高轉收油時偶爾從排氣管噴出火焰'),
+    ],
+  };
+}
+
+function lookPage(a: GameActions): MenuPage {
+  const s = a.settings.input.look;
+  const step = (label: string, key: 'x' | 'y' | 'returnDelay' | 'deadzone', by: number, lo: number, hi: number, show: (v: number) => string, hint: string): MenuItem => ({
+    label,
+    hint,
+    value: () => show(s[key]),
+    change: (d) => {
+      s[key] = clamp(Math.round((s[key] + d * by) * 100) / 100, lo, hi);
+      a.apply();
+    },
+  });
+  return {
+    title: '視角',
+    live: (el) => {
+      const pad = a.input.gamepad.pad;
+      if (!pad) {
+        el.textContent = '未偵測到搖桿。用滑鼠時，按住右鍵拖曳可以轉動視角。';
+        return;
+      }
+      const [x, y] = [pad.axes[2] ?? 0, pad.axes[3] ?? 0];
+      const out = lookCurve(x, y, s.deadzone);
+      el.innerHTML = `<svg viewBox="-55 -55 110 110" aria-hidden="true"><circle r="50"/><circle r="${50 * s.deadzone}" class="dead"/><circle cx="${x * 50}" cy="${y * 50}" r="5" class="dot"/></svg>
+        <p>右類比 ${Math.hypot(x, y).toFixed(2)}<br>轉動 ${Math.hypot(out.x, out.y).toFixed(2)}</p>`;
+    },
+    items: [
+      step('水平靈敏度', 'x', 0.1, 0.3, 2.5, (v) => v.toFixed(1), '左右轉動視角的速度'),
+      step('垂直靈敏度', 'y', 0.1, 0.3, 2.5, (v) => v.toFixed(1), '上下轉動視角的速度'),
+      toggle(a, '垂直反轉', () => s.invertY, (v) => (s.invertY = v), '開：往上推變成往下看'),
+      step('自動回正', 'returnDelay', 0.5, 0, 5, (v) => (v ? `${v.toFixed(1)} 秒後` : '不回正'), '車外視角放開右類比後，多久轉回車子後方'),
+      step('右類比死區', 'deadzone', 0.01, 0, 0.4, (v) => v.toFixed(2), '放開右類比時視角仍會自己轉就調大'),
+      toggle(a, '甩尾時看向彎內', () => s.apex, (v) => (s.apex = v), '車內視角：車尾滑出時，頭會自動看向車子行進的方向'),
+    ],
+  };
+}
+
+function padPage(a: GameActions): MenuPage {
+  const s = a.settings.input;
+  return {
+    title: '搖桿',
+    live: (el) => {
+      const pad = a.input.gamepad.pad;
+      if (!pad) {
+        el.textContent = '未偵測到搖桿。接上後按任一按鈕。';
+        return;
+      }
+      const [x, y] = [pad.axes[0] ?? 0, pad.axes[1] ?? 0];
+      const out = steerCurve(applyDeadzone(x, s.deadzone), s.steerSensitivity);
+      el.innerHTML = `<svg viewBox="-55 -55 110 110" aria-hidden="true"><circle r="50"/><circle r="${50 * s.deadzone}" class="dead"/><circle cx="${x * 50}" cy="${y * 50}" r="5" class="dot"/></svg>
+        <p>原始 ${x.toFixed(2)}<br>轉向 ${out.toFixed(2)}</p>`;
+    },
+    items: [
+      { label: '搖桿死區', hint: '放開搖桿時仍會偏轉就調大', value: () => s.deadzone.toFixed(2), change: (d) => { s.deadzone = clamp(Math.round(s.deadzone * 100 + d * 2) / 100, 0, 0.4); a.apply(); } },
+      { label: '轉向靈敏度', hint: '越高，小幅推動搖桿的反應越大', value: () => s.steerSensitivity.toFixed(1), change: (d) => { s.steerSensitivity = clamp(Math.round(s.steerSensitivity * 10 + d) / 10, 0.5, 1.5); a.apply(); } },
+      toggle(a, '震動', () => s.vibration, (v) => { s.vibration = v; if (v) a.input.haptics.rumble(0.5, 0.5, 250); }),
+      ...ACTIONS.map(([action, label]): MenuItem => ({
+        label,
+        hint: action === 'reset' && s.pad.reset < 0 ? '目前是長按車機鍵。按確認可以指定單獨的按鈕。' : '按確認後，再按新的按鈕。重複時會與原本的動作對調。',
+        value: () => action === 'reset' && s.pad.reset < 0 ? `長按 ${padGlyph(a.input.device === 'ps' ? 'ps' : 'xbox', s.pad.unit)}` : padGlyph(a.input.device === 'ps' ? 'ps' : 'xbox', s.pad[action]),
+        confirm: () => capture(a, 'pad', label, (r) => r.device === 'pad' && bindPad(s.pad, action, r.button)),
+      })),
+      { label: '恢復預設按鈕', confirm: () => { s.pad = defaultPad(); a.apply(); a.menu.refresh(); } },
+    ],
+  };
+}
+
+function keyboardPage(a: GameActions): MenuPage {
+  const s = a.settings.input;
+  return {
+    title: '鍵盤',
+    items: [
+      ...KEYS.map(([action, label]): MenuItem => ({
+        label,
+        hint: '按確認後，再按新的按鍵',
+        value: () => s.keys[action].map(keyGlyph).join(' '),
+        confirm: () => capture(a, 'keyboard', label, (r) => r.device === 'keyboard' && bindKey(s.keys, action, r.code)),
+      })),
+      { label: '恢復預設按鍵', confirm: () => { s.keys = defaultKeys(); a.apply(); a.menu.refresh(); } },
+    ],
+  };
+}
+
+type Captured = NonNullable<Parameters<Parameters<InputManager['capture']>[1]>[0]>;
+
+function capture(a: GameActions, device: 'pad' | 'keyboard', label: string, bind: (r: Captured) => void): void {
+  if (device === 'pad' && !a.input.gamepad.pad) return;
+  a.menu.push(() => ({
+    title: label,
+    body: `<p>請按下新的${device === 'pad' ? '搖桿按鈕' : '按鍵'}…</p><p>按 Esc 取消，6 秒後自動取消。</p>`,
+    items: [],
+  }));
+  a.input.capture(device, (r) => {
+    if (r) {
+      bind(r);
+      a.apply();
+    }
+    a.menu.back();
+  });
+}
+
+function aboutPage(): MenuPage {
+  return {
+    title: '關於',
+    body: `<p>台灣山路是在瀏覽器執行的 3D 駕駛遊戲。武嶺關卡以真實地理資料產生，所有車輛皆為虛構車款。</p>
+      <h3>資料來源</h3>
+      <p>道路與地標位置：© OpenStreetMap contributors（ODbL）</p>
+      <p>地形高程：內政部地政司 20m DTM（政府資料開放授權條款第1版）</p>
+      <p>武嶺即時天氣：<a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Weather data by Open-Meteo.com</a>（CC BY 4.0）</p>
+      <h3>YouTube</h3>
+      <p>車機的影片功能使用 YouTube API 服務，播放影片即表示你同意 <a href="https://www.youtube.com/t/terms" target="_blank" rel="noreferrer">YouTube 服務條款</a>，並適用 <a href="https://policies.google.com/privacy" target="_blank" rel="noreferrer">Google 隱私權政策</a>。第一次播放影片時才會連線到 YouTube。</p>
+      <h3>其他網址</h3>
+      <p>貼上其他網址時，會直接連線到該網站，內容與隱私由該網站負責。</p>`,
+    items: [],
+  };
+}
