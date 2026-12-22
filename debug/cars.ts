@@ -67,7 +67,7 @@ const scenes = (traffic ? (MODEL_LIST as unknown as typeof list) : list).map((ca
   scene.add(ground);
   const id = car as unknown as (typeof MODEL_LIST)[number];
   const model: THREE.Object3D = traffic
-    ? Object.assign(new THREE.Mesh(modelGeometry(id), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.3, color: MODELS[id].paint ?? TRAFFIC_PAINTS[i % TRAFFIC_PAINTS.length] })), { castShadow: true })
+    ? Object.assign(new THREE.Mesh(modelGeometry(id), new THREE.MeshStandardMaterial({ side: q.get('double') === '1' ? THREE.DoubleSide : THREE.FrontSide, vertexColors: true, roughness: 0.45, metalness: 0.3, color: MODELS[id].paint ?? TRAFFIC_PAINTS[i % TRAFFIC_PAINTS.length] })), { castShadow: true })
     : buildCar(car);
   if (traffic) model.scale.setScalar(4.5 / Math.max(4.5, MODELS[id].length));
   else placeWheels(model, car);
