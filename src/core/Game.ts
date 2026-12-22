@@ -8,12 +8,13 @@ import { WeatherService } from '../env/WeatherService';
 import { Headlights } from '../env/Headlights';
 import { neutralInput } from '../input/bindings';
 import { InputManager } from '../input/InputManager';
-import { buildRoadCollision } from '../levels/RoadCollision';
-import { Level, LEVELS, type LevelEntry } from '../levels/Level';
+import { buildGroundCollision, buildRoadCollision } from '../levels/RoadCollision';
+import { Level, LEVELS, loadLevel, type LevelEntry } from '../levels/Level';
 import { ROAD } from '../levels/RoadPath';
 import type { LevelMode } from '../levels/types';
 import { MusicPlayer } from '../media/MusicPlayer';
 import { DebugPanel } from '../ui/DebugPanel';
+import { ScanOverlay } from '../ui/ScanOverlay';
 import { Hud } from '../ui/Hud';
 import type { UnitFrame } from '../ui/headunit/frame';
 import { HeadUnit } from '../ui/headunit/HeadUnit';
@@ -77,6 +78,7 @@ export class Game {
   private readonly hud: Hud;
   private readonly map: MiniMap;
   private readonly debug: DebugPanel;
+  private readonly scan: ScanOverlay;
   private readonly loading = document.createElement('p');
   private readonly fps = document.createElement('p');
   private readonly actions: GameActions;
@@ -121,6 +123,8 @@ export class Game {
     this.hud = new Hud(ui);
     this.map = new MiniMap(ui);
     this.debug = new DebugPanel(ui);
+    this.scan = new ScanOverlay(ui, () => this.session?.level ?? null);
+    this.scan.onJump = (s) => this.jumpTo(s);
     this.menu = new Menu(ui, this.input, (confirm) => this.audio.tick(confirm));
     this.unit = new HeadUnit(ui, {
       input: this.input,
@@ -185,10 +189,18 @@ export class Game {
   async start(probe: boolean): Promise<void> {
     this.scene.add(this.turntable.root);
     await this.loadCar();
-    const id = new URLSearchParams(location.search).get('level');
+    const params = new URLSearchParams(location.search);
+    const id = params.get('level');
     const entry = LEVELS.find((l) => l.id === id) ?? LEVELS[0];
     await this.load(entry, entry.modes[0]);
     this.showTitle();
+    // 掃描報告的「在遊戲中開啟」：?level=<id>&at=<里程公尺>&scan=1
+    const at = params.get('at');
+    if (at !== null) {
+      await this.play(entry, entry.modes[0]);
+      this.jumpTo(Number(at));
+      if (params.get('scan')) void this.scan.open();
+    }
     this.applySettings();
     void this.music.restore();
     if (probe) this.probe = new FpsProbe();
@@ -224,7 +236,7 @@ export class Game {
     this.audio.setMuted(true);
     this.loading.textContent = `載入 ${entry.name}…`;
     this.loading.hidden = false;
-    const def = await entry.load();
+    const def = await loadLevel(entry);
     await new Promise((r) => setTimeout(r, 30)); // 讓載入畫面先畫出來
 
     this.unload();
@@ -235,6 +247,9 @@ export class Game {
     const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
     world.timestep = STEP;
     const barriers = buildRoadCollision(world, level.road);
+    const ground = level.groundGeometries();
+    buildGroundCollision(world, ground);
+    for (const g of ground) g.dispose();
     const car = this.createSim(world);
     world.step(); // 建立射線查詢結構
     const lamps = new Headlights(this.quality, lampPosition(car.car));
@@ -254,6 +269,7 @@ export class Game {
   private unload(): void {
     const s = this.session;
     if (!s) return;
+    this.scan.reset();
     this.scene.remove(s.level.root);
     s.level.clear();
     s.env.dispose();
@@ -676,6 +692,7 @@ export class Game {
       device: this.input.device, input: this.settings.input, manual: this.settings.transmission === 'manual',
       altitude, place: km, hour: env.hour, lights: this.lights, song: this.unit.nowPlaying, cockpit: this.chase.cockpit,
     });
+    this.scan.update(cam, innerWidth, innerHeight);
     this.debug.update(dt, this.input, this.renderer, car, this.quality.label + (Object.keys(this.settings.graphics).length ? '（自訂）' : ''));
     this.renderer.timing = this.debug.visible;
     this.map.visible = this.debug.visible;
@@ -747,6 +764,16 @@ export class Game {
 
   private restart(): void {
     this.roadIndex = START_INDEX;
+    this.finished = false;
+    this.resetCar();
+  }
+
+  /** 把車移到道路里程 s（公尺）前一點的位置 */
+  private jumpTo(s: number): void {
+    const road = this.session?.level.road;
+    if (!road || !Number.isFinite(s)) return;
+    const per = road.length / road.segments;
+    this.roadIndex = Math.max(START_INDEX, Math.min(road.segments - START_INDEX - 2, Math.round((s - 25) / per)));
     this.finished = false;
     this.resetCar();
   }

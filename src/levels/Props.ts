@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { END_MARGIN } from './RoadCollision';
 import { ROAD, type RoadPath } from './RoadPath';
-import type { RoadProp } from './roadside';
+import type { Corridor } from './Corridor';
+import type { EdgePlan, RoadProp, Side } from './roadside';
 
 type Draw = (c: CanvasRenderingContext2D, w: number, h: number) => void;
 
@@ -14,7 +15,7 @@ const orange = () => new THREE.MeshStandardMaterial({ color: 0xf26a0c, roughness
 const mirror = () => new THREE.MeshStandardMaterial({ color: 0xf2f6f8, metalness: 1, roughness: 0.04, envMapIntensity: 1.4 });
 
 /** 把 planProps 的結果變成模型。 */
-export function buildProps(road: RoadPath, props: RoadProp[]): THREE.Group {
+export function buildProps(road: RoadPath, props: RoadProp[], ground: PropGround = {}): THREE.Group {
   const group = new THREE.Group();
   const cache = new Map<string, THREE.Group>();
 
@@ -23,14 +24,9 @@ export function buildProps(road: RoadPath, props: RoadProp[]): THREE.Group {
     const model = cache.get(key) ?? build(p);
     cache.set(key, model);
     const o = model.clone();
-    const s = road.at(p.index);
-    // 模型正面為 +Z，要朝向來車
-    const yaw = Math.atan2(s.fx, s.fz) + (p.facing === 1 ? Math.PI : 0);
-    const off = ROAD.rail + (p.kind === 'summit' ? 2.6 : 0.95);
-    o.position.set(...road.point(p.index, p.side * off));
-    if (p.kind === 'mirror') o.rotation.y = Math.atan2(-s.rx * p.side, -s.rz * p.side); // 面向彎道內側
-    else if (p.kind === 'summit') o.rotation.y = yaw + p.side * p.facing * -0.5;
-    else o.rotation.y = yaw + p.side * p.facing * -0.08;
+    const at = propPlacement(road, p, ground);
+    o.position.set(...at.position);
+    o.rotation.y = at.yaw;
     group.add(o);
   }
 
@@ -41,6 +37,35 @@ export function buildProps(road: RoadPath, props: RoadProp[]): THREE.Group {
   });
   return group;
 }
+
+/** 路邊設施的位置與朝向（底部中心）。畫面與關卡掃描共用。 */
+export function propPlacement(road: RoadPath, p: RoadProp, { edges, corridor, fixes }: PropGround = {}): { position: [number, number, number]; yaw: number } {
+  const s = road.at(p.index);
+  // 山側有駁坎時立在駁坎前的路肩上，否則立在護欄外、重新取樣整地後的地面
+  const wall = edges?.[p.side].kinds[p.index] === 'wall' && p.kind !== 'summit';
+  // 模型正面為 +Z，要朝向來車
+  const face = Math.atan2(s.fx, s.fz) + (p.facing === 1 ? Math.PI : 0);
+  const off = wall ? ROAD.rail - 0.22 : ROAD.rail + (p.kind === 'summit' ? 2.6 : 0.95);
+  const yaw =
+    p.kind === 'mirror' ? Math.atan2(-s.rx * p.side, -s.rz * p.side) // 面向彎道內側
+    : p.kind === 'summit' ? face + p.side * p.facing * -0.5
+    : face + p.side * p.facing * -0.08;
+  const position = road.point(p.index, p.side * off, wall ? 0.014 : 0);
+  if (!wall && corridor) position[1] = corridor.height(position[0], position[2]);
+  position[1] += fixes?.[propKey(p)] ?? 0;
+  return { position, yaw };
+}
+
+/** 放置路邊設施時參考的路邊規劃與整地高度 */
+export interface PropGround {
+  edges?: Record<Side, EdgePlan>;
+  corridor?: Corridor | null;
+  /** 掃描修正的高度（propKey → 公尺） */
+  fixes?: Record<string, number>;
+}
+
+/** 掃描修正用的鍵 */
+export const propKey = (p: RoadProp) => `${p.kind}:${p.index}:${p.side}`;
 
 function build(p: RoadProp): THREE.Group {
   switch (p.kind) {

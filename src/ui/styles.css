@@ -352,3 +352,18 @@ kbd {
 .menu.compact .menu-hint { min-height: 1.6em; margin-top: 8px; font-size: 13px; }
 .bare > * { visibility: hidden; }
 .menu-body a { color: var(--amber); }
+
+/* F4 關卡掃描 */
+.scan-panel {
+  position: absolute; top: 12px; right: 12px; width: 340px; max-height: 70vh; overflow: auto;
+  background: rgba(12, 16, 20, 0.86); color: #e8eef2; font-size: 13px; padding: 10px 12px; border-radius: 8px; z-index: 20;
+}
+.scan-panel .muted { color: #9aa7af; margin: 4px 0 8px; font-size: 12px; }
+.scan-panel .red { color: #ff6b5e; } .scan-panel .yellow { color: #ffc940; }
+.scan-panel .row { padding: 4px 2px; border-top: 1px solid #ffffff18; cursor: pointer; }
+.scan-panel .row:hover { background: #ffffff14; }
+.scan-panel .row small { display: block; color: #9aa7af; margin-left: 16px; }
+.scan-panel i, .scan-marks i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
+.scan-marks { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 19; }
+.scan-marks i { position: absolute; left: -8px; top: -8px; width: 16px; height: 16px; border: 2px solid #fff; box-shadow: 0 0 6px #000; }
+i.red { background: #e8402f; } i.yellow { background: #f0b400; }

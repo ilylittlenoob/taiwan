@@ -30,6 +30,9 @@ const RAIL_PROFILE: [number, number][] = [
   [0.07, 0.78],
 ];
 
+/** 路面的幾何：每個取樣點三個頂點（左緣、中心、右緣） */
+export const roadSurface = (road: RoadPath) => ribbon(road, (i) => [-ROAD.edge, 0, ROAD.edge].map((o) => road.point(i, o)));
+
 /** 路面、標線，以及依 edges 配置的護欄與駁坎。 */
 export function buildRoadMesh(
   road: RoadPath,
@@ -57,7 +60,7 @@ export function buildRoadMesh(
     grainTex.repeat.set(0.5, 0.5);
     asphalt = weathered(new THREE.MeshStandardMaterial({ color: 0x55565a, map: grainTex, bumpMap: grainTex, bumpScale: 0.6, roughness: 0.88 }), 'road');
   }
-  const surface = ribbon(road, (i) => [-ROAD.edge, 0, ROAD.edge].map((o) => road.point(i, o)));
+  const surface = roadSurface(road);
   const frost = new Float32Array(surface.attributes.position.count);
   for (let i = 0; i < frost.length; i++) frost[i] = ice[road.wrap(Math.floor(i / 3))];
   surface.setAttribute('ice', new THREE.BufferAttribute(frost, 1));
@@ -96,8 +99,38 @@ export function buildRoadMesh(
   if (rockMap) stone.userData.textures = [rockMap];
   const gutter = new THREE.MeshStandardMaterial({ map: gutterTexture(), roughness: 1, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
 
-  const posts: THREE.Matrix4[] = [];
-  const reflectors: THREE.Matrix4[] = [];
+  const parts = edgeGeometries(road, edges, ditch);
+  for (const g of parts.gutters) add(g, gutter);
+  for (const g of parts.walls) add(g, stone, true);
+  for (const g of parts.concrete) add(g, stone, true);
+  for (const g of parts.rails) add(g, steel, true);
+  const { posts, reflectors } = parts;
+  group.add(
+    instanced(new THREE.BoxGeometry(0.12, 1.2, 0.1), steel, posts),
+    instanced(
+      new THREE.BoxGeometry(0.08, 0.12, 0.03),
+      new THREE.MeshStandardMaterial({ color: 0xff7a10, emissive: 0xff5a00, emissiveIntensity: 0.6 }),
+      reflectors,
+    ),
+  );
+  return group;
+}
+
+export interface EdgeGeometries {
+  /** 駁坎（山側石牆）、水泥護欄、排水溝、鋼板護欄 */
+  walls: THREE.BufferGeometry[];
+  concrete: THREE.BufferGeometry[];
+  gutters: THREE.BufferGeometry[];
+  rails: THREE.BufferGeometry[];
+  /** 護欄支柱與反光片的位置（支柱高 1.2 m，中心在路面上 0.2 m） */
+  posts: THREE.Matrix4[];
+  reflectors: THREE.Matrix4[];
+}
+
+/** 路邊設施的幾何（不含材質）。畫面與關卡掃描共用。 */
+export function edgeGeometries(road: RoadPath, edges: Record<Side, EdgePlan>, ditch: boolean): EdgeGeometries {
+  const out: EdgeGeometries = { walls: [], concrete: [], gutters: [], rails: [], posts: [], reflectors: [] };
+  const { posts, reflectors } = out;
   for (const side of [-1, 1] as Side[]) {
     const ordered = (pts: Vec3[]) => (side > 0 ? pts : pts.reverse());
     for (const run of runs(edges[side].kinds)) {
@@ -108,8 +141,8 @@ export function buildRoadMesh(
         const h = (i: number) => Math.max(0.12, edges[side].wall[i]);
         // 山側的排水溝
         if (ditch)
-          add(ribbon(road, (i) => ordered([road.point(i, side * (ROAD.rail - 0.62), 0.014), road.point(i, side * (ROAD.rail - 0.08), 0.014)]), run.from, to), gutter);
-        add(
+          out.gutters.push(ribbon(road, (i) => ordered([road.point(i, side * (ROAD.rail - 0.62), 0.014), road.point(i, side * (ROAD.rail - 0.08), 0.014)]), run.from, to));
+        out.walls.push(
           ribbon(
             road,
             (i) =>
@@ -121,20 +154,14 @@ export function buildRoadMesh(
             run.from,
             to,
           ),
-          stone,
-          true,
         );
         continue;
       }
       if (run.kind === 'concrete') {
-        add(ribbon(road, (i) => ordered(CONCRETE_PROFILE.map(([d, y]) => road.point(i, side * (ROAD.rail + d), y))), run.from, to), stone, true);
+        out.concrete.push(ribbon(road, (i) => ordered(CONCRETE_PROFILE.map(([d, y]) => road.point(i, side * (ROAD.rail + d), y))), run.from, to));
         continue;
       }
-      add(
-        ribbon(road, (i) => RAIL_PROFILE.map(([d, h]) => road.point(i, side * (ROAD.rail + d), h)), run.from, to),
-        steel,
-        true,
-      );
+      out.rails.push(ribbon(road, (i) => RAIL_PROFILE.map(([d, h]) => road.point(i, side * (ROAD.rail + d), h)), run.from, to));
       for (let i = run.from; i <= run.to; i += 2) {
         const p = road.at(i);
         const at = (off: number, lift: number) =>
@@ -146,15 +173,7 @@ export function buildRoadMesh(
       }
     }
   }
-  group.add(
-    instanced(new THREE.BoxGeometry(0.12, 1.2, 0.1), steel, posts),
-    instanced(
-      new THREE.BoxGeometry(0.08, 0.12, 0.03),
-      new THREE.MeshStandardMaterial({ color: 0xff7a10, emissive: 0xff5a00, emissiveIntensity: 0.6 }),
-      reflectors,
-    ),
-  );
-  return group;
+  return out;
 }
 
 /** 貼在路面上的痕跡：依里程與橫向位置鋪出的小塊面，合併成一個網格 */
@@ -244,22 +263,26 @@ function buildLitter(road: RoadPath): THREE.InstancedMesh[] {
 }
 
 /** 沒有地形的關卡：平地，加上往下斜到地面的路堤。 */
+/** 沒有地形的關卡：路堤兩側的坡面（不含材質）。地面是 y = 0 的平面。 */
+export function embankmentGeometries(road: RoadPath): THREE.BufferGeometry[] {
+  return ([-1, 1] as Side[]).map((side) =>
+    ribbon(road, (i) => {
+      const top = road.point(i, side * ROAD.edge, -0.02);
+      const p = road.at(i);
+      const run = (top[1] + 0.4) * 1.1; // 髮夾彎內側空間有限，坡面不能太寬
+      const bottom: Vec3 = [top[0] + p.rx * side * run, -0.4, top[2] + p.rz * side * run];
+      return side > 0 ? [top, bottom] : [bottom, top];
+    }),
+  );
+}
+
 export function buildFlatGround(road: RoadPath): THREE.Group {
   const group = new THREE.Group();
   const dirtTex = grain(200, 70, 21);
   dirtTex.repeat.set(0.25, 0.25);
   const slope = weathered(new THREE.MeshStandardMaterial({ color: 0x5d6b3a, map: dirtTex, roughness: 1 }), 'ground');
-  for (const side of [-1, 1]) {
-    const mesh = new THREE.Mesh(
-      ribbon(road, (i) => {
-        const top = road.point(i, side * ROAD.edge, -0.02);
-        const p = road.at(i);
-        const run = (top[1] + 0.4) * 1.1; // 髮夾彎內側空間有限，坡面不能太寬
-        const bottom: Vec3 = [top[0] + p.rx * side * run, -0.4, top[2] + p.rz * side * run];
-        return side > 0 ? [top, bottom] : [bottom, top];
-      }),
-      slope,
-    );
+  for (const g of embankmentGeometries(road)) {
+    const mesh = new THREE.Mesh(g, slope);
     mesh.receiveShadow = mesh.castShadow = true;
     group.add(mesh);
   }

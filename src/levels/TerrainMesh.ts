@@ -3,10 +3,9 @@ import { fbm, lerp, smoothstep } from '../core/math';
 import type { Quality } from '../core/quality';
 import { weathered } from '../env/atmosphere';
 import { rockDetail, soilDetail } from './surfaceTextures';
-import { grain, ribbon, type Vec3 } from './geometry';
-import { ROAD, type RoadPath } from './RoadPath';
-import type { EdgePlan, Side } from './roadside';
-import { VERGE_OUTER, type TerrainField } from './TerrainField';
+import { grain, ribbon } from './geometry';
+import type { Side } from './roadside';
+import type { Corridor } from './Corridor';
 import type { LevelDefinition } from './types';
 
 const TILE = 160;
@@ -15,25 +14,48 @@ const TILE = 160;
  * 高山地形：近景依離路距離分級的網格、遠景粗網格，以及貼著路緣的坡面。
  * 鏡頭永遠在路上，所以用「離路多遠」決定解析度就等於依鏡頭距離分級。
  */
-export function buildTerrain(def: LevelDefinition, road: RoadPath, field: TerrainField, edges: Record<Side, EdgePlan>, q: Quality): THREE.Group {
+export function buildTerrain(def: LevelDefinition, corridor: Corridor, q: Quality): THREE.Group {
   const group = new THREE.Group();
-  const cfg = def.terrain!;
-  let mat: THREE.Material;
-  if (q.terrainDetail) {
-    const textures = { soil: soilDetail(), rock: rockDetail() };
-    mat = weathered(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }), 'ground', { ground: textures });
-    mat.userData.textures = Object.values(textures);
-  } else mat = weathered(new THREE.MeshStandardMaterial({ vertexColors: true, map: grain(205, 90, 33), roughness: 1 }), 'ground');
+  const textures = q.terrainDetail ? { soil: soilDetail(), rock: rockDetail() } : null;
+  const map = textures ? null : grain(205, 90, 33);
+  // 路緣坡面和底下的地形網格在外緣重疊，坡面往前推一點才不會閃爍
+  const make = (front: boolean) => {
+    const offset = front ? { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 } : {};
+    if (!textures) return weathered(new THREE.MeshStandardMaterial({ vertexColors: true, map, roughness: 1, ...offset }), 'ground');
+    const m = weathered(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, ...offset }), 'ground', { ground: textures });
+    m.userData.textures = Object.values(textures);
+    return m;
+  };
+  const mat = make(false);
+  const verge = make(true);
   const base = def.baseAltitude ?? 0;
-
-  const add = (g: THREE.BufferGeometry, cast: boolean) => {
-    paint(g, base);
-    const m = new THREE.Mesh(g, mat);
+  for (const part of terrainGeometries(def, corridor, q)) {
+    paint(part.geometry, base);
+    const m = new THREE.Mesh(part.geometry, part.tag === 'verge' ? verge : mat);
     m.receiveShadow = true;
-    m.castShadow = cast;
+    m.castShadow = part.cast;
     m.userData.timer = '地形';
     group.add(m);
-  };
+  }
+  return group;
+}
+
+export interface TerrainPart {
+  geometry: THREE.BufferGeometry;
+  cast: boolean;
+  /** tile：近景網格；far：遠景；verge：路緣坡面 */
+  tag: 'tile' | 'far' | 'verge';
+  /** 近景網格的範圍 [x0, z0, 邊長] 與格數，掃描接縫用 */
+  box?: [number, number, number];
+  segments?: number;
+}
+
+/** 地形的幾何（不含材質）。畫面與關卡掃描共用，掃描到的就是畫面上的。 */
+export function terrainGeometries(def: LevelDefinition, corridor: Corridor, q: Pick<Quality, 'viewDistance' | 'terrainCell' | 'shadowFar'>): TerrainPart[] {
+  const cfg = def.terrain!;
+  const { road, field } = corridor;
+  const parts: TerrainPart[] = [];
+  const add = (geometry: THREE.BufferGeometry, cast: boolean, tag: TerrainPart['tag'], extra: Partial<TerrainPart> = {}) => parts.push({ geometry, cast, tag, ...extra });
 
   const xs = road.samples.map((p) => p.x);
   const zs = road.samples.map((p) => p.z);
@@ -48,17 +70,25 @@ export function buildTerrain(def: LevelDefinition, road: RoadPath, field: Terrai
   // 每塊到道路的距離：由稀疏的道路點估計
   const sparse = road.samples.filter((_, i) => i % 12 === 0);
   const toRoad = (x: number, z: number) => Math.sqrt(sparse.reduce((m, p) => Math.min(m, (p.x - x) ** 2 + (p.z - z) ** 2), Infinity));
-  const tiles = new Set<string>();
+  // 格數都取 48 的因數，相鄰兩塊的邊才能對齊（細的一邊貼著粗的一邊內插）
+  const plan = new Map<string, { i: number; j: number; d: number; n: number }>();
   for (let j = 0; j < nz; j++)
     for (let i = 0; i < nx; i++) {
       const cx = x0 + (i + 0.5) * TILE;
       const cz = z0 + (j + 0.5) * TILE;
       const d = Math.max(0, toRoad(cx, cz) - TILE * 0.71);
       if (d > reach) continue;
-      const segments = d < 40 ? 40 : Math.round((d < 300 ? 16 : 8) / q.terrainCell);
-      tiles.add(`${i},${j}`);
-      add(tile(cx - TILE / 2, cz - TILE / 2, segments, (x, z) => (d < 40 ? field.meshHeight(x, z) : field.sample(x, z).height)), d < 500);
+      plan.set(`${i},${j}`, { i, j, d, n: d < 40 ? 48 : snapSegments((d < 300 ? 16 : 8) / q.terrainCell) });
     }
+  const tiles = new Set(plan.keys());
+  for (const t of plan.values()) {
+    const cx = x0 + (t.i + 0.5) * TILE;
+    const cz = z0 + (t.j + 0.5) * TILE;
+    // 下、右、上、左四邊相鄰塊的格數
+    const sides = [[0, -1], [1, 0], [0, 1], [-1, 0]].map(([di, dj]) => Math.min(t.n, plan.get(`${t.i + di},${t.j + dj}`)?.n ?? t.n));
+    const height = (x: number, z: number) => (t.d < 40 ? corridor.meshHeight(x, z) : field.sample(x, z).height);
+    add(tile(cx - TILE / 2, cz - TILE / 2, t.n, height, sides), t.d < 500, 'tile', { box: [cx - TILE / 2, cz - TILE / 2, TILE], segments: t.n });
+  }
 
   // 遠景：近景涵蓋的格子往下沉，交界處略低以免兩層互相穿插
   const covered = (x: number, z: number, pad: number) => {
@@ -74,35 +104,32 @@ export function buildTerrain(def: LevelDefinition, road: RoadPath, field: Terrai
   add(
     patch(mx - half, mz - half, Math.ceil((half * 2) / cell), cell, (x, z) => cfg.far.height(x, z) - (covered(x, z, cell) ? 70 : covered(x, z, 0) ? 10 : 0)),
     q.shadowFar > 500,
+    'far',
   );
 
-  // 路緣坡面：從駁坎頂或護欄外緣接到自然地表
-  for (const side of [-1, 1] as Side[])
-    add(
-      ribbon(road, (i) => {
-        const pts = vergeSection(road, field, edges, side, i);
-        return side > 0 ? pts : pts.reverse();
-      }),
-      true,
-    );
-  return group;
+  for (const g of vergeGeometries(corridor)) add(g, true, 'verge');
+  return parts;
 }
 
-/** 路緣坡面的斷面，由內而外；離中心線 5.58、7.6、10.5、13.8、16 m */
-export function vergeSection(road: RoadPath, field: TerrainField, edges: Record<Side, EdgePlan>, side: Side, i: number): Vec3[] {
-  const edge = road.point(i, side * (ROAD.edge - 0.02), edges[side].wall[i] - 0.03);
-  const natural = (off: number, blend: number, lift: number): Vec3 => {
-    const [x, , z] = road.point(i, side * off);
-    return [x, lerp(edge[1], field.sample(x, z).height, blend) + lift, z];
-  };
-  return [edge, natural(7.6, 0.75, 0.1), natural(10.5, 1, 0.16), natural(13.8, 1, 0.12), natural(VERGE_OUTER, 1, -0.5)];
+/** 路緣坡面：從駁坎頂或路肩接到整地後的地表，兩側各一條。物理碰撞也用同一份。 */
+export function vergeGeometries(corridor: Corridor): THREE.BufferGeometry[] {
+  return ([-1, 1] as Side[]).map((side) =>
+    ribbon(corridor.road, (i) => {
+      const pts = corridor.section(side, i);
+      return side > 0 ? pts : pts.reverse();
+    }),
+  );
 }
+
+/** 取 48 的因數，相鄰塊才對得齊 */
+const snapSegments = (n: number) => [16, 8, 4].reduce((best, v) => (Math.abs(v - n) < Math.abs(best - n) ? v : best), 16);
 
 /** 正方形網格。法線用外擴一圈的高度計算，相鄰兩塊的光影才會連續。 */
-function patch(x0: number, z0: number, n: number, cell: number, height: (x: number, z: number) => number, skirt = 0): THREE.BufferGeometry {
+function patch(x0: number, z0: number, n: number, cell: number, height: (x: number, z: number) => number, skirt = 0, sides?: number[]): THREE.BufferGeometry {
   const w = n + 3;
   const h = new Float32Array(w * w);
   for (let j = 0; j < w; j++) for (let i = 0; i < w; i++) h[j * w + i] = height(x0 + (i - 1) * cell, z0 + (j - 1) * cell);
+  if (sides) stitch(h, w, n, sides);
   const side = n + 1;
   const count = side * side + (skirt ? side * 4 : 0);
   const pos = new Float32Array(count * 3);
@@ -144,7 +171,27 @@ function patch(x0: number, z0: number, n: number, cell: number, height: (x: numb
   return g;
 }
 
-const tile = (x0: number, z0: number, n: number, height: (x: number, z: number) => number) => patch(x0, z0, n, TILE / n, height, 10);
+const tile = (x0: number, z0: number, n: number, height: (x: number, z: number) => number, sides?: number[]) => patch(x0, z0, n, TILE / n, height, 10, sides);
+
+/**
+ * 相鄰塊比較粗時，把這一邊的頂點改成粗網格邊上的內插值，兩塊的邊就完全重合，不會有裂縫或高低差。
+ * sides：下（z0）、右、上、左相鄰塊的格數。
+ */
+function stitch(h: Float32Array, w: number, n: number, sides: number[]): void {
+  const at = (i: number, j: number) => (j + 1) * w + i + 1;
+  const edges: ((k: number) => number)[] = [(k) => at(k, 0), (k) => at(n, k), (k) => at(k, n), (k) => at(0, k)];
+  sides.forEach((m, e) => {
+    if (m >= n) return;
+    const step = n / m;
+    const idx = edges[e];
+    for (let k = 0; k <= n; k++) {
+      const a = Math.floor(k / step) * step;
+      if (a === k) continue;
+      const t = (k - a) / step;
+      h[idx(k)] = lerp(h[idx(a)], h[idx(a + step)], t);
+    }
+  });
+}
 
 /** 森林線：約 3000 m 以下是冷杉林，以上是箭竹草原 */
 export const forestAt = (altitude: number, x: number, z: number) => smoothstep(3035, 2940, altitude + (fbm(x * 0.006 + 4, z * 0.006, 3) - 0.5) * 220);

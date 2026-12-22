@@ -1,16 +1,17 @@
 import { enclosure, streams } from './acoustics';
-import { Group, InstancedMesh, Mesh, Vector3, type Material, type Texture, type WebGLRenderer } from 'three';
+import { Group, InstancedMesh, Mesh, Vector3, type BufferGeometry, type Material, type Texture, type WebGLRenderer } from 'three';
 import { CameraBlock } from './CameraBlock';
+import { Corridor } from './Corridor';
 import { cheapen } from '../core/cheapen';
 import type { Quality } from '../core/quality';
 import { GrassBlades } from './GrassBlades';
 import { buildLandmarks, type Landmarks } from './Landmarks';
 import { buildProps } from './Props';
-import { buildFlatGround, buildRoadMesh } from './RoadMesh';
+import { buildFlatGround, buildRoadMesh, embankmentGeometries } from './RoadMesh';
 import { RoadPath } from './RoadPath';
 import { planEdges, planProps, type EdgePlan, type Side } from './roadside';
 import { shadedIce, TerrainField } from './TerrainField';
-import { buildTerrain } from './TerrainMesh';
+import { buildTerrain, vergeGeometries } from './TerrainMesh';
 import { TEST_LEVEL } from './testTrack';
 import { buildTunnels } from './Tunnel';
 import type { LevelDefinition, LevelMode } from './types';
@@ -23,6 +24,18 @@ export interface LevelEntry {
   description: string;
   modes: LevelMode[];
   load(): Promise<LevelDefinition>;
+}
+
+/** 讀取關卡定義，並套用掃描工具產生的修正（沒有修正檔就略過） */
+export async function loadLevel(entry: LevelEntry): Promise<LevelDefinition> {
+  const def = await entry.load();
+  try {
+    const res = await fetch(`${import.meta.env.BASE_URL}levels/${entry.id}/fixes.json`);
+    if (res.ok && res.headers.get('content-type')?.includes('json')) def.fixes = (await res.json()) as LevelDefinition['fixes'];
+  } catch {
+    // 沒有修正檔
+  }
+  return def;
 }
 
 export const LEVELS: LevelEntry[] = [
@@ -51,6 +64,8 @@ export class Level {
   readonly echo: Float32Array;
   readonly streams: [number, number, number][];
   readonly edges: Record<Side, EdgePlan>;
+  /** 道路廊帶的整地高度；沒有地形的關卡為 null */
+  readonly corridor: Corridor | null;
   /** 追尾鏡頭的遮擋判斷 */
   readonly block: CameraBlock;
   readonly root = new Group();
@@ -65,26 +80,32 @@ export class Level {
     this.terrain = def.macro ? new TerrainField(this.road, def) : null;
     const side = (s: Side) => planEdges(this.road, this.terrain, s, def.highway);
     this.edges = { [-1]: side(-1), 1: side(1) } as Record<Side, EdgePlan>;
-    this.block = new CameraBlock(this.road, this.terrain, this.edges, def.tunnels);
+    this.corridor = this.terrain ? new Corridor(this.road, this.terrain, this.edges, def.fixes) : null;
+    this.block = new CameraBlock(this.road, this.corridor, this.edges, def.tunnels);
     this.ice = shadedIce(this.road, this.terrain);
     this.echo = enclosure(this.road, this.terrain);
     this.streams = streams(this.road, this.terrain);
   }
 
+  /** 路面以外、車子碰得到的地面（路緣坡面或路堤），和畫面上的網格相同 */
+  groundGeometries(): BufferGeometry[] {
+    return this.corridor ? vergeGeometries(this.corridor) : embankmentGeometries(this.road);
+  }
+
   build(q: Quality, gl: WebGLRenderer): void {
     this.clear();
-    const { road, terrain, def, ice, root, edges } = this;
+    const { road, terrain, corridor, def, ice, root, edges } = this;
     root.add(
       buildRoadMesh(road, edges, ice, !!def.highway, q),
-      terrain ? buildTerrain(def, road, terrain, edges, q) : buildFlatGround(road),
-      buildProps(road, planProps(road, def, { edges, ice })),
+      corridor ? buildTerrain(def, corridor, q) : buildFlatGround(road),
+      buildProps(road, planProps(road, def, { edges, ice }), { edges, corridor, fixes: def.fixes?.props }),
     );
     if (def.tunnels) root.add(buildTunnels(road, def.tunnels));
     if (terrain) {
       const plants = buildVegetation(def, road, terrain, q, gl);
       this.release = plants.dispose;
       root.add(plants.root);
-      if (q.blades) root.add((this.blades = new GrassBlades(road, terrain, edges, def.baseAltitude ?? 0, q.blades)).root);
+      if (q.blades) root.add((this.blades = new GrassBlades(road, terrain, corridor!, def.baseAltitude ?? 0, q.blades)).root);
       this.landmarks = buildLandmarks(def, road, q);
       root.add(this.landmarks.root);
     }

@@ -3,12 +3,15 @@ import { fbm, lerp, rng, smoothstep } from '../core/math';
 import { weathered } from '../env/atmosphere';
 import type { Vec3 } from './geometry';
 import type { RoadPath } from './RoadPath';
-import type { EdgePlan, Side } from './roadside';
+import type { Corridor } from './Corridor';
+import type { Side } from './roadside';
 import type { TerrainField } from './TerrainField';
-import { forestAt, vergeSection } from './TerrainMesh';
+import { forestAt } from './TerrainMesh';
 
 /** 每格沿路 8 個取樣點（16 m） */
 const CELL = 8;
+/** 草叢取高度的斷面位置（離中心線） */
+const OFFSETS = [5.58, 7.6, 10.5, 13.8, 16];
 const RANGE = 48;
 /** 每平方公尺的草葉數 */
 const DENSITY = 135;
@@ -33,9 +36,9 @@ export class GrassBlades {
   private readonly blade: THREE.BufferGeometry;
 
   constructor(
-    private readonly road: RoadPath,
+    road: RoadPath,
     private readonly field: TerrainField,
-    private readonly edges: Record<Side, EdgePlan>,
+    private readonly corridor: Corridor,
     private readonly base: number,
     private readonly density: number,
   ) {
@@ -70,10 +73,10 @@ export class GrassBlades {
   }
 
   private grow(c: Cell): THREE.Mesh {
-    const { road, field } = this;
+    const { field } = this;
     const r = rng(c.start * 2 + (c.side > 0 ? 1 : 0) + 77);
     const rows = Array.from({ length: CELL + 1 }, (_, i) => {
-      const section = vergeSection(road, field, this.edges, c.side, c.start + i);
+      const section = OFFSETS.map((o) => this.corridor.at(c.side, c.start + i, o));
       // 每個頂點的草叢疏密
       const cover = section.map(([x, y, z], k) => {
         const [a, b] = [section[Math.max(0, k - 1)], section[Math.min(section.length - 1, k + 1)]];
@@ -83,7 +86,7 @@ export class GrassBlades {
       });
       return { section, cover };
     });
-    const offsets = [5.58, 7.6, 10.5, 13.8, 16];
+    const offsets = OFFSETS;
     const want = Math.round((TO - FROM) * CELL * 2 * DENSITY * this.density);
     const base = new Float32Array(want * 4);
     const shape = new Float32Array(want * 4);

@@ -1,7 +1,7 @@
 import { clamp, lerp } from '../core/math';
 import { ROAD, type RoadPath } from './RoadPath';
 import type { EdgePlan, Side } from './roadside';
-import type { TerrainField } from './TerrainField';
+import type { Corridor } from './Corridor';
 import { TUNNEL, tunnelRoof } from './tunnelShape';
 
 interface Point {
@@ -22,7 +22,7 @@ const RAIL_TOP = { rail: 0.86, concrete: 0.88 };
 export class CameraBlock {
   constructor(
     private readonly road: RoadPath,
-    private readonly terrain: TerrainField | null,
+    private readonly corridor: Corridor | null,
     private readonly edges: Record<Side, EdgePlan>,
     private readonly tunnels: [number, number][] = [],
   ) {}
@@ -86,9 +86,8 @@ export class CameraBlock {
     if (out < ROAD.rail - 0.05) return surface;
     const wall = this.edges[side].wall[index];
     const top = surface + wall;
-    if (!this.terrain) return out < ROAD.edge ? top : -Infinity;
-    const blend = out < 7.6 ? clamp((out - ROAD.edge) / (7.6 - ROAD.edge), 0, 1) * 0.75 : Math.min(1, lerp(0.75, 1, (out - 7.6) / 2.9));
-    // 與 vergeSection 相同：駁坎頂端漸漸接到自然坡面
-    return lerp(top, this.terrain.sample(p.x, p.z).height + 0.16, blend);
+    if (out < ROAD.edge) return top;
+    // 與畫面上的路緣坡面相同：整地後的地表
+    return this.corridor ? this.corridor.height(p.x, p.z) : -Infinity;
   }
 }

@@ -1,0 +1,122 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { Level, LEVELS, loadLevel, type LevelEntry } from '../Level';
+import type { LevelFixes } from '../types';
+import { driveTest, type DriveRun } from './drive';
+import { diffIssues, kmLabel, reportHtml, type ScanReport } from './report';
+import { debug, ISSUE_NAMES, scanLevel, type Issue } from './scan';
+
+/** npm run scan 的進入點（Node）。用法見 tools/scan.mjs。 */
+
+/** 讓關卡載入程式在 Node 讀 public/ 底下的檔案 */
+function localFetch(): void {
+  globalThis.fetch = (async (input: string | URL) => {
+    const url = String(input).replace(/^\.?\//, '');
+    const file = path.join('public', url);
+    if (!fs.existsSync(file)) return new Response(null, { status: 404 });
+    const type = file.endsWith('.json') ? 'application/json' : 'application/octet-stream';
+    return new Response(fs.readFileSync(file), { headers: { 'content-type': type } });
+  }) as typeof fetch;
+}
+
+async function scanEntry(entry: LevelEntry, drive: boolean): Promise<ScanReport> {
+  const def = await loadLevel(entry);
+  const level = new Level(def);
+  const result = scanLevel(def, { road: level.road, terrain: level.terrain, edges: level.edges, corridor: level.corridor });
+  const drives: DriveRun[] = [];
+  if (drive) {
+    for (const [speed, strict] of [[40, true], [80, false]] as const) {
+      const t0 = performance.now();
+      const { run, issues } = await driveTest(level, speed, strict);
+      drives.push(run);
+      result.issues.push(...issues);
+      console.log(`  自動駕駛 ${speed} km/h：${(run.distance / 1000).toFixed(2)} km，模擬 ${run.time.toFixed(0)} 秒（實際 ${((performance.now() - t0) / 1000).toFixed(1)} 秒），問題 ${issues.length}`);
+    }
+    result.issues.sort((a, b) => a.s - b.s);
+  }
+  return { ...result, date: new Date().toLocaleString('zh-TW', { hour12: false }), drives, diff: null };
+}
+
+/** --fix：地形穿出路面的路段加深切削、浮空或埋入的設施移到地面上，寫進 public/levels/<id>/fixes.json */
+function applyFixes(id: string, issues: Issue[]): number {
+  const file = path.join('public', 'levels', id, 'fixes.json');
+  const fixes: LevelFixes = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : { cuts: [], props: {} };
+  let n = 0;
+  for (const i of issues) {
+    if (i.severity !== 'red') continue;
+    if (i.type === 'terrain') {
+      fixes.cuts.push({ s: Math.round(i.s + i.length / 2), length: Math.round(i.length + 4) });
+      n++;
+    } else if ((i.type === 'float' || i.type === 'buried') && i.fix) {
+      fixes.props[i.fix.key] = Math.round(((fixes.props[i.fix.key] ?? 0) + i.fix.dy) * 100) / 100;
+      n++;
+    }
+  }
+  if (n) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(fixes, null, 2) + '\n');
+  }
+  return n;
+}
+
+export async function main(argv: string[]): Promise<number> {
+  const arg = (name: string) => {
+    const i = argv.indexOf(`--${name}`);
+    return i < 0 ? null : (argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : '');
+  };
+  const want = arg('level') || 'all';
+  const entries = want === 'all' ? LEVELS : LEVELS.filter((l) => l.id === want);
+  if (!entries.length) {
+    console.error(`找不到關卡「${want}」。可用：${LEVELS.map((l) => l.id).join('、')}、all`);
+    return 2;
+  }
+  localFetch();
+  const drive = arg('no-drive') === null;
+  const gameUrl = arg('url') || 'http://localhost:5173/';
+  const dumpTypes = arg('dump')?.split(',');
+  fs.mkdirSync('reports', { recursive: true });
+  let red = 0;
+  for (const e of entries) {
+    console.log(`\n${e.name}`);
+    let report = await scanEntry(e, drive);
+    if (arg('fix') !== null) {
+      for (let round = 1; round <= 3; round++) {
+        const n = applyFixes(e.id, report.issues);
+        if (!n) break;
+        console.log(`  --fix 第 ${round} 輪：修正 ${n} 項，重新掃描…`);
+        report = await scanEntry(e, drive);
+      }
+    }
+    const latest = path.join('reports', `scan-${e.id}-latest.json`);
+    if (fs.existsSync(latest)) {
+      const before = JSON.parse(fs.readFileSync(latest, 'utf8')) as ScanReport;
+      report.diff = { ...diffIssues(report.issues, before.issues), previous: before.date };
+    }
+    const stamp = new Date().toISOString().slice(0, 10);
+    const base = path.join('reports', `scan-${e.id}-${stamp}`);
+    fs.writeFileSync(`${base}.html`, reportHtml(report, gameUrl));
+    fs.writeFileSync(`${base}.json`, JSON.stringify(report, null, 1));
+    fs.writeFileSync(latest, JSON.stringify(report, null, 1));
+
+    const reds = report.issues.filter((i) => i.severity === 'red');
+    red += reds.length;
+    console.log(`  紅 ${reds.length}、黃 ${report.issues.length - reds.length}（${report.stats.samples.toLocaleString()} 個取樣點、${report.stats.triangles.toLocaleString()} 個三角形，靜態檢查 ${report.stats.ms} ms）`);
+    if (report.diff) console.log(`  和上次比：新增 ${report.diff.added}、修好 ${report.diff.fixed}`);
+    const by = new Map<string, number>();
+    for (const i of report.issues) {
+      const k = `${i.severity === 'red' ? '紅' : '黃'} ${ISSUE_NAMES[i.type]}`;
+      by.set(k, (by.get(k) ?? 0) + 1);
+    }
+    for (const [k, v] of by) console.log(`    ${k}：${v}`);
+    for (const i of (dumpTypes ? report.issues.filter((i) => dumpTypes.includes(i.type)) : reds).slice(0, dumpTypes ? 999 : 20))
+      console.log(`    ${kmLabel(report, i.s).padEnd(12)} ${ISSUE_NAMES[i.type]}：${i.detail}`);
+    const probe = arg('probe');
+    if (probe && debug.index && debug.road) {
+      const [x, z] = probe.split(',').map(Number);
+      const q = debug.road.nearest(x, z);
+      console.log('  probe', x, z, 'offset', q.offset.toFixed(2), JSON.stringify(debug.index.query(x, z).map((h) => [h.tag, +h.y.toFixed(2)])));
+    }
+    console.log(`  報告：${base}.html`);
+  }
+  return red ? 1 : 0;
+}

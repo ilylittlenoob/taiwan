@@ -12,7 +12,11 @@
 - 推上 GitHub 的 `main` 後，`.github/workflows/pages.yml` 會跑測試、打包並發布到 GitHub Pages（`base: './'`，子路徑也能用）
 - `node tools/build-wuling.mjs [--refresh]`：由 OSM 與 `data/dtm/` 的 20 m DTM 產生 `public/levels/wuling/`。輸出已附在專案內，資料沒變就不用重跑
 
+- `npm run scan -- --level <id|all> [--no-drive] [--fix]`：關卡品質掃描（Node，不用瀏覽器）。第一層每 1 m 九個橫向點做靜態檢查，第二層用真正的車輛物理以 40、80 km/h 自動駕駛。報告在 `reports/scan-<關卡>-<日期>.html` 與 `.json`，會和上一次（`-latest.json`）比較新增與修好；`--fix` 把地形穿出與浮空、埋入的設施寫進 `public/levels/<id>/fixes.json` 再重掃。遊戲裡按 F4 跑同一份靜態檢查並在畫面上標出；報告的「在遊戲中開啟」連到 `/?level=<id>&at=<公尺>&scan=1`
+
 改動 `vehicle/` 或 `levels/` 的數值後一定要跑 `npm test`。
+
+**修改地形、道路、關卡物件之後，必須執行 npm run scan，紅色問題數量必須為 0 才算完成。**
 
 ## 進度
 
@@ -32,6 +36,7 @@
 | 車機：本機音樂與影片（走車內音響）、任何網址的影音、導航、車輛、天氣；車內視角影片貼在中控台螢幕 | 完成，待試玩 |
 | GitHub Pages 線上版（推上 main 自動發布） | 完成：https://ilylittlenoob.github.io/taiwan/ |
 | 右類比／滑鼠右鍵視角、看後方、鏡頭碰撞 | 完成，待試玩（真實搖桿未測） |
+| 道路廊帶整地（切方、填方、擋土牆）、關卡品質掃描（npm run scan、F4） | 完成：武嶺、測試環道紅色 0 |
 | 天氣與時間：Open-Meteo 即時同步、自訂、縮時；suncalc 日月位置；WeatherService / TimeOfDay / WeatherController | **下一步** |
 | 玩法：限時、撞擊扣分、過彎加分；對向來車、機車、落石 | 未開始 |
 | 北宜九彎十八拐、阿里山、太魯閣、清水斷崖 | 未開始（光影設定在 presets.ts 的 PLANNED） |
@@ -75,6 +80,8 @@ src/
     types.ts Level.ts  LevelDefinition；關卡清單 LEVELS；組場景
     wuling.ts testTrack.ts
     RoadPath.ts TerrainField.ts roadside.ts RoadCollision.ts CameraBlock.ts tunnelShape.ts  純計算
+    Corridor.ts        道路廊帶整地：路面下 0.3 m、山側 45° 切方、谷側填方，平滑接回原地形。路緣坡面、地形網格、路邊設施、草、鏡頭、地面碰撞體都用它的高度
+    scan/              關卡品質掃描：scan.ts（靜態檢查）、drive.ts（自動駕駛）、report.ts（HTML／JSON）、SurfaceIndex.ts（三角形格點查詢）、cli.ts（tools/scan.mjs 用 Vite SSR 執行）
     surfaceTextures.ts decals.ts GrassBlades.ts firs.ts  超高畫質的貼圖、貼花、草葉、冷杉
     RoadMesh.ts TerrainMesh.ts Vegetation.ts Landmarks.ts Props.ts Tunnel.ts geometry.ts
   env/
@@ -109,6 +116,7 @@ tests/
 - **隨機**一律用 `math.ts` 的固定種子亂數，場景每次要相同。
 - **新增關卡**＝新增一個 `LevelDefinition` 並加進 `LEVELS`，關卡專屬邏輯不要寫進 Game。開發時可用 `/?level=test` 指定標題畫面的關卡。
 - **路邊設施不要手動擺**：改 `roadside.ts` 的規則，關卡資料只給參數。
+- **地形高度**：路旁 26 m 內一律由 `Corridor` 決定，不要再直接讀 `TerrainField` 擺東西。地形網格在坡面底下壓低 1.6 m，近路網格 48 格、其他 16／8／4 格（都整除 48），相鄰網格邊界頂點對齊較粗的一邊，不會有接縫。地面碰撞體就是畫面上的路緣坡面網格（`Level.groundGeometries()`）。
 - `installAtmosphere()` 必須在任何材質建立之前呼叫一次。材質用 `weathered(mat, 類型)` 才會有濕、雪、冰與風。
 - three 的 shader 裡 float 不可和整數比較；改 shader 後要在瀏覽器確認 console 沒有錯誤，編譯失敗只會讓物件變黑。
 - 場景每次重建都會整批 dispose：`levels/` 不可有模組層級的共用材質或貼圖。

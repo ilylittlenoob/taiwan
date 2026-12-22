@@ -8,7 +8,8 @@
     "build": "tsc --noEmit && vite build",
     "package": "node tools/package.mjs",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "scan": "node tools/scan.mjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",

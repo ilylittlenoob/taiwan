@@ -61,4 +61,13 @@ export interface LevelDefinition {
     summit?: { title: string; subtitle: string };
   };
   modes: LevelMode[];
+  /** npm run scan -- --fix 產生的修正（public/levels/<id>/fixes.json） */
+  fixes?: LevelFixes;
+}
+
+export interface LevelFixes {
+  /** 加深切削的路段：里程與長度（公尺） */
+  cuts: { s: number; length: number }[];
+  /** 路邊設施的高度修正，鍵為「種類:取樣點:側」 */
+  props: Record<string, number>;
 }
