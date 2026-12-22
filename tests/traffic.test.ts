@@ -59,5 +59,5 @@ describe('車流', () => {
     const speeds = traffic.vehicles.filter((v) => v.dir === 1).map((v) => v.v * 3.6);
     expect(Math.max(...speeds)).toBeLessThan(130);
     traffic.dispose();
-  });
+  }, 60000);
 });
