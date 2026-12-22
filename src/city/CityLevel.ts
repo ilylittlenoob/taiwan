@@ -9,6 +9,9 @@ import type { LevelDefinition } from '../levels/types';
 import { dirAt, type Edge } from './CityData';
 import { CityStream } from './CityStream';
 import { HomeModel } from './HomeModel';
+import { LandmarkModels } from './LandmarkModels';
+import { StreetPaths } from './navMap';
+import type { CityKit } from './kit';
 
 /** 離導航路線多遠算偏離、重新規劃最短間隔（秒） */
 const OFF_ROUTE = 45;
@@ -20,6 +23,9 @@ const PRIVATE = 160;
 export class CityLevel extends Level {
   readonly world: CityWorld;
   home: HomeModel | null = null;
+  /** 導航地圖上的街道 */
+  readonly streets: StreetPaths;
+  private sights: LandmarkModels | null = null;
   /** 導航目的地；null 是最近的國道 */
   goal: { name: string; at: [number, number] } | null = null;
   private physicsWorld: RAPIER.World | null = null;
@@ -29,6 +35,7 @@ export class CityLevel extends Level {
   constructor(def: LevelDefinition) {
     super(def);
     this.world = def.city!;
+    this.streets = new StreetPaths(this.world.city);
     this.block = { clear: (a, b) => this.sight(a, b) };
   }
 
@@ -37,7 +44,8 @@ export class CityLevel extends Level {
     const w = this.world;
     this.stream = new CityStream(w.city, q, w.base, w.at, w.far, w.seed);
     this.home = new HomeModel(w.home, w.style, q);
-    this.root.add(this.stream.root, this.home.root);
+    this.sights = new LandmarkModels(w.city);
+    this.root.add(this.stream.root, this.home.root, this.sights.root);
     this.root.updateMatrixWorld(true);
     yield;
   }
@@ -46,12 +54,15 @@ export class CityLevel extends Level {
     this.physicsWorld = world;
     const barriers = this.stream!.attach(world);
     this.home!.attach(world, barriers);
+    this.sights!.attach(world, barriers);
     return barriers;
   }
 
   override clear(): void {
     this.home?.dispose();
     this.home = null;
+    this.sights?.dispose();
+    this.sights = null;
     super.clear();
   }
 
@@ -64,6 +75,11 @@ export class CityLevel extends Level {
   setNight(night: number): void {
     (this.stream as CityStream | null)?.setNight(night);
     this.home?.setNight(night);
+    this.sights?.setNight(night);
+  }
+
+  get kit(): CityKit | null {
+    return (this.stream as CityStream | null)?.kit ?? null;
   }
 
   /** 號誌的時間 */

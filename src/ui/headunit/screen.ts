@@ -54,6 +54,7 @@ export function drawMap(g: CanvasRenderingContext2D, w: number, h: number, f: Un
     g.stroke();
   };
   const last = f.road.closed ? samples.length : samples.length - 1;
+  f.streets?.draw(g, fix.x, fix.z, reach, 10 / Math.max(0.7, k), t.panel, t.road);
   g.lineWidth = 15 / Math.max(0.7, k);
   g.strokeStyle = t.panel;
   trace(0, last);

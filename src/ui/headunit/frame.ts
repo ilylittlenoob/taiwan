@@ -1,3 +1,4 @@
+import type { StreetPaths } from '../../city/navMap';
 import type { RoadPath } from '../../levels/RoadPath';
 import type { CarSpec } from '../../vehicle/cars';
 import type { CarStatus } from '../../vehicle/CarStatus';
@@ -19,6 +20,8 @@ export interface UnitFrame {
   x: number;
   z: number;
   yaw: number;
+  /** 城市：路線以外的街道也畫出來 */
+  streets?: StreetPaths;
   /** 沿途地點與里程（公尺） */
   stops: { name: string; s: number }[];
   spec: CarSpec;

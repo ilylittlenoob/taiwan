@@ -1,0 +1,222 @@
+import RAPIER from '@dimforge/rapier3d-compat';
+import * as THREE from 'three';
+import { rng } from '../core/math';
+import { weathered } from '../env/atmosphere';
+import { tint } from '../levels/geometry';
+import { BARRIER_GROUP, CAR_GROUP, groups } from '../levels/RoadCollision';
+import type { City } from './CityData';
+import { boxAt, mergeParts, rod } from './kit';
+import { LANDMARKS } from './landmarks';
+
+type Box = [w: number, h: number, d: number, x: number, y: number, z: number];
+
+/** 地標的模型與碰撞體。數量很少，關卡載入時一次建好。 */
+export class LandmarkModels {
+  readonly root = new THREE.Group();
+  private readonly mat = weathered(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, side: THREE.DoubleSide }), 'object');
+  private readonly glass = weathered(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.12, metalness: 0.3, emissive: 0xffe2b0, emissiveIntensity: 0, side: THREE.DoubleSide }), 'object');
+  private readonly solids: { x: number; y: number; z: number; yaw: number; boxes: Box[] }[] = [];
+
+  constructor(city: City) {
+    for (const l of LANDMARKS) {
+      if (l.id === 'market') {
+        this.market(city, l.at);
+        continue;
+      }
+      const { parts, glass, boxes } = l.id === 'gate' ? eastGate() : station();
+      const y = city.ground(...l.at).y;
+      this.add(parts, glass, l.at[0], y, l.at[1], l.yaw);
+      this.solids.push({ x: l.at[0], y, z: l.at[1], yaw: l.yaw, boxes });
+    }
+  }
+
+  attach(world: RAPIER.World, barriers: Set<number>): void {
+    const up = new THREE.Vector3(0, 1, 0);
+    for (const s of this.solids)
+      for (const [w, h, d, x, y, z] of s.boxes) {
+        const p = new THREE.Vector3(x, y, z).applyAxisAngle(up, s.yaw);
+        const c = world.createCollider(
+          RAPIER.ColliderDesc.cuboid(w / 2, h / 2, d / 2).setTranslation(p.x + s.x, p.y + s.y, p.z + s.z)
+            .setRotation({ x: 0, y: Math.sin(s.yaw / 2), z: 0, w: Math.cos(s.yaw / 2) }).setFriction(0.15).setCollisionGroups(groups(BARRIER_GROUP, CAR_GROUP)),
+        );
+        barriers.add(c.handle);
+      }
+  }
+
+  setNight(night: number): void {
+    this.glass.emissiveIntensity = night * 0.8;
+  }
+
+  dispose(): void {
+    this.root.traverse((o) => o instanceof THREE.Mesh && o.geometry.dispose());
+    this.mat.dispose();
+    this.glass.dispose();
+    this.root.removeFromParent();
+  }
+
+  private add(parts: THREE.BufferGeometry[], glass: THREE.BufferGeometry[], x: number, y: number, z: number, yaw: number): void {
+    const g = new THREE.Group();
+    for (const [list, m] of [[parts, this.mat], [glass, this.glass]] as const) {
+      if (!list.length) continue;
+      const o = new THREE.Mesh(mergeParts(list), m);
+      o.castShadow = o.receiveShadow = true;
+      g.add(o);
+    }
+    g.position.set(x, y, z);
+    g.rotation.y = yaw;
+    this.root.add(g);
+  }
+
+  /** 市場旁的攤位：沿著最近的街道兩側擺，陽傘、菜籃與帆布棚 */
+  private market(city: City, at: [number, number]): void {
+    const r = rng(77);
+    const road = city.nearest(at[0], at[1], null, 120, (e) => !e.bridge && e.cls >= 3 && e.length > 60);
+    if (!road) return;
+    const e = road.edge;
+    for (let s = 14; s < e.length - 14; s += 4.2)
+      for (const side of [-1, 1]) {
+        if (r() < 0.25) continue;
+        const p = city.at(e, s);
+        const d = side * (e.half + 1.5);
+        const [x, z] = [p.x - p.dz * d, p.z + p.dx * d];
+        if (city.ground(x, z).road < 0.9) continue;
+        const yaw = Math.atan2(p.dz * side, -p.dx * side);
+        const c = [0xc23b32, 0x2f6fb0, 0x2e8b57, 0xe0a030][Math.floor(r() * 4)];
+        const parts = [boxAt(2.6, 0.06, 1.1, 0, 0.75, 0, 0x8a6a48), ...[-1.2, 1.2].flatMap((k) => [boxAt(0.05, 2.3, 0.05, k, 1.15, -0.5, 0xb0b4b6), boxAt(0.05, 2.1, 0.05, k, 1.05, 0.5, 0xb0b4b6), boxAt(0.05, 0.75, 1, k, 0.37, 0, 0x6d5136)])];
+        for (let i = 0; i < 6; i++) parts.push(boxAt(0.47, 0.03, 1.6, -1.17 + i * 0.47, 2.25, 0, i % 2 ? 0xf0ece0 : c, 0.13));
+        const goods = [0x4f8f3a, 0xd8452e, 0xe8a23a, 0xe9e2cf, 0x7a3f6a, 0xb8c848];
+        for (let i = 0; i < 5; i++) parts.push(boxAt(0.42, 0.16, 0.75, -1.02 + i * 0.51, 0.86, 0, goods[Math.floor(r() * goods.length)]));
+        const y = city.ground(x, z).y;
+        this.add(parts, [], x, y, z, yaw);
+        this.solids.push({ x, y, z, yaw, boxes: [[2.6, 1.4, 1.1, 0, 0.7, 0]] });
+      }
+  }
+}
+
+/** 閩南式屋頂：正脊兩端翹起、四面斜坡。w 是左右、d 是前後，y 是屋簷高 */
+function temple(w: number, d: number, y: number, h: number, c: number): THREE.BufferGeometry[] {
+  const pos: number[] = [];
+  const N = 10;
+  const ridge = w * 0.34;
+  const lift = (t: number) => 0.55 * Math.abs(t) ** 3;
+  const quad = (a: number[], b: number[], e: number[], f: number[]) => pos.push(...a, ...b, ...e, ...a, ...e, ...f);
+  for (const k of [1, -1])
+    for (let i = 0; i < N; i++) {
+      const [t0, t1] = [(i / N) * 2 - 1, ((i + 1) / N) * 2 - 1];
+      const top = (t: number) => [t * ridge, y + h + lift(t) * 0.8, 0];
+      const mid = (t: number) => [t * (ridge + w / 2) * 0.5, y + h * 0.42 + lift(t) * 0.5, k * d * 0.27];
+      const low = (t: number) => [t * (w / 2), y + lift(t), k * (d / 2)];
+      quad(top(t0), top(t1), mid(t1), mid(t0));
+      quad(mid(t0), mid(t1), low(t1), low(t0));
+    }
+  for (const k of [1, -1]) {
+    const [a, b] = [[k * ridge, y + h + 0.44, 0], [k * (w / 2), y + 0.55, d / 2]];
+    pos.push(...a, ...b, b[0], b[1], -b[2]);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.computeVertexNormals();
+  // 斜坡一律朝上，DoubleSide 會處理背面
+  const out = [tint(g, c)];
+  for (let i = 0; i < N; i++) {
+    const t = ((i + 0.5) / N) * 2 - 1;
+    out.push(boxAt((ridge * 2) / N + 0.03, 0.32, 0.3, t * ridge, y + h + 0.12 + lift(t) * 0.8, 0, 0xb5583a));
+  }
+  return out;
+}
+
+/** 東門城：石砌城座與拱形門洞，上面兩層重簷歇山城樓 */
+function eastGate(): { parts: THREE.BufferGeometry[]; glass: THREE.BufferGeometry[]; boxes: Box[] } {
+  const stone = 0xa39c8c;
+  const H = 5.6;
+  const face = new THREE.Shape([new THREE.Vector2(-7.5, 0), new THREE.Vector2(-7.1, H), new THREE.Vector2(7.1, H), new THREE.Vector2(7.5, 0)]);
+  const arch = new THREE.Path();
+  arch.moveTo(-1.7, 0).lineTo(1.7, 0).lineTo(1.7, 2.3).absarc(0, 2.3, 1.7, 0, Math.PI, false).lineTo(-1.7, 0);
+  face.holes.push(arch);
+  const base = new THREE.ExtrudeGeometry(face, { depth: 9.6, bevelEnabled: false }).translate(0, 0, -4.8);
+  const parts = [tint(base, stone)];
+  // 石縫
+  for (let y = 0.8; y < H; y += 0.8) for (const k of [1, -1]) for (const s of [1, -1]) parts.push(boxAt(5.2, 0.035, 0.03, s * 4.6, y, k * 4.81, 0x7c7668));
+  // 城垛
+  for (let i = -7; i <= 7; i++) for (const k of [1, -1]) parts.push(boxAt(0.62, 0.7, 0.4, i, H + 0.35, k * 4.55, stone));
+  for (let i = -4; i <= 4; i++) for (const k of [1, -1]) parts.push(boxAt(0.4, 0.7, 0.62, k * 6.9, H + 0.35, i, stone));
+  // 門額
+  parts.push(boxAt(2.4, 0.75, 0.08, 0, 4.75, 4.84, 0xd9d2c2), boxAt(2.1, 0.5, 0.1, 0, 4.75, 4.86, 0x3d4a52));
+  const red = 0x9c3024;
+  const floor = (w: number, d: number, y: number, h: number) => {
+    parts.push(boxAt(w - 2.2, h, d - 2.2, 0, y + h / 2, 0, 0xc9b48c), boxAt(w, 0.16, d, 0, y + 0.08, 0, 0x7d6a55));
+    for (const x of [-1, -0.36, 0.36, 1]) for (const z of [-1, 0, 1]) if (Math.abs(x) === 1 || z) parts.push(rod(0.16, 0.16, h, x * (w / 2 - 0.4), y, z * (d / 2 - 0.4), red, 8));
+    for (const k of [1, -1]) {
+      parts.push(boxAt(1.4, h * 0.8, 0.06, 0, y + h * 0.42, k * (d / 2 - 1.08), red));
+      parts.push(boxAt(w - 0.8, 0.07, 0.07, 0, y + 0.9, k * (d / 2 - 0.4), 0x4a7a5c), boxAt(w - 0.8, 0.25, 0.12, 0, y + h - 0.2, k * (d / 2 - 0.4), 0x3f6f8a));
+    }
+  };
+  floor(11, 7.4, H, 3.1);
+  parts.push(...temple(13.4, 9.6, H + 3, 1.5, 0xb9683c));
+  floor(8.4, 5.2, H + 4, 2.7);
+  parts.push(...temple(11, 7.4, H + 6.6, 2.2, 0xb9683c));
+  return { parts, glass: [], boxes: [[15, H, 9.6, 0, H / 2, 0]] };
+}
+
+/** 高鐵新竹站：高架月台、兩端收窄的弧形大屋頂與玻璃牆。+Z 是軌道方向 */
+function station(): { parts: THREE.BufferGeometry[]; glass: THREE.BufferGeometry[]; boxes: Box[] } {
+  const parts: THREE.BufferGeometry[] = [];
+  const glass: THREE.BufferGeometry[] = [];
+  const boxes: Box[] = [];
+  const DECK = 11;
+  parts.push(boxAt(28, 1.6, 392, 0, DECK, 0, 0xb9b7b0));
+  for (const k of [1, -1]) {
+    // 月台雨庇
+    for (const s of [1, -1]) parts.push(boxAt(10, 0.35, 120, k * 9, DECK + 5.4, s * 134, 0xd5d8d9, 0, -k * 0.06), boxAt(0.3, 1.2, 128, k * 14, DECK + 1.4, s * 132, 0xc9cbca));
+    for (let z = -188; z <= 188; z += 16) {
+      if (Math.abs(z) < 66) continue;
+      parts.push(boxAt(1.8, DECK, 2.4, k * 9, DECK / 2 - 0.4, z, 0xa7a59e), boxAt(0.3, 4.4, 0.3, k * 9, DECK + 3, z, 0x8f9699));
+      boxes.push([1.8, DECK, 2.4, k * 9, DECK / 2, z]);
+    }
+  }
+  // 站體：橢圓平面，屋頂沿軌道方向拱起、兩側垂下
+  const L = 72;
+  const W = 46;
+  const N = 28;
+  const M = 14;
+  const wide = (u: number) => W * Math.sqrt(1 - 0.72 * u * u);
+  const at = (u: number, v: number): [number, number, number] => [v * wide(u), 9 + (17 - 5 * u * u) * Math.cos(v * 1.18) + 1.5 * Math.abs(u) ** 4, u * L];
+  const pos: number[] = [];
+  const idx: number[] = [];
+  for (let i = 0; i <= N; i++) for (let j = 0; j <= M; j++) pos.push(...at((i / N) * 2 - 1, (j / M) * 2 - 1));
+  for (let i = 0; i < N; i++)
+    for (let j = 0; j < M; j++) {
+      const a = i * (M + 1) + j;
+      idx.push(a, a + M + 1, a + 1, a + 1, a + M + 1, a + M + 2);
+    }
+  const roof = new THREE.BufferGeometry();
+  roof.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  roof.setIndex(idx);
+  roof.computeVertexNormals();
+  parts.push(tint(roof, 0xc8cdd0));
+  const wall: number[] = [];
+  const panel = (a: number[], b: number[]) => wall.push(a[0], 0, a[2], b[0], 0, b[2], ...b, a[0], 0, a[2], ...b, ...a);
+  for (const k of [1, -1]) {
+    for (let i = 1; i < N - 1; i++) {
+      const p = at((i / N) * 2 - 1, k);
+      const q = at(((i + 1) / N) * 2 - 1, k);
+      for (const o of [p, q]) o[0] *= 0.93;
+      panel(p, q);
+      parts.push(boxAt(0.3, p[1], 0.3, p[0], p[1] / 2, p[2], 0xe6e8e8));
+    }
+    for (let j = 0; j < M; j++) {
+      const p = at(k * (1 - 2 / N), (j / M) * 2 - 1);
+      const q = at(k * (1 - 2 / N), ((j + 1) / M) * 2 - 1);
+      for (const o of [p, q]) o[0] *= 0.93;
+      panel(p, q);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(wall, 3));
+  g.computeVertexNormals();
+  glass.push(tint(g, 0x6f8a96));
+  // 樓板
+  for (const y of [4.6, 9]) parts.push(boxAt(W * 1.55, 0.4, L * 1.5, 0, y, 0, 0xd9d8d3));
+  boxes.push([W * 1.7, 12, L * 1.35, 0, 6, 0], [W * 1.2, 12, L * 1.86, 0, 6, 0]);
+  return { parts, glass, boxes };
+}

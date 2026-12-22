@@ -55,11 +55,14 @@ const KEYS: [KeyAction, string][] = [['steerLeft', '左轉'], ['steerRight', '�
 
 const cycle = <T>(list: readonly T[], v: T, d: number): T => list[(list.indexOf(v) + d + list.length) % list.length];
 
+const HOME = LEVELS.find((l) => l.id === 'hsinchu')!;
+
 export function titlePage(a: GameActions): MenuPage {
   return {
     hero: '台灣山路',
     title: 'Taiwan Mountain Roads',
     items: [
+      { label: '從家裡出發', hint: '新竹，清晨。從車庫開出去，整個新竹縣市都能逛', confirm: () => a.play(HOME, HOME.modes[0]) },
       { label: '開始駕駛', hint: '武嶺，清晨', confirm: () => a.play(LEVELS[0], LEVELS[0].modes[0]) },
       { label: '選擇關卡', confirm: () => a.menu.push(() => levelPage(a)) },
       { label: '車庫', hint: `目前：${carById(a.settings.car).name}`, confirm: () => { a.showGarage(true); a.menu.push(() => garagePage(a)); } },
@@ -366,10 +369,12 @@ function capture(a: GameActions, device: 'pad' | 'keyboard', label: string, bind
 function aboutPage(): MenuPage {
   return {
     title: '關於',
-    body: `<p>台灣山路是在瀏覽器執行的 3D 駕駛遊戲。武嶺關卡以真實地理資料產生，所有車輛皆為虛構車款。</p>
+    body: `<p>台灣山路是在瀏覽器執行的 3D 駕駛遊戲。武嶺、國道與新竹關卡以真實地理資料產生，所有車輛皆為虛構車款。</p>
       <h3>資料來源</h3>
       <p>道路與地標位置：© OpenStreetMap contributors（ODbL）</p>
       <p>地形高程：內政部地政司 20m DTM（政府資料開放授權條款第1版）</p>
+      <p>新竹的道路、建築與土地使用：Overture Maps Foundation、© OpenStreetMap contributors（ODbL）；部分建築輪廓與樓高來自 Zenodo 8174931（CC BY 4.0）</p>
+      <p>新竹地形：NASA SRTM（公有領域）</p>
       <p>武嶺即時天氣：<a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Weather data by Open-Meteo.com</a>（CC BY 4.0）</p>
       <h3>YouTube</h3>
       <p>車機的影片功能使用 YouTube API 服務，播放影片即表示你同意 <a href="https://www.youtube.com/t/terms" target="_blank" rel="noreferrer">YouTube 服務條款</a>，並適用 <a href="https://policies.google.com/privacy" target="_blank" rel="noreferrer">Google 隱私權政策</a>。第一次播放影片時才會連線到 YouTube。</p>

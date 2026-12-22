@@ -77,13 +77,17 @@ export async function loadHsinchu(): Promise<LevelDefinition> {
 export function planRoute(city: City, home: HomePlan, from: { x: number; y: number; z: number } | null, goal: [number, number] | null = null): { points: [number, number, number][]; turns: Turn[]; gate: Gate | null } {
   const near = from ? city.nearest(from.x, from.z, from.y, 300) : home.road;
   if (!near) throw new Error('附近沒有道路');
-  const end = goal ? city.nearest(goal[0], goal[1], null, 600, (e) => e.cls >= 2 && !e.bridge) : null;
-  const route = city.route(near, end ? (e) => e === end.edge : (e) => !!e.gate) ?? city.route(near, (e) => !!e.gate);
+  // 回家：終點是家門口那條巷子
+  const back = !!goal && Math.hypot(goal[0] - home.x, goal[1] - home.z) < 1;
+  const end = back ? home.road : goal ? city.nearest(goal[0], goal[1], null, 600, (e) => e.cls >= 2 && !e.bridge) : null;
+  // 市區的目的地不走國道：開上國道主線會接到國道關卡
+  const route = city.route(near, end ? (e) => e === end.edge : (e) => !!e.gate, end ? (e) => !!e.gate : undefined) ?? city.route(near, (e) => !!e.gate);
   if (!route) throw new Error('找不到路線');
   const lead: [number, number, number][] = from ? [] : [[home.x, home.y, home.z], [(home.front[0] * 2 + home.road.x) / 3, home.y, (home.front[1] * 2 + home.road.z) / 3]];
   const g = guide(city, route, near, lead);
   // 家附近的巷名不顯示
-  const hide = (s: number) => !from && s < 160;
+  const total = route.reduce((s, r) => s + r.edge.length, 0);
+  const hide = (s: number) => (!from && s < 160) || (back && s > total - 400);
   const turns = g.turns.map((t) => (hide(t.s) ? { ...t, text: t.text.split(' ')[0].replace(/^進入.*/, '') } : t)).filter((t) => t.text);
   return { ...g, points: thin(g.points), turns };
 }

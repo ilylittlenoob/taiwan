@@ -2,7 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Level, LEVELS, loadLevel, type LevelEntry } from '../Level';
 import { HIGHWAY_MODES, legCount, legId, loadLeg } from '../highway';
-import type { LevelFixes } from '../types';
+import type { CityTileData } from '../../city/CityData';
+import { allTiles, driveCity, scanCity } from '../../city/cityScan';
+import type { LevelDefinition, LevelFixes } from '../types';
 import { driveTest, type DriveRun } from './drive';
 import { diffIssues, kmLabel, reportHtml, type ScanReport } from './report';
 import { debug, ISSUE_NAMES, scanLevel, type Issue } from './scan';
@@ -20,8 +22,40 @@ function localFetch(): void {
   }) as typeof fetch;
 }
 
-async function scanEntry(entry: LevelEntry, drive: boolean): Promise<ScanReport> {
+/** 城市：part 是 'k/n'（分成 n 份平行跑，每份只掃一部分的格子與路線）；still 是靜態檢查，--drive-only 時不做 */
+async function scanTown(def: LevelDefinition, drive: boolean, part: string | null, still: boolean): Promise<ScanReport> {
+  const w = def.city!;
+  const [k, n] = part ? part.split('/').map(Number) : [1, 1];
+  const all = allTiles(w.city);
+  const load = async (i: number, j: number) => {
+    const f = path.join('public/levels/hsinchu/t', `${i}_${j}.json`);
+    return fs.existsSync(f) ? (JSON.parse(fs.readFileSync(f, 'utf8')) as CityTileData) : null;
+  };
+  const result = await scanCity(w, load, !still ? [] : all.slice(Math.floor((all.length * (k - 1)) / n), Math.floor((all.length * k) / n)));
+  const drives: DriveRun[] = [];
+  if (drive) {
+    const at = (name: string) => w.city.info.places.find((p) => p.name === name)!.at;
+    const runs: [string, [number, number] | null, [number, number] | null, number][] = [
+      ['家→國道', null, null, 30],
+      ['家→國道', null, null, 50],
+      ['竹東→高鐵', at('竹東市區'), at('竹北高鐵特區'), 60],
+      ['新竹市區→竹科', at('新竹市區'), at('新竹科學園區'), 50],
+      ['竹北→南寮', at('竹北市區'), at('南寮'), 60],
+      ['寶山→芎林', at('寶山'), at('芎林'), 45],
+    ];
+    for (const [name, a, b, v] of runs.filter((_, q) => q % n === k - 1)) {
+      const { run, issues, gate } = await driveCity(w, load, a, b, v, name);
+      drives.push(run);
+      result.issues.push(...issues);
+      console.log(`  自動駕駛 ${name} ${v} km/h：${(run.distance / 1000).toFixed(2)} km，模擬 ${run.time.toFixed(0)} 秒，問題 ${issues.length}${b ? '' : gate ? '，開到國道交流道' : '，沒有開到國道'}`);
+    }
+  }
+  return { ...result, path: def.points.map(([x, y, z], i) => [x, z, y, i] as [number, number, number, number]), date: new Date().toLocaleString('zh-TW', { hour12: false }), drives, diff: null };
+}
+
+async function scanEntry(entry: LevelEntry, drive: boolean, part: string | null = null, still = true): Promise<ScanReport> {
   const def = await loadLevel(entry);
+  if (def.city) return scanTown(def, drive, part, still);
   const level = new Level(def);
   const result = scanLevel(def, { road: level.road, terrain: level.terrain, edges: level.edges, corridor: level.corridor });
   const drives: DriveRun[] = [];
@@ -86,8 +120,9 @@ export async function main(argv: string[]): Promise<number> {
   let red = 0;
   for (const e of entries) {
     console.log(`\n${e.name}`);
-    let report = await scanEntry(e, drive);
-    if (arg('fix') !== null) {
+    const part = arg('part') || null;
+    let report = await scanEntry(e, drive, part, arg('drive-only') === null);
+    if (arg('fix') !== null && e.id !== 'hsinchu') {
       for (let round = 1; round <= 3; round++) {
         const n = applyFixes(report.level, report.issues);
         if (!n) break;
@@ -95,13 +130,13 @@ export async function main(argv: string[]): Promise<number> {
         report = await scanEntry(e, drive);
       }
     }
-    const latest = path.join('reports', `scan-${e.id}-latest.json`);
+    const latest = path.join('reports', `scan-${e.id}${arg('drive-only') === null ? '' : '-drive'}${part ? `-part${part.replace('/', 'of')}` : ''}-latest.json`);
     if (fs.existsSync(latest)) {
       const before = JSON.parse(fs.readFileSync(latest, 'utf8')) as ScanReport;
       report.diff = { ...diffIssues(report.issues, before.issues), previous: before.date };
     }
     const stamp = new Date().toISOString().slice(0, 10);
-    const base = path.join('reports', `scan-${e.id}-${stamp}`);
+    const base = path.join('reports', `scan-${e.id}${arg('drive-only') === null ? '' : '-drive'}${part ? `-part${part.replace('/', 'of')}` : ''}-${stamp}`);
     fs.writeFileSync(`${base}.html`, reportHtml(report, gameUrl));
     fs.writeFileSync(`${base}.json`, JSON.stringify(report, null, 1));
     fs.writeFileSync(latest, JSON.stringify(report, null, 1));

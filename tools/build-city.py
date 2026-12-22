@@ -26,6 +26,7 @@ from pyproj import Transformer
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 SRC = os.path.join(ROOT, 'data/overture/hsinchu')
 OUT = os.path.join(ROOT, 'public/levels/hsinchu')
+RAW = 'data/overture/city-roads.json'   # 整理前的路網，tools/bake-city.mjs 讀它
 TILE, CLS, CELL = 500, 4, 25
 tm2 = Transformer.from_crs('EPSG:4326', '+proj=tmerc +lat_0=0 +lon_0=121 +k=0.9999 +x_0=250000 +y_0=0 +ellps=GRS80 +units=m +no_defs', always_xy=True)
 ORIGIN = (253000.0, 2741500.0)  # TWD97 TM2：這個點是關卡的 (0, 0)
@@ -116,6 +117,40 @@ for r in rows('segment'):
     seg.append(dict(c=c, name=name(r), pts=pts, s=s, one=back or fwd, rev=fwd and not back, bridge=span('is_bridge'), tunnel=span('is_tunnel'),
                     route=[(q.get('ref'), q.get('name') or '') for q in r.get('routes') or []], conn=sorted((k['at'] * s[-1], k['connector_id']) for k in r['connectors'])))
 log('路段', len(seg))
+
+# 立體交叉但資料沒標橋（國道、快速道路和街道平面相交而不共點，或下方是涵洞）：上面那條在交叉處前後 18 m 當成橋
+RANK = {'motorway': 5, 'trunk': 4, 'link': 3}
+glines = [LineString(g['pts']) for g in seg]
+gtree = STRtree(glines)
+covered = lambda spans, q: any(u - 2 <= q <= v + 2 for u, v in spans)
+fixed = 0
+for u, v in zip(*gtree.query(glines, predicate='crosses')):
+    if u >= v: continue
+    g, h = seg[u], seg[v]
+    ids = {c for _, c in g['conn']} & {c for _, c in h['conn']}
+    joints = [glines[u].interpolate(q) for q, c in g['conn'] if c in ids]
+    x = shapely.intersection(glines[u], glines[v])
+    for c in getattr(x, 'geoms', [x]):
+        if c.geom_type != 'Point' or any(c.distance(j) < 1 for j in joints): continue
+        qg, qh = glines[u].project(c), glines[v].project(c)
+        if covered(g['bridge'], qg) or covered(h['bridge'], qh): continue
+        tg, th = covered(g['tunnel'], qg), covered(h['tunnel'], qh)
+        if tg == th and max(RANK.get(g['c'], 0), RANK.get(h['c'], 0)) == 0: continue
+        up, q = (h, qh) if tg and not th else (g, qg) if th and not tg else (g, qg) if RANK.get(g['c'], 0) >= RANK.get(h['c'], 0) else (h, qh)
+        up['bridge'].append((max(0, q - 18), min(up['s'][-1], q + 18)))
+        fixed += 1
+log('補上的跨越橋', fixed)
+# 橋的起訖點不在節點上時切開，長路段裡的短橋才不會被當成平面道路
+for k, g in enumerate(seg):
+    ends = [q for b in g['bridge'] if b[1] - b[0] > 8 for q in b]
+    for n, q in enumerate(ends):
+        if all(abs(q - a) > 6 for a, _ in g['conn']): g['conn'].append((q, f'b{k}_{n}'))
+    g['conn'].sort(key=lambda c: c[0])
+    # 路段跟著中點所在的區塊載入，太長的話車子開到時那一塊還沒載入：每 300 m 左右切一刀
+    for (a, _), (b, _) in list(zip(g['conn'], g['conn'][1:])):
+        n = int((b - a) // 300)
+        g['conn'] += [(a + (b - a) * q / (n + 1), f'l{k}_{a:.0f}_{q}') for q in range(1, n + 1)]
+    g['conn'].sort(key=lambda c: c[0])
 
 node_id, nodes, edges = {}, [], []
 def node(cid, p):
@@ -220,6 +255,21 @@ for e in edges:
     if e['bridge'] and e['c'] in ('motorway', 'trunk'):
         for i in e['v'][1:-1]:
             if len(e['v']) > 12: req[i] = max(req.get(i, -1e9), G[i] + 7)
+# 地下道：不跟著附近的橋墊高，離兩端越遠挖得越深（10%，最深 4.8 m）
+under = np.zeros(len(V), bool)
+for e in edges:
+    if '地下道' in (e['name'] or '') and not e['bridge']: under[e['v']] = True
+for e in edges:
+    if '地下道' not in (e['name'] or ''): under[e['v']] = False
+deep = np.where(under, np.inf, 0.0)
+heap = [(0.0, i) for i in range(len(V)) if not under[i] and any(under[j] for j, _ in links[i])]
+heapq.heapify(heap)
+while heap:
+    d0, i = heapq.heappop(heap)
+    if d0 > deep[i]: continue
+    for j, d in links[i]:
+        if under[j] and d0 + d < deep[j]: deep[j] = d0 + d; heapq.heappush(heap, (d0 + d, j))
+deep = np.where(np.isfinite(deep), deep, 0)
 lift = np.full(len(V), -1e9)
 heap = []
 for i, h in req.items():
@@ -228,13 +278,15 @@ while heap:
     h, i = heapq.heappop(heap)
     if -h < lift[i]: continue
     for j, d in links[i]:
+        if under[j]: continue
         n = -h - 0.065 * d
         if n > lift[j] and n > G[j]: lift[j] = n; heapq.heappush(heap, (-n, j))
 up = lift > Y
 Y = np.maximum(Y, lift)
 soft = up | free
 fl = np.where(up, lift - 0.4, np.where(plain, G, G - 3))
-relax(soft, fl, 40)
+relax(soft & ~under, fl, 40)
+Y[under] = G[under] - np.minimum(4.8, deep[under] * 0.1)
 log('橋上頂點', int(free.sum()), '墊高', int(up.sum()), '最高離地', round(float((Y - G).max()), 1), 'm')
 grade = np.array([abs(Y[i] - Y[j]) / max(d, 3) for i in range(len(V)) for j, d in links[i]])
 log('坡度 > 15%：', int((grade > 0.15).sum()), '/', len(grade))
@@ -480,7 +532,7 @@ for e in edges:
     rec = [remap[e['a']], remap[e['b']], CLASSES.index(e['c']), f, nidx.get(e['name'], -1), np.round(np.column_stack([p * 10, (y - BASE) * 100])).astype(int).ravel().tolist()]
     if 'gate' in e: rec.append(e['gate'])
     el.append(rec)
-json.dump({'classes': CLASSES, 'half': [HALF[c] for c in CLASSES], 'names': names, 'nodes': len(nlist), 'signals': sorted(remap[q] for q in sig if q in remap), 'edges': el}, open(f'{OUT}/roads.json', 'w'), ensure_ascii=False, separators=(',', ':'))
+json.dump({'classes': CLASSES, 'half': [HALF[c] for c in CLASSES], 'names': names, 'nodes': len(nlist), 'signals': sorted(remap[q] for q in sig if q in remap), 'edges': el}, open(RAW, 'w'), ensure_ascii=False, separators=(',', ':'))
 np.round((H - BASE) * 100).astype('<u2').tofile(f'{OUT}/heights.bin')
 fx, fz = np.arange(X0 - 20000, X1 + 20001, 200), np.arange(Z0 - 20000, Z1 + 20001, 200)
 F = blur(sample_dem(*np.meshgrid(fx, fz)), 0.8)
@@ -496,5 +548,5 @@ json.dump({'source': ['Overture Maps Foundation（OpenStreetMap 貢獻者，ODbL
            'heights': {'x': int(gx[0]), 'z': int(gz[0]), 'cell': CELL, 'nx': len(gx), 'nz': len(gz)}, 'far': {'x': int(fx[0]), 'z': int(fz[0]), 'cell': 200, 'nx': len(fx), 'nz': len(fz)},
            'home': loc(24.7352, 121.0862), 'places': [{'name': n_, 'at': loc(a, b)} for n_, a, b in PLACES]}, open(f'{OUT}/city.json', 'w'), ensure_ascii=False, indent=1)
 size = sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(OUT) for f in fs)
-log(f'輸出 {size / 1e6:.1f} MB，roads.json {os.path.getsize(OUT + "/roads.json") / 1e6:.1f} MB')
+log(f'輸出 {size / 1e6:.1f} MB；路網 {RAW}，接著執行 node tools/bake-city.mjs')
 Image.fromarray((cls * 16).astype(np.uint8)).resize((NX // 5, NZ // 5)).save(sys.argv[1]) if len(sys.argv) > 1 else None

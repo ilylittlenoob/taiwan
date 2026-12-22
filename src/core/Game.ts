@@ -15,6 +15,8 @@ import { END_MARGIN } from '../levels/RoadCollision';
 import { loadHighwayOptions, loadHighwaySave, MotorwayTrip, saveHighway, saveHighwayOptions, type HighwaySave } from './MotorwayTrip';
 import { HIGHWAY_MODES, legAt, loadLeg, ROUTES } from '../levels/highway';
 import { Traffic } from '../traffic/Traffic';
+import { CityTraffic } from '../city/CityTraffic';
+import { LANDMARKS } from '../city/landmarks';
 import { garagePage } from '../ui/garage';
 import type { MenuItem, MenuPage } from '../ui/Menu';
 import { TANK } from '../vehicle/CarStatus';
@@ -23,6 +25,7 @@ import { kmAt, type LevelMode } from '../levels/types';
 import { clock, RouteTimer, type RunPlan } from './RouteTimer';
 import { MusicPlayer } from '../media/MusicPlayer';
 import { DebugPanel } from '../ui/DebugPanel';
+import { networkAt } from '../city/cityScan';
 import { ScanOverlay } from '../ui/ScanOverlay';
 import { Hud } from '../ui/Hud';
 import { metres, type UnitFrame } from '../ui/headunit/frame';
@@ -122,7 +125,7 @@ export class Game {
   /** 國道玩法選項；目前所在的服務區；這一步有沒有撞到護欄；油量警告是否已顯示 */
   private hwOptions = loadHighwayOptions();
   private service: Lot | null = null;
-  private traffic: Traffic | null = null;
+  private traffic: Traffic | CityTraffic | null = null;
   private lastImpact = false;
   private fuelWarned = { low: false, empty: false };
   private stuckTime = 0;
@@ -153,7 +156,7 @@ export class Game {
     this.hud = new Hud(ui);
     this.map = new MiniMap(ui);
     this.debug = new DebugPanel(ui);
-    this.scan = new ScanOverlay(ui, () => this.session?.level ?? null);
+    this.scan = new ScanOverlay(ui, () => this.session?.level ?? null, () => this.session!.car.position);
     this.scan.onJump = (s) => this.jumpTo(s);
     this.menu = new Menu(ui, this.input, (confirm) => this.audio.tick(confirm));
     this.unit = new HeadUnit(ui, {
@@ -297,6 +300,7 @@ export class Game {
     this.scene.add(level.root, this.visual.root);
     this.session = { entry, mode, level, env, world, events: new RAPIER.EventQueue(true), barriers, car, lamps };
     this.traffic = def.motorway && this.hwOptions.traffic ? new Traffic(level.road, def, world) : null;
+    if (level instanceof CityLevel) this.traffic = new CityTraffic(level.world.city, world, level.kit, 0.4 + this.quality.props * 0.6);
     if (this.traffic) this.scene.add(this.traffic.root);
     this.renderer.configure(this.quality, env, this.governor.scale);
     this.chase.camera.far = this.quality.viewDistance + 4000;
@@ -479,6 +483,11 @@ export class Game {
     this.visual.root.add(s.lamps.root);
     if (needsScene(old, next)) {
       s.level.build(next, this.renderer.gl);
+      if (s.level instanceof CityLevel) {
+        this.traffic?.dispose();
+        this.traffic = new CityTraffic(s.level.world.city, s.world, s.level.kit, 0.4 + next.props * 0.6);
+        this.scene.add(this.traffic.root);
+      }
       // 分段載入的關卡連碰撞體一起重建
       if (s.level.stream) {
         s.barriers = s.level.physics(s.world);
@@ -679,6 +688,7 @@ export class Game {
       if (level.road !== this.firstRoad) this.hud.toast('重新規劃路線');
     }
     const { x, y, z } = car.position;
+    if (this.traffic instanceof CityTraffic) this.traffic.step(dt, this.session!.env.hour, level.clock, { x, y, z, v: Math.abs(car.speed) });
     const f = new Vector3(0, 0, 1).applyQuaternion(car.rotation);
     if (!this.finished && level.goal && this.roadIndex >= level.road.samples.length - 12) {
       this.finished = true;
@@ -837,6 +847,7 @@ export class Game {
     const frame: UnitFrame = {
       hour: env.hour, night, tunnel, altitude, place: this.place(at), level: def.name, road, index: this.roadIndex,
       x: this.pos.x, z: this.pos.z, yaw: Math.atan2(f.x, f.z),
+      streets: level instanceof CityLevel ? level.streets : undefined,
       stops: def.city ? def.city.turns.map((t) => ({ name: t.text, s: t.s })) : [...(def.lots ?? []), ...(def.trailheads ?? [])],
       spec: car.car, sim: car, status: this.status, windowOpen: this.windowOpen,
     };
@@ -977,7 +988,7 @@ export class Game {
     this.map.setRoad(level.road);
     this.audio.setStreams(level.streams);
     this.trip?.newRoute();
-    this.traffic?.reset(level.road, level.def);
+    if (this.traffic instanceof Traffic) this.traffic.reset(level.road, level.def);
     this.roadIndex = START_INDEX + 10;
     this.resetCar();
     const p = level.road.at(this.roadIndex);
@@ -1009,7 +1020,7 @@ export class Game {
     this.roadIndex = level.road.nearest(s.car.position.x, s.car.position.z).index;
     this.map.setRoad(level.road);
     this.audio.setStreams(level.streams);
-    this.traffic?.rebase(level.road, level.def, ds);
+    if (this.traffic instanceof Traffic) this.traffic.rebase(level.road, level.def, ds);
   }
 
 /** 國道：門架收費、測速照相 */
@@ -1021,7 +1032,7 @@ export class Game {
     const base = m.leg.from;
     const local = road.at(this.roadIndex).s;
     const kmh = Math.abs(car.speed) * 3.6;
-    this.traffic?.step(dt, s.env.hour, { s: local, offset, v: Math.abs(car.speed) });
+    if (this.traffic instanceof Traffic) this.traffic.step(dt, s.env.hour, { s: local, offset, v: Math.abs(car.speed) });
     const events = this.trip.update(
       dt, base + local, kmh,
       m.gantries.map((g) => ({ s: g.s + base })),
@@ -1081,6 +1092,7 @@ export class Game {
   /** 暫停選單裡國道才有的項目 */
   private pauseExtra(ui: HTMLElement): MenuItem[] {
     const s = this.session;
+    if (s?.level instanceof CityLevel) return this.cityItems(s.level);
     const m = s?.level.def.motorway;
     if (!s || !m || !this.trip) return [];
     const items: MenuItem[] = [];
@@ -1094,6 +1106,31 @@ export class Game {
     items.push({ label: '全島地圖', hint: '兩條國道、目前位置與前方的服務區', confirm: () => this.menu.push(() => this.mapPage()) });
     items.push({ label: '行程統計', hint: '里程、時間、平均速度、通行費、罰單、油錢', confirm: () => this.menu.push(() => ({ title: '行程統計', body: this.tripHtml(), items: [] })) });
     void ui;
+    return items;
+  }
+
+  /** 城市的暫停選單：車庫（停在家裡時）、導航目的地 */
+  private cityItems(level: CityLevel): MenuItem[] {
+    const car = this.session!.car;
+    const home = level.home!;
+    const items: MenuItem[] = [];
+    if (home.inside(car.position)) {
+      const shut = home.target === 0;
+      items.push({ label: shut ? '打開鐵捲門' : '關上鐵捲門', hint: '約 7 秒', confirm: () => { home.target = shut ? 1 : 0; this.resume(); } });
+      if (Math.abs(car.speed) < 1) items.push({ label: '換車', hint: `目前：${carById(this.settings.car).name}`, confirm: () => { this.showGarage(true); this.menu.push(() => garagePage(this.actions)); } });
+    }
+    const go = (name: string, at: [number, number] | null): MenuItem => ({
+      label: name,
+      hint: at ? `直線距離 ${(Math.hypot(at[0] - car.position.x, at[1] - car.position.z) / 1000).toFixed(1)} km` : '接上國道，可以一路開到台北或高雄',
+      confirm: () => {
+        const ok = level.navigate(at ? { name, at } : null, car.position);
+        this.hud.toast(ok ? `導航：${name}` : '找不到開得到的路線');
+        this.resume();
+      },
+    });
+    const { home: h, city } = level.world;
+    const spots: MenuItem[] = [go('最近的國道', null), go('家', [h.x, h.z]), ...LANDMARKS.map((l) => go(l.name, l.at)), ...(city.info.places ?? []).map((p) => go(p.name, p.at))];
+    items.push({ label: '導航目的地', hint: `目前：${level.goal?.name ?? '最近的國道'}`, confirm: () => this.menu.push(() => ({ title: '導航目的地', items: spots })) });
     return items;
   }
 
@@ -1298,10 +1335,18 @@ export class Game {
   private jumpTo(s: number): void {
     const road = this.session?.level.road;
     if (!road || !Number.isFinite(s)) return;
+    // 城市的里程是整個路網接起來的位置，不是導航路線的
+    const city = this.session!.level.def.city?.city;
+    if (city) {
+      const p = networkAt(city, s);
+      this.finished = false;
+      this.session!.level.prepare(p.x, p.z);
+      this.teleport(p.x, p.y, p.z, p.yaw);
+      return this.resetCar();
+    }
     const per = road.length / road.segments;
     this.roadIndex = Math.max(START_INDEX, Math.min(road.segments - START_INDEX - 2, Math.round((s - 25) / per)));
     this.finished = false;
-    if (road && this.session!.level.def.city) this.teleport(...road.point(this.roadIndex, 0), Math.atan2(road.at(this.roadIndex).fx, road.at(this.roadIndex).fz));
     this.resetCar();
   }
 

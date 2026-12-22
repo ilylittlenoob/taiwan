@@ -1,0 +1,293 @@
+import RAPIER from '@dimforge/rapier3d-compat';
+import { Vector3 } from 'three';
+import { clamp } from '../core/math';
+import { neutralInput, type DriveInput } from '../input/bindings';
+import { planRoute, type CityWorld } from '../levels/hsinchu';
+import { BARRIER_GROUP, CAR_GROUP, groups, ROAD_GROUP } from '../levels/RoadCollision';
+import { RoadPath } from '../levels/RoadPath';
+import type { DriveRun } from '../levels/scan/drive';
+import type { Issue, ScanResult } from '../levels/scan/scan';
+import { SurfaceIndex } from '../levels/scan/SurfaceIndex';
+import { carById, DEFAULT_CAR } from '../vehicle/cars';
+import { VehicleSim } from '../vehicle/VehicleSim';
+import type { City, CityTileData, Edge } from './CityData';
+import { HOUSE } from './home';
+import { buildTile, CHUNK, lanesOf, owned, type Chunk } from './tile';
+
+/**
+ * 城市的品質掃描（純計算，Node 與遊戲裡都能跑）。
+ * 靜態檢查：每條街道每 4 m 五個橫向點，對真正的碰撞網格往下看，找地面穿出路面、路面缺口、牆壁伸進路面、太陡。
+ * 里程 s 是「整個路網依序接起來」的位置，不是導航路線的里程。
+ */
+export type TileLoader = (i: number, j: number) => Promise<CityTileData | null>;
+
+export function networkStarts(city: City): Float64Array {
+  const out = new Float64Array(city.edges.length + 1);
+  city.edges.forEach((e, k) => (out[k + 1] = out[k] + e.length));
+  return out;
+}
+
+/** 路網里程 → 位置（掃描報告與 F4 的「移過去」） */
+export function networkAt(city: City, s: number): { x: number; y: number; z: number; yaw: number } {
+  let left = Math.max(0, s);
+  let e = city.edges[0];
+  for (e of city.edges) {
+    if (left <= e.length) break;
+    left -= e.length;
+  }
+  const p = city.at(e, left);
+  const d = e.oneway ? 0 : Math.min(e.half * 0.5, 1.8);
+  return { x: p.x - p.dz * d, y: p.y, z: p.z + p.dx * d, yaw: Math.atan2(p.dx, p.dz) };
+}
+
+export const debugStuck: { on: boolean; at: object[] } = { on: false, at: [] };
+const STEEP = [8, 9, 14, 16, 22, 28, 32, 14];
+
+export async function scanCity(world: Pick<CityWorld, 'city'>, load: TileLoader, tiles: { i: number; j: number }[]): Promise<ScanResult> {
+  const t0 = Date.now();
+  const { city } = world;
+  const starts = networkStarts(city);
+  const issues: Issue[] = [];
+  let samples = 0;
+  let triangles = 0;
+  const cache = new Map<string, { index: SurfaceIndex; walls: Chunk[] }>();
+  const tile = async (i: number, j: number) => {
+    const key = `${i}_${j}`;
+    let t = cache.get(key);
+    if (t) return t;
+    const data = await load(i, j);
+    const index = new SurfaceIndex();
+    const walls: Chunk[] = [];
+    if (data)
+      {
+        const { meshes, chunks } = buildTile(city, i, j, data, owned(city, i, j), 'base');
+        if (meshes.ground) index.addMesh(meshes.ground.position, meshes.ground.index, '地面');
+        if (meshes.road) index.addMesh(meshes.road.position, meshes.road.index, '其他車道');
+        walls.push(...chunks.filter((c) => c.kind === 'wall'));
+      }
+    cache.set(key, (t = { index, walls }));
+    triangles += index.triangles;
+    return t;
+  };
+  const where = (e: Edge, x: number, z: number) => `${e.name || '巷道'}（${x.toFixed(0)}, ${z.toFixed(0)}）`;
+  const add = (type: Issue['type'], severity: Issue['severity'], e: Edge, s: number, p: { x: number; y: number; z: number }, value: number, unit: Issue['unit'], detail: string) => {
+    const at = starts[city.edges.indexOf(e)] + s;
+    if (issues.some((i) => i.type === type && Math.hypot(i.x - p.x, i.z - p.z) < 20)) return;
+    issues.push({ type, severity, s: at, length: 0, x: p.x, y: p.y, z: p.z, value, unit, detail: `${where(e, p.x, p.z)} ${detail}` });
+  };
+  const b = city.info.bounds;
+  // 一次掃 6 格寬的長條，只留附近三列：整個城市的網格放不進記憶體
+  const STRIP = 6;
+  const sorted = [...tiles].sort((p, q) => Math.floor(p.i / STRIP) - Math.floor(q.i / STRIP) || p.j - q.j || p.i - q.i);
+  for (const { i, j } of sorted) {
+    const left = Math.floor(i / STRIP) * STRIP;
+    for (const k of [...cache.keys()]) {
+      const [a, c] = k.split('_').map(Number);
+      if (c < j - 1 || c > j + 1 || a < left - 1 || a > left + STRIP) cache.delete(k);
+    }
+    const own = owned(city, i, j);
+    const { walls } = await tile(i, j);
+    if (own.length) {
+      const near: SurfaceIndex[] = [];
+      for (let y = j - 1; y <= j + 1; y++) for (let x = i - 1; x <= i + 1; x++) near.push((await tile(x, y)).index);
+      const hits = (x: number, z: number) => near.flatMap((n) => n.query(x, z));
+      for (const e of own) {
+        for (let s = 2; s < e.length; s += 4) {
+          const p = city.at(e, s);
+          // 很陡的急彎，內外側的高度本來就不同
+          const [u, w] = [city.at(e, s - e.half), city.at(e, s + e.half)];
+          const slack = 0.35 + Math.min(1, 0.2 + 2 * Math.acos(clamp(u.dx * w.dx + u.dz * w.dz, -1, 1))) * Math.max(Math.abs(u.y - p.y), Math.abs(w.y - p.y), Math.abs(u.y - w.y));
+          for (const k of [-0.9, -0.45, 0, 0.45, 0.9]) {
+            const [x, z] = [p.x - p.dz * e.half * k, p.z + p.dx * e.half * k];
+            // 地圖邊緣外沒有網格
+            if (x < b[0] || x > b[2] || z < b[1] || z > b[3]) continue;
+            samples++;
+            const found = hits(x, z).map((h) => ({ tag: h.tag, y: h.y - p.y - p.bank * e.half * k }));
+            const ys = found.map((h) => h.y);
+            const at = { x, y: p.y, z };
+            // 斜坡、橫坡與相鄰車道的高低差：0.35 m 內視為路面
+            if (!ys.some((h) => Math.abs(h) < slack)) add('collision', 'red', e, s, at, ys.length ? Math.min(...ys.map(Math.abs)) : 9, 'm', '沒有路面');
+            const bump = Math.max(0, ...ys.filter((h) => h < 3));
+            if (bump > slack) add('terrain', Math.abs(k) < 0.8 ? 'red' : 'yellow', e, s, at, bump, 'm', `${found.find((h) => h.y === bump)!.tag}高出路面 ${bump.toFixed(2)} m`);
+          }
+        }
+        for (let s = 0; s + 20 <= e.length; s += 10) {
+          const g = (Math.abs(city.at(e, s + 20).y - city.at(e, s).y) / 20) * 100;
+          if (g > STEEP[e.cls]) add('grade', g > STEEP[e.cls] * 1.6 ? 'red' : 'yellow', e, s + 10, city.at(e, s + 10), g, '%', `坡度 ${g.toFixed(0)}%`);
+        }
+      }
+    }
+    // 外牆與護欄不可以在路面裡
+    for (const c of walls)
+      for (let t = 0; t < c.idx.length; t += 3) {
+        const v = [0, 1, 2].map((k) => c.idx[t + k] * 3).map((o) => [c.verts[o], c.verts[o + 1], c.verts[o + 2]]);
+        const lo = Math.min(v[0][1], v[1][1], v[2][1]);
+        const hi = Math.max(v[0][1], v[1][1], v[2][1]);
+        for (const [m, n] of [[0, 1], [1, 2], [2, 0]]) {
+          const [x, z] = [(v[m][0] + v[n][0]) / 2, (v[m][2] + v[n][2]) / 2];
+          for (const q of [city.nearest(x, z, (lo + hi) / 2, 12)]) {
+            samples++;
+            if (!q || q.distance > q.edge.half - 0.4 || hi < q.y + 0.25 || lo > q.y + 3) continue;
+            add('intrude', q.distance < q.edge.half - 1 ? 'red' : 'yellow', q.edge, q.s, { x, y: q.y, z }, q.edge.half - q.distance, 'm', `牆或護欄伸進路面 ${(q.edge.half - q.distance).toFixed(1)} m`);
+          }
+        }
+      }
+  }
+  issues.sort((p, q) => p.s - q.s);
+  return { level: 'hsinchu', name: '新竹：從家裡出發', length: starts.at(-1)!, issues, path: [], stats: { samples, triangles, props: 0, ms: Date.now() - t0 } };
+}
+
+export function allTiles(city: City): { i: number; j: number }[] {
+  const { bounds: b, tile } = city.info;
+  const out: { i: number; j: number }[] = [];
+  for (let j = 0; j < (b[3] - b[1]) / tile; j++) for (let i = 0; i < (b[2] - b[0]) / tile; i++) out.push({ i, j });
+  return out;
+}
+
+/** 用真正的車輛物理沿導航路線開：from、to 是地點座標；from 為 null 從車庫出發，to 為 null 開到國道 */
+export async function driveCity(w: CityWorld, load: TileLoader, from: [number, number] | null, to: [number, number] | null, speedKmh: number, name: string): Promise<{ run: DriveRun; issues: Issue[]; gate: boolean }> {
+  await RAPIER.init();
+  const { city, home } = w;
+  const start = from && city.nearest(from[0], from[1], null, 600, (e) => e.cls >= 2 && !e.bridge);
+  const plan = planRoute(city, home, start || null, to);
+  const road = new RoadPath(plan.points, false);
+  const starts = networkStarts(city);
+  const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+  world.timestep = 1 / 120;
+  const walls = new Set<number>();
+  const bodies = new Map<string, RAPIER.Collider[]>();
+  const tiles = new Map<string, Chunk[]>();
+  const { bounds: b, tile: T } = city.info;
+  const pad = home.pad;
+  const [hx, hz] = [(pad.x0 + pad.x1) / 2, (pad.z0 + pad.z1) / 2];
+  world.createCollider(RAPIER.ColliderDesc.cuboid(HOUSE.width / 2 + 0.6, 0.3, (HOUSE.depth + HOUSE.yard) / 2).setTranslation(hx, home.y - 0.3, hz).setRotation({ x: 0, y: Math.sin(home.yaw / 2), z: 0, w: Math.cos(home.yaw / 2) }).setFriction(0.6).setCollisionGroups(groups(ROAD_GROUP, CAR_GROUP)));
+  const around = async (x: number, z: number) => {
+    const R = 60;
+    const want = new Set<string>();
+    for (let a = Math.floor((x - R) / CHUNK); a <= Math.floor((x + R) / CHUNK); a++) for (let c = Math.floor((z - R) / CHUNK); c <= Math.floor((z + R) / CHUNK); c++) want.add(`${a},${c}`);
+    for (const [k, list] of bodies) if (!want.has(k)) {
+      for (const c of list) {
+        walls.delete(c.handle);
+        world.removeCollider(c, false);
+      }
+      bodies.delete(k);
+    }
+    for (const k of want) {
+      if (bodies.has(k)) continue;
+      const made: RAPIER.Collider[] = [];
+      const [cx, cz] = k.split(',').map((v) => (Number(v) + 0.5) * CHUNK);
+      for (let j = Math.floor((cz - 260 - b[1]) / T); j <= Math.floor((cz + 260 - b[1]) / T); j++)
+        for (let i = Math.floor((cx - 260 - b[0]) / T); i <= Math.floor((cx + 260 - b[0]) / T); i++) {
+          const key = `${i}_${j}`;
+          if (!tiles.has(key)) {
+            const data = await load(i, j);
+            tiles.set(key, data ? buildTile(city, i, j, data, owned(city, i, j), 'base').chunks : []);
+          }
+          for (const c of tiles.get(key)!) {
+            if (c.key !== k) continue;
+            const col = world.createCollider(RAPIER.ColliderDesc.trimesh(c.verts, c.idx).setFriction(c.kind === 'wall' ? 0.15 : 0.6).setCollisionGroups(groups(c.kind === 'wall' ? BARRIER_GROUP : ROAD_GROUP, CAR_GROUP)));
+            if (c.kind === 'wall') walls.add(col.handle);
+            made.push(col);
+          }
+        }
+      bodies.set(k, made);
+    }
+  };
+  const car = new VehicleSim(world, carById(DEFAULT_CAR));
+  const events = new RAPIER.EventQueue(true);
+  const issues: Issue[] = [];
+  const add = (type: Issue['type'], value: number, unit: Issue['unit'], detail: string) => {
+    const p = car.position;
+    if (issues.some((i) => i.type === type && Math.hypot(i.x - p.x, i.z - p.z) < 25)) return;
+    const q = city.nearest(p.x, p.z, null, 100);
+    issues.push({ type, severity: 'red', s: q ? starts[city.edges.indexOf(q.edge)] + q.s : 0, length: 0, x: p.x, y: p.y, z: p.z, value, unit, detail: `${name} ${speedKmh} km/h（${p.x.toFixed(0)}, ${p.z.toFixed(0)}）${detail}` });
+  };
+  /** 路線上的行車位置：雙向道靠右，單行道走中央；車庫裡走正中 */
+  const lane = (i: number): [number, number, number] => {
+    const p = road.at(i);
+    const q = city.nearest(p.x, p.z, p.y, 6);
+    const garage = from === null && p.s < 14;
+    const d = garage || !q || q.edge.oneway ? 0 : q.edge.half < 3.4 ? q.edge.half * 0.35 : Math.min(q.edge.half / 2, (q.edge.half - 0.4) / lanesOf(q.edge) / 2 + (lanesOf(q.edge) > 1 ? 0 : 0.1));
+    return [p.x - p.fz * d, p.y, p.z + p.fx * d];
+  };
+  const trail: [number, number][] = [];
+  let gate = false;
+  let hint = from ? 4 : 0;
+  const place = async (i: number) => {
+    const [x, y, z] = lane(i);
+    const p = road.at(i);
+    await around(x, z);
+    world.step();
+    car.place(x, y, z, Math.atan2(p.fx, p.fz));
+    for (let k = 0; k < 40; k++) {
+      car.step({ ...neutralInput(), handbrake: true }, 1 / 120);
+      world.step(events);
+      car.sync();
+    }
+    events.drainContactForceEvents(() => {});
+    hint = i;
+  };
+  await place(hint);
+  const n = road.samples.length;
+  let [t, travelled, slow, top, resets, lastVy, hit, step] = [0, 0, 0, 0, 0, 0, 0, 0];
+  const limit = (road.length / (speedKmh / 3.6)) * 6 + 90;
+  while (hint < n - 8 && t < limit) {
+    if (step++ % 30 === 0) {
+      await around(car.position.x, car.position.z);
+      // 開上國道主線：遊戲在這裡換到國道關卡
+      const g = to ? null : city.nearest(car.position.x, car.position.z, car.position.y, 12, (e) => !!e.gate);
+      if (g && g.distance < g.edge.half && g.s > 20) {
+        gate = true;
+        break;
+      }
+    }
+    const q = road.nearest(car.position.x, car.position.z, hint);
+    const d = q.index - hint;
+    if (d > 0 && d < 15) {
+      travelled += d * (road.length / road.segments);
+      hint = q.index;
+    }
+    const [ax, , az] = lane(Math.min(n - 1, hint + Math.round((3.6 + car.speed * 0.3) / (road.length / road.segments))));
+    const f = new Vector3(0, 0, 1).applyQuaternion(car.rotation);
+    const [dx, dz] = [ax - car.position.x, az - car.position.z];
+    const err = Math.atan2(dx * -f.z + dz * f.x, dx * f.x + dz * f.z);
+    let want = speedKmh / 3.6;
+    for (let k = 0; k < 40 && hint + k < n; k++) want = Math.min(want, Math.sqrt(3.2 / Math.max(Math.abs(road.at(hint + k).k), 1e-4) + 5 * Math.max(0, k * (road.length / road.segments) - 5)));
+    want = Math.max(want, 2.4);
+    const e = want - car.speed;
+    const input: Partial<DriveInput> = { steer: clamp(err * 3, -1, 1), throttle: clamp(e * 0.4, 0, 1), brake: clamp(-e * 0.3, 0, 1) };
+    car.step({ ...neutralInput(), ...input }, 1 / 120);
+    world.step(events);
+    car.sync();
+    t += 1 / 120;
+    if (debugStuck.on && step % 10 === 0) trail.push([car.position.x, car.position.z]);
+    top = Math.max(top, car.speed * 3.6);
+    events.drainContactForceEvents((ev) => {
+      if (walls.has(ev.collider1()) || walls.has(ev.collider2())) hit = Math.max(hit, ev.totalForceMagnitude());
+    });
+    if (hit > 2500) add('hit', hit / 1000, 'm', `撞到牆或護欄（${(hit / 1000).toFixed(1)} kN）`);
+    hit = 0;
+    const vy = car.velocity.y;
+    const y = road.at(hint).y;
+    if (car.position.y < y - 4 || Math.hypot(car.position.x - road.at(hint).x, car.position.z - road.at(hint).z) > 22) {
+      add('fall', y - car.position.y, 'm', `離開路面（低於路面 ${(y - car.position.y).toFixed(1)} m）`);
+      await place(Math.min(n - 1, hint + 8));
+      resets++;
+      lastVy = 0;
+      continue;
+    }
+    if (vy > 4 || (vy - lastVy) * 120 > 90) add('bounce', vy, 'm/s', `垂直速度 ${vy.toFixed(1)} m/s`);
+    lastVy = vy;
+    slow = car.speed < 0.6 ? slow + 1 / 120 : 0;
+    if (slow > 4) {
+      if (debugStuck.on) debugStuck.at.push({ x: car.position.x, y: car.position.y, z: car.position.z, yaw: Math.atan2(f.x, f.z), trail: trail.slice(-300), road: road.samples.slice(Math.max(0, hint - 30), hint + 30).map((p) => [p.x, p.z]), up: car.uprightness });
+      add('stuck', 4, 's', '卡住超過 4 秒');
+      await place(Math.min(n - 1, hint + 10));
+      resets++;
+      slow = 0;
+    }
+  }
+  if (!gate && hint < n - 8) add('stuck', t, 's', `時間到了還沒開到終點（${(road.at(hint).s / 1000).toFixed(2)}／${(road.length / 1000).toFixed(2)} km）`);
+  world.free();
+  return { run: { speed: speedKmh, distance: travelled, time: t, top, resets }, issues, gate };
+}

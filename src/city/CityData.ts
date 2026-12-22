@@ -20,7 +20,7 @@ export interface CityInfo {
 }
 
 /** 原始路段：起點、終點、等級、旗標（1 單行、2 橋）、路名、[x, z, y]（0.1 m、0.1 m、1 cm）…、國道交接 [路線, 里程, 交流道] */
-type RawEdge = [number, number, number, number, number, number[], [string, number, string]?];
+export type RawEdge = [number, number, number, number, number, number[], [string, number, string]?];
 export interface CityRoads {
   classes: string[];
   half: [number, number][];
@@ -28,6 +28,9 @@ export interface CityRoads {
   nodes: number;
   signals: number[];
   edges: RawEdge[];
+  /** tools/bake-city.mjs 整理過的：各路段的半寬（cm）、有橫坡的路段各頂點的橫坡（千分比） */
+  halves?: number[];
+  banks?: Record<number, number[]>;
 }
 
 /** 一塊 500 m 的土地使用（RLE）、建築 [種類, 樓層, x, z…]（0.1 m）、店面 [種類, x, z] */
@@ -60,6 +63,8 @@ export interface Edge {
   s: Float32Array;
   length: number;
   gate: Gate | null;
+  /** 路口附近的橫坡：往行進方向右方每公尺升高多少 */
+  bank: Float32Array;
 }
 
 /** 建築、街道不可佔用的矩形平地（家） */
@@ -90,6 +95,8 @@ export interface Near {
 const FLAT = 4;
 const FADE = 14;
 export const REACH = FLAT + FADE;
+/** 地面網格對角線的長度多一點 */
+const CELL = 5.4;
 const BIN = 50;
 /** 規劃路線用的平均車速（km/h） */
 const SPEED = [95, 75, 48, 42, 36, 24, 13, 45];
@@ -125,15 +132,23 @@ export class City {
         p[i * 3 + 2] = q[i * 3 + 2] / 100;
         if (i) s[i] = s[i - 1] + Math.hypot(p[i * 3] - p[i * 3 - 3], p[i * 3 + 1] - p[i * 3 - 2]);
       }
-      const half = roads.half[cls][flags & 1];
+      const half = roads.halves ? roads.halves[id] / 100 : roads.half[cls][flags & 1];
+      const bank = new Float32Array(n);
+      roads.banks?.[id]?.forEach((v, i) => (bank[i] = v / 1000));
       this.links[a].push(id);
       if (b !== a) this.links[b].push(id);
       this.node.set(p.subarray(0, 3), a * 3);
       this.node.set(p.subarray(n * 3 - 3), b * 3);
       this.span[a] = Math.max(this.span[a], half);
       this.span[b] = Math.max(this.span[b], half);
-      return { id, a, b, cls, oneway: !!(flags & 1), bridge: !!(flags & 2), name: roads.names[name] ?? '', half, p, s, length: s[n - 1], gate: gate ? { route: gate[0], s: gate[1], name: gate[2] } : null };
+      return { id, a, b, cls, oneway: !!(flags & 1), bridge: !!(flags & 2), name: roads.names[name] ?? '', half, p, s, bank, length: s[n - 1], gate: gate ? { route: gate[0], s: gate[1], name: gate[2] } : null };
     });
+    this.index();
+  }
+
+  /** 依位置找路段用的格子 */
+  index(): void {
+    this.bins.clear();
     for (const e of this.edges)
       for (let i = 0; i < e.s.length - 1; i++) {
         const k = i * 3;
@@ -148,6 +163,44 @@ export class City {
             else this.bins.set(key, [e.id, i]);
           }
       }
+  }
+
+  /** 在 from～to 之間補點，間隔約 step 公尺；形狀不變 */
+  refine(e: Edge, step: number, from: number, to: number): void {
+    const at: number[] = [];
+    for (let i = 0; i < e.s.length; i++) {
+      at.push(e.s[i]);
+      const l = (e.s[i + 1] ?? 0) - e.s[i];
+      if (l < step * 1.6 || e.s[i + 1] < from || e.s[i] > to) continue;
+      const n = Math.round(l / step);
+      for (let q = 1; q < n; q++) at.push(e.s[i] + (l * q) / n);
+    }
+    if (at.length === e.s.length) return;
+    const [p, bank] = [new Float32Array(at.length * 3), new Float32Array(at.length)];
+    at.forEach((s, i) => {
+      const q = this.at(e, s);
+      p.set([q.x, q.z, q.y], i * 3);
+      bank[i] = q.bank;
+    });
+    e.p = p;
+    e.bank = bank;
+    e.s = new Float32Array(at);
+  }
+
+  /** 這一點是不是在別條高度相近的路面上 */
+  covered(x: number, z: number, y: number, skip: Edge, margin = 0.1): boolean {
+    const list = this.around(x, z);
+    for (let q = 0; q < list.length; q += 2) {
+      const e = this.edges[list[q]];
+      if (e === skip) continue;
+      const k = list[q + 1] * 3;
+      const p = e.p;
+      const dx = p[k + 3] - p[k];
+      const dz = p[k + 4] - p[k + 1];
+      const t = clamp(((x - p[k]) * dx + (z - p[k + 1]) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+      if (Math.abs(p[k + 2] + (p[k + 5] - p[k + 2]) * t - y) < 1.5 && Math.hypot(x - p[k] - dx * t, z - p[k + 1] - dz * t) < e.half - margin) return true;
+    }
+    return false;
   }
 
   /** 沒有道路時的地形（二次 B-spline，坡度連續） */
@@ -167,7 +220,7 @@ export class City {
   }
 
   /** 這一格附近的路段線段 [路段, 第幾段, …] */
-  private around(x: number, z: number): number[] {
+  around(x: number, z: number): number[] {
     return this.bins.get((Math.floor(x / BIN) + 2000) * 4096 + Math.floor(z / BIN) + 2000) ?? [];
   }
 
@@ -178,6 +231,8 @@ export class City {
     let weight = 0;
     let top = 0;
     let road = Infinity;
+    // 每條路旁一個網格（5 m）內的地面都不可以高過路面，橋則是不高過橋面底下：高低不同的路靠在一起時由低的決定
+    let cap = Infinity;
     const add = (d: number, half: number, y: number) => {
       const out = d - half;
       road = Math.min(road, out);
@@ -191,70 +246,96 @@ export class City {
     const list = this.around(x, z);
     for (let q = 0; q < list.length; q += 2) {
       const e = this.edges[list[q]];
-      if (e.bridge) continue;
       const k = list[q + 1] * 3;
       const p = e.p;
       const dx = p[k + 3] - p[k];
       const dz = p[k + 4] - p[k + 1];
       const t = clamp(((x - p[k]) * dx + (z - p[k + 1]) * dz) / (dx * dx + dz * dz || 1), 0, 1);
-      add(Math.hypot(x - p[k] - dx * t, z - p[k + 1] - dz * t), e.half, p[k + 2] + (p[k + 5] - p[k + 2]) * t);
+      if (e.bridge) {
+        const out = Math.hypot(x - p[k] - dx * t, z - p[k + 1] - dz * t) - e.half;
+        cap = Math.min(cap, p[k + 2] + (p[k + 5] - p[k + 2]) * t - 0.7 + Math.max(0, out - CELL));
+        continue;
+      }
+      const i = list[q + 1];
+      const side = clamp(((x - p[k]) * -dz + (z - p[k + 1]) * dx) / (Math.hypot(dx, dz) || 1), -e.half - 1, e.half + 1);
+      const d = Math.hypot(x - p[k] - dx * t, z - p[k + 1] - dz * t);
+      const y = p[k + 2] + (p[k + 5] - p[k + 2]) * t + (e.bank[i] + (e.bank[i + 1] - e.bank[i]) * t) * side;
+      add(d, e.half, y);
+      cap = Math.min(cap, y + Math.max(0, d - e.half - CELL));
     }
     for (const p of this.pads) {
       const dx = p.x1 - p.x0;
       const dz = p.z1 - p.z0;
       const t = clamp(((x - p.x0) * dx + (z - p.z0) * dz) / (dx * dx + dz * dz), 0, 1);
-      add(Math.hypot(x - p.x0 - dx * t, z - p.z0 - dz * t), p.half, p.y);
+      const d = Math.hypot(x - p.x0 - dx * t, z - p.z0 - dz * t);
+      add(d, p.half, p.y);
+      // 家的地坪一定是平的
+      if (d < p.half + 1) cap = Infinity;
     }
-    return { y: weight ? base + (sum / weight - base) * top : base, road };
+    const y = weight ? base + (sum / weight - base) * top : base;
+    return { y: Math.min(y, cap), road };
   }
 
   /** 最近的街道。y 有值時，忽略高度差 4 m 以上的（橋上與橋下）；range 是最遠距離 */
-  nearest(x: number, z: number, y: number | null = null, range = 60, accept?: (e: Edge) => boolean): Near | null {
-    let best: Near | null = null;
-    const seen = new Set<number>();
-    for (let r = 0; r <= range + BIN; r += BIN) {
-      const n = r / BIN;
-      const [ci, cj] = [Math.floor(x / BIN), Math.floor(z / BIN)];
-      for (let j = -n; j <= n; j++)
-        for (let i = -n; i <= n; i++) {
-          if (Math.max(Math.abs(i), Math.abs(j)) !== n) continue;
-          const list = this.bins.get((ci + i + 2000) * 4096 + cj + j + 2000);
-          if (!list) continue;
-          for (let q = 0; q < list.length; q += 2) {
-            const e = this.edges[list[q]];
-            const key = list[q] * 512 + list[q + 1];
-            if (seen.has(key) || (accept && !accept(e))) continue;
-            seen.add(key);
-            const k = list[q + 1] * 3;
-            const p = e.p;
-            const dx = p[k + 3] - p[k];
-            const dz = p[k + 4] - p[k + 1];
-            const l = Math.hypot(dx, dz) || 1;
-            const t = clamp(((x - p[k]) * dx + (z - p[k + 1]) * dz) / (l * l), 0, 1);
-            const [px, pz, py] = [p[k] + dx * t, p[k + 1] + dz * t, p[k + 2] + (p[k + 5] - p[k + 2]) * t];
-            if (y !== null && Math.abs(py - y) > 4) continue;
-            const distance = Math.hypot(x - px, z - pz);
-            if (distance <= range && (!best || distance < best.distance)) best = { edge: e, s: e.s[list[q + 1]] + l * t, x: px, z: pz, y: py, distance, dx: dx / l, dz: dz / l };
-          }
-        }
-      if (best && (best as Near).distance < r) break;
-    }
+  nearest(x: number, z: number, y: number | null = null, range = 60, accept?: (e: Edge) => boolean, tall = 4): Near | null {
+    let found = -1;
+    let seg = 0;
+    let along = 0;
+    let limit = range * range;
+    const [ci, cj] = [Math.floor(x / BIN), Math.floor(z / BIN)];
+    const scan = (list: number[] | undefined) => {
+      if (!list) return;
+      for (let q = 0; q < list.length; q += 2) {
+        const e = this.edges[list[q]];
+        const i = list[q + 1];
+        const k = i * 3;
+        const p = e.p;
+        const dx = p[k + 3] - p[k];
+        const dz = p[k + 4] - p[k + 1];
+        const t = clamp(((x - p[k]) * dx + (z - p[k + 1]) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+        const ox = x - p[k] - dx * t;
+        const oz = z - p[k + 1] - dz * t;
+        const d = ox * ox + oz * oz;
+        if (d > limit || (d === limit && found >= 0)) continue;
+        if (y !== null && Math.abs(p[k + 2] + (p[k + 5] - p[k + 2]) * t - y) > tall) continue;
+        if (accept && !accept(e)) continue;
+        limit = d;
+        found = list[q];
+        seg = i;
+        along = t;
+      }
+    };
+    // 每格登記了 REACH 以外路寬內的所有路段：近距離只要看自己這一格
+    scan(this.around(x, z));
+    if (range > REACH)
+      for (let n = 1; n * BIN <= range + BIN; n++) {
+        if (found >= 0 && Math.sqrt(limit) < Math.max(REACH, (n - 1) * BIN)) break;
+        for (let j = -n; j <= n; j++)
+          for (let i = -n; i <= n; i++) if (Math.max(Math.abs(i), Math.abs(j)) === n) scan(this.bins.get((ci + i + 2000) * 4096 + cj + j + 2000));
+      }
+    if (found < 0) return null;
+    const e = this.edges[found];
+    const k = seg * 3;
+    const p = e.p;
+    const [dx, dz] = [p[k + 3] - p[k], p[k + 4] - p[k + 1]];
+    const l = Math.hypot(dx, dz) || 1;
+    const best: Near = { edge: e, s: e.s[seg] + l * along, x: p[k] + dx * along, z: p[k + 1] + dz * along, y: p[k + 2] + (p[k + 5] - p[k + 2]) * along, distance: Math.sqrt(limit), dx: dx / l, dz: dz / l };
     return best;
   }
 
   /** 路段上里程 s 的位置與方向 */
-  at(e: Edge, s: number): { x: number; z: number; y: number; dx: number; dz: number } {
+  at(e: Edge, s: number): { x: number; z: number; y: number; dx: number; dz: number; bank: number } {
     let i = 0;
     while (i < e.s.length - 2 && e.s[i + 1] < s) i++;
     const k = i * 3;
     const l = e.s[i + 1] - e.s[i] || 1;
     const t = clamp((s - e.s[i]) / l, 0, 1);
     const p = e.p;
-    return { x: p[k] + (p[k + 3] - p[k]) * t, z: p[k + 1] + (p[k + 4] - p[k + 1]) * t, y: p[k + 2] + (p[k + 5] - p[k + 2]) * t, dx: (p[k + 3] - p[k]) / l, dz: (p[k + 4] - p[k + 1]) / l };
+    return { x: p[k] + (p[k + 3] - p[k]) * t, z: p[k + 1] + (p[k + 4] - p[k + 1]) * t, y: p[k + 2] + (p[k + 5] - p[k + 2]) * t, dx: (p[k + 3] - p[k]) / l, dz: (p[k + 4] - p[k + 1]) / l, bank: e.bank[i] + (e.bank[i + 1] - e.bank[i]) * t };
   }
 
   /** 從某個位置開到第一個符合 goal 的路段，回傳依序的路段與方向（依時間最短；遵守單行道） */
-  route(from: Near, goal: (e: Edge) => boolean): { edge: Edge; forward: boolean }[] | null {
+  route(from: Near, goal: (e: Edge) => boolean, avoid?: (e: Edge) => boolean): { edge: Edge; forward: boolean }[] | null {
     const cost = new Map<number, number>();
     const prev = new Map<number, { edge: Edge; forward: boolean; node: number }>();
     const heap = new Heap();
@@ -286,7 +367,7 @@ export class City {
       for (const id of this.links[n]) {
         const e = this.edges[id];
         const forward = e.a === n;
-        if ((!forward && e.oneway) || e.id === back.edge.id) continue;
+        if ((!forward && e.oneway) || e.id === back.edge.id || avoid?.(e)) continue;
         // 轉彎與號誌的時間；不在路口急迴轉
         const a = dirAt(back.edge, back.forward, true);
         const b = dirAt(e, forward, false);

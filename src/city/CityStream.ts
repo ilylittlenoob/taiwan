@@ -34,7 +34,7 @@ interface Tile {
 export class CityStream {
   readonly root = new THREE.Group();
   private readonly tiles = new Map<string, Tile>();
-  private readonly kit: CityKit;
+  readonly kit: CityKit;
   private readonly bodies = new Map<string, RAPIER.Collider[]>();
   private physics: { world: RAPIER.World; barriers: Set<number> } | null = null;
   private worker: Worker | null = null;

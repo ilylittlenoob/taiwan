@@ -1,5 +1,7 @@
 import type { Camera } from 'three';
 import { Vector3 } from 'three';
+import { scanCity } from '../city/cityScan';
+import { loadTile } from '../city/load';
 import type { Level } from '../levels/Level';
 import { kmLabel } from '../levels/scan/report';
 import { ISSUE_NAMES, scanLevel, type ScanResult } from '../levels/scan/scan';
@@ -17,7 +19,7 @@ export class ScanOverlay {
   private level: Level | null = null;
   private readonly v = new Vector3();
 
-  constructor(root: HTMLElement, private readonly current: () => Level | null) {
+  constructor(root: HTMLElement, private readonly current: () => Level | null, private readonly here: () => { x: number; z: number }) {
     this.panel.className = 'scan-panel';
     this.marks.className = 'scan-marks';
     this.panel.hidden = this.marks.hidden = true;
@@ -49,10 +51,18 @@ export class ScanOverlay {
     const level = this.current();
     if (!level) return;
     this.panel.hidden = this.marks.hidden = false;
-    if (this.level !== level || !this.result) {
+    const city = level.def.city?.city;
+    // 城市只掃車子周圍 3×3 格（1.5 km 見方），每次打開重掃
+    if (this.level !== level || !this.result || city) {
       this.panel.innerHTML = '<b>掃描中…</b>';
       await new Promise((r) => setTimeout(r, 30));
-      this.result = scanLevel(level.def, { road: level.road, terrain: level.terrain, edges: level.edges, corridor: level.corridor });
+      if (city) {
+        const { bounds: b, tile } = city.info;
+        const [x, z] = [this.here().x, this.here().z];
+        const [ci, cj] = [Math.floor((x - b[0]) / tile), Math.floor((z - b[1]) / tile)];
+        const near = [-1, 0, 1].flatMap((j) => [-1, 0, 1].map((i) => ({ i: ci + i, j: cj + j })));
+        this.result = await scanCity({ city }, (i, j) => loadTile(`${import.meta.env.BASE_URL}levels/hsinchu/`, i, j).catch(() => null), near);
+      } else this.result = scanLevel(level.def, { road: level.road, terrain: level.terrain, edges: level.edges, corridor: level.corridor });
       this.level = level;
     }
     const r = this.result;
