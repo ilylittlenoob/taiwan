@@ -15,6 +15,7 @@
 - `node tools/fetch-highway.mjs [--refresh]` 下載國道 OSM 到 `data/osm/highway-*.json`；`node tools/build-highway.mjs [--route n1s|n3n] [--range a-b] [--no-terrain]` 產生 `public/levels/highway/`：國1 南下、國3 北上各一條（單一行車方向），交流道（以出口編號校正里程）、服務區、ETC 門架、測速、橋梁、隧道、隔音牆、匝道；1 km 近景區塊、10 km 遠景區塊。OSM 主線的缺口（缺 ref、標錯 ref 的路段）列在工具的 `PATCH`；縱坡限制 5%。DTM 用 `openDtm` 分塊讀取，不會整個全島載入
 
 - `python3 tools/fetch-overture.py` 下載新竹縣市的道路、建築、土地使用（Overture Maps，由 OSM 整理）；`python3 tools/build-city.py` 產生 `public/levels/hsinchu/` 的街區與地形（SRTM），再跑 `node tools/bake-city.mjs` 解出路網的高低關係並寫出 `roads.json`。**兩步都要跑**；`build-city.py` 會刪掉整個資料夾重建，之後開發伺服器要重開
+- `python3 tools/fetch-scenery.py` 下載國道兩側的建築與土地使用，`python3 tools/build-scenery.py` 產生 `public/levels/highway/scenery/`（4 km 一格，約 1.5 分鐘；重建後開發伺服器要重開）。檢視時可用 `/?level=highway&month=6` 指定水田的月份
 
 - `npm run scan-cars`：車輛模型穿模檢查（Node）：輪胎壓縮 3 cm（紅）／8 cm（黃）含前輪打滿、排氣管露出與噴火節點、內裝穿出車身、後照鏡貼合。改 `cars/` 的外型或 `buildCar.ts` 後要紅 0（`tests/carCheck.test.ts` 也會檢查）。AI 車款一起檢查（`src/traffic/modelCheck.ts`）：網格封口、面朝外（反了會看穿）、z-fighting、車尾牌照、車燈懸空
 - 開發用車輛檢視：`/debug/cars.html?view=front|rear|side|top|nose|tail|inside|cabin|wheel&car=id,id`；`&traffic=1` 看 AI 車款（`&double=1` 兩面都畫，破圖因此消失就是面方向反了；`&lit=1` 亮燈）
@@ -50,7 +51,7 @@
 | 國道第二批：對向車道、高架橋墩、雙孔隧道、國3 北上（18 段）與南北環線、服務區（停車場、餐廳、加油站；加油、存檔、換車、快速移動）、AI 車流（小客車、休旅、貨車、聯結車、客運；方向燈換道、超車、下匝道、尖峰與湖口塞車）、油量與拖吊、守法模式安全分數、全島地圖、行程統計、換段不卡頓 | 完成，待試玩 |
 | 車輛外觀：各車依真實車款的燈組、格柵、進氣口、尾燈（`shape.graphics`）、輪拱外擴、後照鏡、依年代的內裝（`shape.interior`）；AI 車改成台灣常見車款（掀背、房車、計程車、跨界休旅、休旅）；穿模檢查 `npm run scan-cars` 紅 0 | 完成，待試玩 |
 | 「從家裡出發」：真實新竹縣市（竹東、竹科、新竹市、竹北）的街道、建築、招牌、電線、地標；家與車庫的開場；市區車流、機車、紅綠燈；導航與轉彎提示；從交流道接上國道 | 完成，待試玩（紅 0、黃 11：複雜路口與陡坡轉角）。地形是 SRTM 30 m；頭前溪堤防、改裝還沒做 |
-| 國道兩旁真實景觀（竹科、台中、嘉義、高雄） | 進行中 |
+| 國道兩旁真實景觀：兩側 2 km 的土地使用（水田、魚塭、甘蔗、香蕉、果園、街區、工業區、次生林、河川）、200 m 內完整建築、2 km 內方塊建築與天際線、遠方夜燈、水田依月份變化 | 完成，待試玩。沒有 DSM，樓層是 OSM 標示或依地區推估；使用者放進 `data/dsm/` 後可改用實測高度 |
 | 服務區建築內部（加油車道、換車車庫） | 進行中（`levels/serviceArea.ts` 配置寫好，還沒接上） |
 | 各縣市天氣（併入天氣與時間）、改車與賺錢 | 未開始 |
 | 天氣與時間：Open-Meteo 即時同步、自訂、縮時；suncalc 日月位置；WeatherService / TimeOfDay / WeatherController | **下一步** |
@@ -101,6 +102,7 @@ src/
     registry.ts        關卡清單 LEVELS、loadLevel、levelCore（道路＋地形＋整地，主執行緒與 worker 共用）
     Stream.ts terrainWorker.ts  長路線分段載入：每 500 m 一段，車子周圍 quality.stream 公尺內建畫面、350 m 內建碰撞；細地形、路緣坡面與植物位置在 worker 算；粗地形一直載入
     wulingFull.ts Buildings.ts  台14甲全程；OSM 建築輪廓做成街屋與民宿
+    scenery/           國道兩旁的景觀：data.ts（讀資料、水田季節）、ground.ts（地面 shader）、houses.ts（路旁完整建築，worker 算）、SceneryView.ts（遠處方塊、天際線、夜燈）
     Corridor.ts        道路廊帶整地：路面下 0.3 m、山側 45° 切方、谷側填方，平滑接回原地形。路緣坡面、地形網格、路邊設施、草、鏡頭、地面碰撞體都用它的高度
     scan/              關卡品質掃描：scan.ts（靜態檢查）、drive.ts（自動駕駛）、report.ts（HTML／JSON）、SurfaceIndex.ts（三角形格點查詢）、cli.ts（tools/scan.mjs 用 Vite SSR 執行）
     surfaceTextures.ts decals.ts GrassBlades.ts firs.ts  超高畫質的貼圖、貼花、草葉、冷杉
@@ -151,6 +153,7 @@ tests/
 - **檢查點**：`LevelDefinition.checkpoints` 與 `LevelEntry.stops`（選單用）要一致；成績與存檔在 localStorage（`RouteTimer.ts`）。
 - **路邊設施不要手動擺**：改 `roadside.ts` 的規則，關卡資料只給參數。國道的設施在 `planMotorwayProps`，邊緣在 `planMotorwayEdges`。
 - **道路斷面**：一律讀 `road.w`（`lane`、`rail`、`edge`、`spawn`、`markings`），不要用全域的 `ROAD`（那只是山路的預設值）。國道用 `motorway(車道數)`：單一行車方向，中心線在鋪面中央，左側是中央分隔。
+- **國道的景觀**：土地代號 `Land`（`scenery/data.ts`）要和 `tools/build-scenery.py` 一致。植物依 `Scenery.at` 種在對的土地上（`Vegetation.ts` 的 `planted`）。地面圖案在 shader 裡以公尺計算，換材質時由 `material.userData.patch` 重新套用（`cheapen.ts`）。建築離路緣至少 7 m，沒有碰撞體。
 - **國道的橋與隧道**：高架段（`TerrainField.deck`）地形不墊高，橋墩由 `Bridges.ts` 依路廊高度擺；隧道（`TerrainField.tunnel`）山體保留在隧道上方，國道用 `tunnelBores` 雙孔。服務區是 `Lot`（kind 'service'），那一側的護欄改成 'open'，停車場地面用 `lotSurfaces`（畫面與碰撞同一份）。國道各段的修正檔在 `public/levels/highway-<路線>-<段>/fixes.json`。
 - **國道玩法**：`MotorwayTrip`（純計算、有測試）管通行費、罰單、守法模式扣分與存檔格式；油量用 `CarStatus.floor`（國道開油量系統時為 0）。車流在 `src/traffic/Traffic.ts`（車款外型在 `models.ts`：橫切面組成，分成 `paint` 車身色與 `trim` 固定顏色兩個網格，共用矩陣；車燈是獨立方塊，位置由 `lamps` 依車身表面算出）：IDM 跟車、沒有物理（運動學碰撞體），換段用 `rebase`、換路線用 `reset`；行為看 `tests/traffic.test.ts`。
 - **國道換段不可卡**：下一段用 `Level.steps` 分成好幾個工作建，`Level.warm` 每幾步預建換段點附近一段，最後用 `Game.upload` 分批以真材質畫到 64×64 的畫布（ANGLE 第一次真的畫才轉換頂點資料）。改這裡要在瀏覽器量換段那一幀（窗格要看得到）。

@@ -1,6 +1,7 @@
 import { clamp, lerp, smoothstep } from '../core/math';
 import { BASE, type EnvironmentPreset } from '../env/presets';
 import { motorway } from './RoadPath';
+import { loadScenery } from './scenery/data';
 import type { Building, LevelDefinition, LevelMode, Lot } from './types';
 
 /**
@@ -194,6 +195,7 @@ export async function loadLeg(route: string, index: number): Promise<LevelDefini
       if (b) far.set(key, b);
     }),
   ]);
+  const scenery = await loadScenery(`${base()}scenery/`, slice, ox, oz);
   const { macro, farHeight } = sampler(idx, chunks, far, ox, oz);
 
   // 車道數先統一三線（OSM 各段 2～6 線，之後再做變化）
@@ -238,6 +240,7 @@ export async function loadLeg(route: string, index: number): Promise<LevelDefini
     lots,
     tunnels: motorway.tunnels.map((t) => [t.from, t.to] as [number, number]),
     motorway,
+    scenery,
     stream: { section: 500 },
     buildings: [] as Building[],
     modes: HIGHWAY_MODES,

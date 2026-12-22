@@ -7,6 +7,8 @@ import type * as THREE from 'three';
 import { levelCore, loadById } from './registry';
 import { coarseTiles, paint, planTiles, terrainGeometries, vergeGeometries, type TilePlan } from './TerrainMesh';
 import { placePlants, plantRules, type PlantBatch, type PlantRule } from './Vegetation';
+import type { Mesh } from '../city/tile';
+import { houseMesh } from './scenery/houses';
 import type { TerrainField } from './TerrainField';
 import type { Corridor } from './Corridor';
 import type { LevelDefinition } from './types';
@@ -24,7 +26,7 @@ export type WorkerRequest =
 export type WorkerReply =
   | { type: 'ready' }
   | { type: 'error'; message: string }
-  | { type: 'tiles'; job: number; parts: PackedGeometry[]; verge: PackedGeometry[]; plants: PlantBatch[] }
+  | { type: 'tiles'; job: number; parts: PackedGeometry[]; verge: PackedGeometry[]; plants: PlantBatch[]; houses?: Mesh }
   | { type: 'coarse'; job: number; parts: (PackedGeometry | null)[] };
 
 export function pack(g: THREE.BufferGeometry, cast: boolean, transfer: Transferable[]): PackedGeometry {
@@ -71,7 +73,9 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
           paint(p.geometry, base);
           return pack(p.geometry, p.cast, transfer);
         });
-      post({ type: 'tiles', job: m.job, parts, verge, plants }, transfer);
+      const houses = def.scenery && houseMesh(def.scenery, corridor, span);
+      if (houses) transfer.push(houses.position.buffer, houses.normal.buffer, houses.color.buffer, houses.index.buffer, houses.facade!.buffer);
+      post({ type: 'tiles', job: m.job, parts, verge, plants, houses }, transfer);
     } else {
       const parts = m.spans.map((span) => {
         const g = coarseTiles(corridor, plan, span);

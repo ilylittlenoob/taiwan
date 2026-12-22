@@ -14,6 +14,9 @@ import { planProps, type RoadProp } from './roadside';
 import { coarseTiles, planTiles, terrainGeometries, terrainMaterials, terrainMesh, vergeGeometries, type TerrainPart, type TilePlan } from './TerrainMesh';
 import type { PackedGeometry, WorkerReply, WorkerRequest } from './terrainWorker';
 import { vegetationKit, vegetationSection, type VegetationKit } from './Vegetation';
+import { houseMesh } from './scenery/houses';
+import type { SceneryView } from './scenery/SceneryView';
+import type { Mesh } from '../city/tile';
 import type { Building } from './types';
 
 /** 物理碰撞體只建在車子附近 */
@@ -61,12 +64,16 @@ export class LevelStream {
     /** 新建的 InstancedMesh 要加入距離剔除；釋放時移除 */
     private readonly track: { add(o: THREE.Object3D): void; remove(o: THREE.Object3D): void },
     plan?: TilePlan,
+    /** 國道兩旁的景觀：地面的土地使用與建築 */
+    private readonly scene: { view: SceneryView; cover(m: THREE.Material): void } | null = null,
   ) {
     const { def, road, corridor, terrain, edges, ice } = level;
     this.radius = q.stream;
     this.plan = plan ?? planTiles(def, corridor!, q);
     const { ground, verge } = terrainMaterials(q);
     ground.userData.shared = verge.userData.shared = true;
+    scene?.cover(ground);
+    scene?.cover(verge);
     this.kits = { road: roadKit(q), ground, verge, plants: vegetationKit(def, road, terrain!, q, gl), houses: buildingKit(), bridges: bridgeKit() };
 
     const props = planProps(road, def, { edges, ice });
@@ -238,16 +245,17 @@ export class LevelStream {
     const { def, corridor } = this.level;
     s.job = 0;
     const tiles = terrainGeometries(def, corridor!, this.q, s.span, this.plan).filter((p) => p.tag === 'tile');
-    this.setTiles(s, tiles, vergeGeometries(corridor!, s.span), vegetationSection(this.kits.plants, s.span));
+    this.setTiles(s, tiles, vergeGeometries(corridor!, s.span), vegetationSection(this.kits.plants, s.span), this.scene && def.scenery ? houseMesh(def.scenery, corridor!, s.span) : undefined);
   }
 
-  private setTiles(s: Section, parts: TerrainPart[], verge: THREE.BufferGeometry[], plants: THREE.Group): void {
+  private setTiles(s: Section, parts: TerrainPart[], verge: THREE.BufferGeometry[], plants: THREE.Group, houses?: Mesh): void {
     const { def } = this.level;
     const { ground, verge: front } = this.kits;
     const tiles = new THREE.Group();
     for (const p of parts) tiles.add(terrainMesh(p, def, ground, front));
     for (const g of verge) tiles.add(terrainMesh({ geometry: g, cast: true, tag: 'verge' }, def, ground, front));
     tiles.add(plants);
+    if (houses && this.scene) tiles.add(this.scene.view.houses(houses));
     s.verge = verge;
     plants.traverse((o) => o instanceof THREE.InstancedMesh && this.track.add(o));
     this.finish(tiles);
@@ -356,6 +364,7 @@ export class LevelStream {
           m.parts.map((p) => ({ geometry: this.unpack(p), cast: p.cast, tag: 'tile' as const })),
           m.verge.map((p) => this.unpack(p)),
           vegetationSection(this.kits.plants, s.span, m.plants),
+          m.houses,
         );
       }
     };

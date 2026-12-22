@@ -7,6 +7,7 @@ import { buildFirs, type FirModels } from './firs';
 import { tint } from './geometry';
 import type { RoadPath, Span } from './RoadPath';
 import { rockDetail } from './surfaceTextures';
+import { Land, type Scenery } from './scenery/data';
 import { farmAt, forestAt } from './TerrainMesh';
 import type { TerrainField } from './TerrainField';
 import type { LevelDefinition } from './types';
@@ -17,7 +18,7 @@ const CHUNK = 50;
 /** 植物的散布規則（純計算，地形 worker 也用） */
 export interface PlantRule {
   /** 對應的模型 */
-  model: 'bambooGrass' | 'fir' | 'farFir' | 'rhododendron' | 'rock' | 'broadleaf' | 'pine' | 'betel' | 'bamboo' | 'tea' | 'orchard';
+  model: 'bambooGrass' | 'fir' | 'farFir' | 'rhododendron' | 'rock' | 'broadleaf' | 'pine' | 'betel' | 'bamboo' | 'tea' | 'orchard' | 'banana' | 'cane';
   /** F3 面板的計時名稱 */
   timer: string;
   /** 每段嘗試的數量 */
@@ -114,6 +115,7 @@ export function plantRules(def: LevelDefinition, road: RoadPath, q: PlantQuality
   if (!def.motorway) return kept;
   // 國道：平地的闊葉樹、竹叢、檳榔，沒有高山植物；路比山路寬，全部往外移，近路處稀疏一些
   const wide = road.w.edge - 5.6 + 4;
+  if (def.scenery) return planted(def.scenery, q, wide);
   return kept
     .filter((k) => k.model === 'broadleaf' || k.model === 'bamboo' || k.model === 'betel' || k.model === 'rock')
     .map((k) => ({
@@ -124,6 +126,27 @@ export function plantRules(def: LevelDefinition, road: RoadPath, q: PlantQuality
       // 平地也要種：山路的規則只種在坡上
       accept: (x: number, z: number, alt: number, slope: number, roll: number) => (k.model === 'rock' ? roll < 0.2 : slope > 0.4 && k.accept(x, z, alt, 1, roll)),
     }));
+}
+
+/** 有土地使用資料的國道：樹林、果園、香蕉、甘蔗種在真正的地方，田裡和水上不長樹 */
+function planted(land: Scenery, q: PlantQuality, wide: number): PlantRule[] {
+  const on = (x: number, z: number, odds: Partial<Record<Land, number>>, roll: number) => roll < (odds[land.at(x, z)] ?? 0);
+  const p = q.props;
+  const base = { power: 1, cast: true } as const;
+  return [
+    { ...base, model: 'broadleaf', timer: '闊葉林', tries: Math.round(300 * p), from: 9 + wide, to: 330, size: [0.7, 1.4], range: 1700 * p + 300, power: 1.1,
+      accept: (x, z, _a, slope, roll) => slope > 0.4 && on(x, z, { [Land.Forest]: 1, [Land.Park]: 0.4, [Land.Scrub]: 0.25, [Land.Verge]: 0.3, [Land.Grass]: 0.2, [Land.Cemetery]: 0.12, [Land.Town]: 0.06, [Land.Industry]: 0.05 }, roll) },
+    { ...base, model: 'bamboo', timer: '竹林', tries: Math.round(60 * p), from: 12 + wide, to: 180, size: [0.8, 1.3], range: 800,
+      accept: (x, z, _a, slope, roll) => slope > 0.4 && fbm(x * 0.02 + 70, z * 0.02) > 0.5 && on(x, z, { [Land.Forest]: 0.9, [Land.Scrub]: 0.3, [Land.Orchard]: 0.05 }, roll) },
+    { ...base, model: 'betel', timer: '檳榔', tries: Math.round(90 * p), from: 12 + wide, to: 220, size: [0.85, 1.2], range: 900,
+      accept: (x, z, _a, slope, roll) => slope > 0.6 && fbm(x * 0.01 - 40, z * 0.01) > 0.52 && on(x, z, { [Land.Orchard]: 0.9, [Land.Forest]: 0.25, [Land.Scrub]: 0.1, [Land.Verge]: 0.03 }, roll) },
+    { ...base, model: 'orchard', timer: '果園', tries: Math.round(150 * p), rows: [4.5, 4], from: 12 + wide, to: 170, size: [0.85, 1.2], range: 600,
+      accept: (x, z, _a, slope, roll) => slope > 0.7 && fbm(x * 0.01 - 40, z * 0.01) <= 0.52 && on(x, z, { [Land.Orchard]: 1 }, roll) },
+    { ...base, model: 'banana', timer: '香蕉園', tries: Math.round(1500 * p), rows: [3.4, 3.2], from: 11 + wide, to: 95, size: [0.85, 1.2], range: 420,
+      accept: (x, z, _a, slope, roll) => slope > 0.8 && on(x, z, { [Land.Banana]: 1, [Land.Town]: 0.008, [Land.Orchard]: 0.03 }, roll) },
+    { ...base, model: 'cane', timer: '甘蔗田', tries: Math.round(1900 * p), rows: [2.1, 1.9], from: 11 + wide, to: 75, size: [1, 1.25], range: 300, cast: false,
+      accept: (x, z, _a, slope, roll) => slope > 0.8 && on(x, z, { [Land.Cane]: 1 }, roll) },
+  ];
 }
 
 /** 一組植物：第幾條規則、從哪個取樣點開始的 100 m、每棵的矩陣 */
@@ -238,6 +261,8 @@ export function vegetationKit(def: LevelDefinition, road: RoadPath, field: Terra
     bamboo: () => ({ geometry: bamboo(), material: lowMat() }),
     tea: () => ({ geometry: teaBush(), material: lowMat() }),
     orchard: () => ({ geometry: orchardTree(), material: lowMat() }),
+    banana: () => ({ geometry: banana(), material: lowMat() }),
+    cane: () => ({ geometry: cane(), material: lowMat() }),
   };
   const visuals = rules.map((r) => make[r.model]());
   for (const v of visuals) {
@@ -365,6 +390,45 @@ function orchardTree(): THREE.BufferGeometry {
   for (let i = 0; i < 4; i++) {
     const a = (i / 4) * Math.PI * 2;
     parts.push(tint(new THREE.IcosahedronGeometry(0.95, 1).scale(1, 0.65, 1).translate(Math.cos(a) * 0.8, 1.9 + r() * 0.3, Math.sin(a) * 0.8), new THREE.Color(0.08, 0.15 + r() * 0.04, 0.05)));
+  }
+  return merged(parts);
+}
+
+/** 香蕉：粗短的假莖，頂端大片下垂的葉子 */
+function banana(): THREE.BufferGeometry {
+  const r = rng(61);
+  const parts = [tint(new THREE.CylinderGeometry(0.1, 0.16, 2.3, 6, 1, true).translate(0, 1.1, 0), 0x7c7a3e)];
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 + r() * 0.5;
+    const leaf = new THREE.PlaneGeometry(0.62, 2.3, 1, 4);
+    const p = leaf.attributes.position;
+    for (let k = 0; k < p.count; k++) {
+      const t = (p.getY(k) + 1.15) / 2.3;
+      p.setZ(k, -t * t * 1.1);
+      p.setX(k, p.getX(k) * (0.35 + 1.3 * Math.sin(Math.min(1, t * 0.9 + 0.1) * Math.PI) ** 0.6));
+    }
+    leaf.translate(0, 1.15, 0).rotateX(-0.55 - r() * 0.35).rotateY(a).translate(0, 2.1, 0);
+    parts.push(tint(leaf, new THREE.Color(0.08 + r() * 0.04, 0.21 + r() * 0.05, 0.035)));
+  }
+  return merged(parts);
+}
+
+/** 甘蔗：一叢密密的長葉，約 2.8 m */
+function cane(): THREE.BufferGeometry {
+  const r = rng(67);
+  const parts: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 14; i++) {
+    const a = r() * Math.PI * 2;
+    const h = 2.1 + r() * 0.9;
+    const leaf = new THREE.PlaneGeometry(0.2, h, 1, 3);
+    const p = leaf.attributes.position;
+    for (let k = 0; k < p.count; k++) {
+      const t = (p.getY(k) + h / 2) / h;
+      p.setZ(k, t * t * (0.3 + r() * 0.05));
+      p.setX(k, p.getX(k) * (1.3 - t));
+    }
+    leaf.translate((r() - 0.5) * 0.3, h / 2, 0).rotateY(a).translate((r() - 0.5) * 1.6, 0, (r() - 0.5) * 1.6);
+    parts.push(tint(leaf, new THREE.Color(0.12 + r() * 0.07, 0.21 + r() * 0.05, 0.045)));
   }
   return merged(parts);
 }

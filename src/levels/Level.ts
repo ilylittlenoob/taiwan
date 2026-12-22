@@ -13,6 +13,8 @@ import { planProps, type EdgePlan, type Side } from './roadside';
 import { shadedIce, TerrainField } from './TerrainField';
 import { buildTerrain, farGeometry, planTiles, terrainMaterials, terrainMesh, vergeGeometries } from './TerrainMesh';
 import { LevelStream } from './Stream';
+import { landCover } from './scenery/ground';
+import { SceneryView } from './scenery/SceneryView';
 import { buildGroundCollision, buildRoadCollision } from './RoadCollision';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { buildTunnels } from './Tunnel';
@@ -21,6 +23,13 @@ import { buildVegetation } from './Vegetation';
 import { levelCore } from './registry';
 
 export { LEVELS, loadLevel, type LevelEntry } from './registry';
+
+/** 水田的季節用今天的日期；開發時可用 ?month=6 指定月份 */
+function today(): Date {
+  const now = new Date();
+  const month = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('month');
+  return month ? new Date(now.getFullYear(), Number(month) - 1, 15) : now;
+}
 
 /** 分段載入：道路關卡是 LevelStream，城市是 CityStream */
 export interface WorldStream {
@@ -53,6 +62,8 @@ export class Level {
   private culled: { mesh: InstancedMesh; center: Vector3; from: number; to: number }[] = [];
   private blades: GrassBlades | null = null;
   private release: (() => void) | null = null;
+  /** 國道兩旁的建築與夜燈 */
+  private view: SceneryView | null = null;
   /** 長路線的分段載入；一般關卡為 null */
   stream: WorldStream | null = null;
 
@@ -81,7 +92,8 @@ export class Level {
 
   /** 預先建好 (x, z) 附近，每次只做一件事；建好回傳 true */
   warm(x: number, z: number): boolean {
-    return this.stream?.warm(x, z) ?? true;
+    if (this.stream && !this.stream.warm(x, z)) return false;
+    return this.view?.update(x, z) ?? true;
   }
 
   /** 車子下面的路面已經有碰撞體 */
@@ -109,6 +121,7 @@ export class Level {
   /** 車子要放到 (x, z)：分段載入的關卡先把附近建好 */
   prepare(x: number, z: number): void {
     this.stream?.prepare(x, z);
+    this.view?.update(x, z, 6);
   }
 
   build(q: Quality, gl: WebGLRenderer): void {
@@ -149,6 +162,19 @@ export class Level {
     const { ground, verge } = terrainMaterials(q);
     const plan = planTiles(def, corridor!, q);
     yield;
+    let cover: ReturnType<typeof landCover> | null = null;
+    if (def.scenery) {
+      cover = landCover(def.scenery, today());
+      cover.apply(ground);
+      const view = (this.view = new SceneryView(def.scenery, terrain!, q));
+      root.add(view.root);
+      this.release = () => {
+        view.dispose();
+        view.root.removeFromParent();
+        cover!.dispose();
+      };
+      yield* view.steps();
+    }
     const far = terrainMesh(farGeometry(def, corridor!, q, plan, 30), def, ground, verge);
     far.userData.timer = '遠山';
     verge.dispose();
@@ -156,7 +182,7 @@ export class Level {
     this.stream = new LevelStream(this, q, gl, {
       add: (o) => this.cull(o as InstancedMesh),
       remove: (o) => (this.culled = this.culled.filter((c) => c.mesh !== o)),
-    }, plan);
+    }, plan, cover && { view: this.view!, cover: cover.apply });
     root.add(this.stream.root);
     yield;
     if (def.tunnels?.length) root.add(buildTunnels(road, def.tunnels));
@@ -184,6 +210,7 @@ export class Level {
   /** 遠處的草叢與樹不畫；單車騎士沿路前進。car：分段載入的關卡依車子位置建立碰撞體 */
   update(dt: number, camera: Vector3, car: Vector3 | null = null): void {
     this.stream?.update(camera, car);
+    this.view?.update(camera.x, camera.z);
     for (const c of this.culled) {
       const d = c.center.distanceTo(camera);
       c.mesh.visible = d >= c.from && d < c.to;
@@ -208,6 +235,7 @@ export class Level {
     this.landmarks = null;
     this.release?.();
     this.release = null;
+    this.view = null;
     this.blades?.dispose();
     this.blades = null;
     this.seen.set(1e6, 0, 0);

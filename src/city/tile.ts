@@ -38,11 +38,11 @@ export const GRID = 100;
 const enum C { Grass, Town, Industry, Paddy, Flooded, Ridge, Orchard, Forest, Water, Gravel, Park, Court, Scrub, Cemetery, Stubble, Rail }
 /** 各種土地的顏色（sRGB） */
 export const LAND = [0x6f7d4a, 0x8f8c84, 0x9a9a96, 0x6f9440, 0x6d7f7a, 0x7d7a4e, 0x5f7a3a, 0x3f5a2c, 0x4d6468, 0x9b958a, 0x66863f, 0xa06a4c, 0x74784a, 0x8b8c7c, 0xb39d63, 0x7a746c];
-const rgb = (h: number): [number, number, number] => [(h >> 16) & 255, (h >> 8) & 255, h & 255];
+export const rgb = (h: number): [number, number, number] => [(h >> 16) & 255, (h >> 8) & 255, h & 255];
 
 /** 建築種類（和 tools/build-city.py 相同） */
 export const enum K { House, Tower, Tin, Office, Temple, School, Shop, Shed }
-const WALLS: Record<number, number[]> = {
+export const WALLS: Record<number, number[]> = {
   [K.House]: [0xd8d0c2, 0xc9b9a6, 0xe4ded2, 0xb8a493, 0xcfc4b4, 0xa89a8e, 0xd9cbb0, 0xc4c6c4],
   [K.Tower]: [0xd9d3c8, 0xc8bfb2, 0xb9aea0, 0xe2dcd0, 0xa79c92, 0xcdc9c4],
   [K.Tin]: [0x9fb0b8, 0xb8bdba, 0x7f9a8c, 0xc9c6bc, 0x8ea6b8],
@@ -52,7 +52,7 @@ const WALLS: Record<number, number[]> = {
   [K.Shop]: [0xdedad2, 0xc6c2ba, 0xd2cabc],
   [K.Shed]: [0xa8aaa6, 0x8f9c98, 0xb0a898],
 };
-const SHEETS = [0x3d7a5a, 0x4a6f9a, 0x9a3f34, 0x8d9698, 0x5f8f78];
+export const SHEETS = [0x3d7a5a, 0x4a6f9a, 0x9a3f34, 0x8d9698, 0x5f8f78];
 export const FLOOR = [3.2, 3.1, 5, 4.2, 5, 3.6, 3.8, 2.8];
 
 export class MeshBuilder {
@@ -553,7 +553,11 @@ export function shapeOf(city: City, b: number[], x0: number, z0: number): Shape 
 /** 外牆（窗戶由 shader 依開間與樓層畫）、屋頂 */
 function building(city: City, b: number[], x0: number, z0: number, m: MeshBuilder): void {
   const s = shapeOf(city, b, x0, z0);
-  if (!s) return;
+  if (s) raise(s, m);
+}
+
+/** 由輪廓蓋出外牆與屋頂（國道兩旁的建築也用） */
+export function raise(s: Shape, m: MeshBuilder): void {
   const { ring, kind, levels, base, top, color } = s;
   const seed = Math.floor(s.r() * 97) + 0.5;
   const n = ring.length;

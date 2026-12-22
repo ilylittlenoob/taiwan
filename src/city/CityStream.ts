@@ -519,7 +519,7 @@ export class CityStream {
   }
 }
 
-function geometry(m: Mesh): THREE.BufferGeometry {
+export function geometry(m: Mesh): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
   const n = m.position.length / 3;
   g.setAttribute('position', new THREE.BufferAttribute(m.position, 3));

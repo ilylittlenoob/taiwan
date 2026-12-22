@@ -373,7 +373,7 @@ function aboutPage(): MenuPage {
       <h3>資料來源</h3>
       <p>道路與地標位置：© OpenStreetMap contributors（ODbL）</p>
       <p>地形高程：內政部地政司 20m DTM（政府資料開放授權條款第1版）</p>
-      <p>新竹的道路、建築與土地使用：Overture Maps Foundation、© OpenStreetMap contributors（ODbL）；部分建築輪廓與樓高來自 Zenodo 8174931（CC BY 4.0）</p>
+      <p>新竹與國道兩旁的道路、建築與土地使用：Overture Maps Foundation、© OpenStreetMap contributors（ODbL）；部分建築輪廓與樓高來自 Zenodo 8174931（CC BY 4.0）；地表覆蓋來自 ESA WorldCover（CC BY 4.0）</p>
       <p>新竹地形：NASA SRTM（公有領域）</p>
       <p>武嶺即時天氣：<a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Weather data by Open-Meteo.com</a>（CC BY 4.0）</p>
       <h3>YouTube</h3>

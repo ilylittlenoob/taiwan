@@ -9,8 +9,9 @@ import { SIGNS } from './tile';
 
 /** 城市共用的材質、招牌貼圖與街景小物的模型。夜間亮度讀 uAtmo[4].z（Environment 每幀更新）。 */
 
-interface Patch {
+export interface Patch {
   key: string;
+  uniforms?: Record<string, { value: unknown }>;
   vertex?: string;
   vertexMain?: string;
   fragment?: string;
@@ -19,10 +20,11 @@ interface Patch {
   emissive?: string;
 }
 /** 在 weathered 之上再加一段 shader；低畫質（Lambert）沒有粗糙度，會自動略過 */
-function patch<T extends THREE.Material>(mat: T, p: Patch): T {
+export function patch<T extends THREE.Material>(mat: T, p: Patch): T {
   const [compile, key] = [mat.onBeforeCompile, mat.customProgramCacheKey];
   mat.onBeforeCompile = (s, gl) => {
     compile.call(mat, s, gl);
+    Object.assign(s.uniforms, p.uniforms);
     s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\n${p.vertex ?? ''}`).replace('#include <begin_vertex>', `#include <begin_vertex>\n${p.vertexMain ?? ''}`);
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>\n${p.fragment ?? ''}`)
@@ -35,7 +37,7 @@ function patch<T extends THREE.Material>(mat: T, p: Patch): T {
 }
 
 /** 外牆：依開間與樓層畫窗戶、鐵捲門、店面、浪板；夜裡部分窗戶亮燈 */
-const FACADE: Patch = {
+export const FACADE: Patch = {
   key: 'facade',
   vertex: 'attribute vec4 facade;\nvarying vec4 vFacade;',
   vertexMain: 'vFacade = facade;',

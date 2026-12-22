@@ -29,6 +29,8 @@ export function cheapen(root: THREE.Object3D, done = new Map<THREE.Material, THR
     if (m.metalness > 0.7) l.color.lerp(new THREE.Color(0xb8bec2), 0.4);
     const kind = m.userData.surface as Surface | undefined;
     if (kind) weathered(l, kind);
+    // 材質另外加的 shader（例如國道的土地使用）
+    (m.userData.patch as ((to: THREE.Material) => void) | undefined)?.(l);
     done.set(m, l);
     m.dispose();
     return l;
