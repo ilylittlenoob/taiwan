@@ -48,7 +48,7 @@ describe('車款', () => {
   it('髮夾彎：大馬力不一定快', async () => {
     const [kaze, heavy] = [await time('kaze86', 11.2), await time('raijin70', 9.4)];
     expect(kaze).toBeLessThan(heavy);
-  });
+  }, 20000); // GitHub 的機器比較慢，本機約 2.6 秒
 
   it('雨天與雪地：四驅優勢明顯', async () => {
     const [evo, gt] = [await time('rai-evo9', 7, 0.76), await time('raijin80', 7, 0.76)];
