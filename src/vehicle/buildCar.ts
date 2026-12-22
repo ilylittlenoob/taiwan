@@ -708,10 +708,10 @@ function buildInterior(car: CarSpec, m: Mats, body: THREE.Group, add: Add, box: 
   box('console', [0.26, 0.3, 0.2], [0, 0.6 + dy * 0.7, 0.32 + dz], m.dark);
   for (const x of [-0.065, 0.065]) box('vent', [0.105, 0.045, 0.006], [x, 0.8 + dy, 0.247 + dz], m.black);
   // 車機：懸浮式螢幕，略微轉向駕駛座。畫面由 CarVisual.setScreen 接上；
-  // 稍微偏向駕駛座，16:9 車內視角才看得到整個螢幕（網址影片會貼在上面）
+  // 位置要讓 16:9 車內視角看得到整個螢幕、又不和方向盤重疊（網址影片會貼在上面，畫在方向盤前面）
   const unit = new THREE.Group();
-  unit.position.set(0.06, 0.93 + dy, 0.215 + dz);
-  unit.rotation.set(0, Math.PI - 0.24, 0);
+  unit.position.set(0, 0.93 + dy, 0.255 + dz);
+  unit.rotation.set(0, Math.PI, 0);
   add('unit_frame', new RoundedBoxGeometry(0.262, 0.158, 0.012, 3, 0.005), m.gloss, unit).position.z = -0.0075;
   add('unit_screen', new THREE.PlaneGeometry(0.25, 0.1465), Object.assign(new THREE.MeshStandardMaterial({ color: 0x050607, emissive: 0xffffff, emissiveIntensity: 0, roughness: 0.25 }), { name: 'unit_screen' }), unit);
   body.add(unit);
