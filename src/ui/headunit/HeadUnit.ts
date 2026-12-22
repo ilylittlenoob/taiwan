@@ -83,9 +83,9 @@ export class HeadUnit {
             </div>
           </div>
           <div data-view="video" class="unit-video">
-            <form><input type="text" data-do="url" placeholder="貼上任何影片、音樂或網頁的網址" aria-label="影音網址" autocomplete="off" spellcheck="false"><button data-do="open" type="button">播放</button><button data-do="stop" type="button" hidden>停止</button><button data-do="external" type="button" hidden>在新分頁開啟</button></form>
+            <form><input type="text" data-do="url" placeholder="貼上任何影片、音樂或網頁的網址" aria-label="影音網址" autocomplete="off" spellcheck="false"><button data-do="open" type="button">播放</button><button data-do="stop" type="button" hidden>停止</button><button data-do="external" type="button" hidden>在新分頁開啟</button><button data-do="local" type="button">電腦裡的影片</button></form>
             <p class="unit-note" role="status"></p>
-            <div class="unit-slot"><p>可以貼 YouTube、Vimeo、Twitch、影音檔或其他網頁的網址。<br>關掉車機後會縮到畫面角落繼續播放。</p></div>
+            <div class="unit-slot"><p>可以貼 YouTube、Vimeo、Twitch、影音檔或其他網頁的網址，<br>或按「電腦裡的影片」播放自己的影片（聲音走車內音響）。<br>關掉車機後會縮到畫面角落繼續播放。</p></div>
           </div>
           <div data-view="nav" class="unit-nav">
             <canvas width="1400" height="900"></canvas>
@@ -264,11 +264,25 @@ export class HeadUnit {
       stop: () => this.web.stop(),
       external: () => this.web.media && window.open(this.web.media.source, '_blank', 'noopener'),
       url: () => this.$('[data-do="url"]').focus(),
+      local: () => this.pickVideo(),
       zoomIn: () => (this.zoom = Math.min(3, this.zoom * 1.4)), zoomOut: () => (this.zoom = Math.max(0.12, this.zoom / 1.4)),
       window: () => this.host.toggleWindow(),
     };
     actions[what]?.();
     this.wait = 0;
+  }
+
+  /** 選一個電腦裡的影片檔 */
+  private pickVideo(): void {
+    const el = document.createElement('input');
+    el.type = 'file';
+    el.accept = 'video/*,.mkv,.mov,.m4v,.webm,.mp4';
+    el.onchange = () => {
+      const f = el.files?.[0];
+      if (f) this.web.openLocal(f);
+      this.release();
+    };
+    el.click();
   }
 
   /** 鍵盤與搖桿：在按鈕之間移動；左右鍵調整滑桿，肩鍵換頁 */
@@ -358,7 +372,8 @@ export class HeadUnit {
   private renderWeb(): void {
     const { media, message } = this.web;
     this.$('.unit-video .unit-note').textContent = message;
-    this.$('[data-do="stop"]').hidden = this.$('[data-do="external"]').hidden = !media;
+    this.$('[data-do="stop"]').hidden = !media;
+    this.$('[data-do="external"]').hidden = !media?.source;
     this.player.querySelector('span')!.textContent = media?.title ?? '';
     this.place();
   }

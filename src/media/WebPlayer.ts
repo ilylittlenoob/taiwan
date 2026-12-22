@@ -11,6 +11,14 @@ export class WebPlayer {
   private readonly youtube: YouTube;
   private file: HTMLVideoElement | null = null;
   private level = 1;
+  /** 電腦裡的影片：本機檔案的暫時網址、接到車內音響的節點 */
+  private blob: string | null = null;
+  private wired: (() => void) | null = null;
+  /**
+   * 把影片的聲音接到車內音響，回傳拆線用的函式；音效還沒啟動時回傳 null，改由瀏覽器直接輸出。
+   * 只有本機檔案能接：其他網站的聲音瀏覽器不讓遊戲處理。
+   */
+  connect: ((el: HTMLMediaElement) => (() => void) | null) | null = null;
 
   constructor(private readonly frame: HTMLElement, visible: () => boolean) {
     this.youtube = new YouTube(frame, visible);
@@ -36,8 +44,26 @@ export class WebPlayer {
     this.onChange();
   }
 
+  /** 播放電腦裡的影片（或音樂檔），聲音經過車內音響 */
+  openLocal(file: File): void {
+    this.stop();
+    this.blob = URL.createObjectURL(file);
+    this.media = { kind: 'file', url: this.blob, title: file.name.replace(/\.[^.]+$/, ''), source: '', local: true };
+    this.openFile(this.blob);
+    this.onChange();
+  }
+
+  /** 聲音正從車內音響播出 */
+  get inCabin(): boolean {
+    return !!this.wired && this.playing;
+  }
+
   stop(): void {
     this.youtube.close();
+    this.wired?.();
+    this.wired = null;
+    if (this.blob) URL.revokeObjectURL(this.blob);
+    this.blob = null;
     if (this.file) {
       this.file.removeAttribute('src');
       this.file.load();
@@ -70,20 +96,22 @@ export class WebPlayer {
     if (v === this.level) return;
     this.level = v;
     this.youtube.setVolume(v);
-    if (this.file) this.file.volume = v;
+    if (this.file && !this.wired) this.file.volume = v;
   }
 
   private openFile(url: string): void {
     const v = document.createElement('video');
     this.file = v;
     v.controls = v.autoplay = v.playsInline = true;
-    v.volume = this.level;
     v.src = url;
+    // 本機檔案接到車內音響，音量由混音器的音樂群組控制
+    this.wired = this.blob ? (this.connect?.(v) ?? null) : null;
+    v.volume = this.wired ? 1 : this.level;
     v.addEventListener('play', () => this.onPlay());
     for (const e of ['loadedmetadata', 'pause', 'ended']) v.addEventListener(e, () => this.onChange());
     v.addEventListener('error', () => {
       if (this.file !== v) return;
-      this.message = '無法播放這個檔案：網址可能失效，或瀏覽器不支援這個格式';
+      this.message = this.blob ? '瀏覽器不支援這個影片格式，請改用 MP4（H.264）或 WebM' : '無法播放這個檔案：網址可能失效，或瀏覽器不支援這個格式';
       this.onChange();
     });
     this.frame.replaceChildren(v);

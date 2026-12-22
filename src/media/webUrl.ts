@@ -3,7 +3,7 @@ import { parseVideoId } from './youtube';
 export type WebMedia =
   | { kind: 'youtube'; id: string; title: string; source: string }
   /** 影音檔的直接網址，用瀏覽器內建播放器 */
-  | { kind: 'file'; url: string; title: string; source: string }
+  | { kind: 'file'; url: string; title: string; source: string; local?: boolean }
   /** 其他網頁，用嵌入方式開啟 */
   | { kind: 'page'; url: string; title: string; source: string };
 

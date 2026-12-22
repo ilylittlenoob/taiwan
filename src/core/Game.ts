@@ -164,6 +164,14 @@ export class Game {
     this.input.attach(window);
     this.audio.attach(window);
     this.audio.onReady = () => this.music.connect(this.audio.mix!.ctx, this.audio.cabin!.input);
+    // 電腦裡的影片也走車內音響
+    this.unit.web.connect = (el) => {
+      const { mix, cabin } = this.audio;
+      if (!mix || !cabin) return null;
+      const src = mix.ctx.createMediaElementSource(el);
+      src.connect(cabin.input);
+      return () => src.disconnect();
+    };
     this.input.gamepad.onConnect = (p) => this.hud.toast(`搖桿已連接：${p.id.split('(')[0].trim()}`);
     this.input.gamepad.onDisconnect = (_, wasInUse) => {
       this.hud.toast('搖桿已斷線');
@@ -720,7 +728,7 @@ export class Game {
     this.audio.update(dt, {
       view: cam.matrixWorldInverse, body: this.visual.root.matrixWorld,
       place: { tunnel, canyon: level.echo[this.roadIndex] * (1 - tunnel) },
-      cabin, window: this.windowAt, playing: this.music.playing,
+      cabin, window: this.windowAt, playing: this.music.playing || this.unit.web.inCabin,
       car: running ? this.sense.read(car, level.road, this.roadIndex, { tunnel, cabin, wet: mode.env.rain > 0.3 ? 0.4 : 1 }) : null,
       ambience: running
         ? { camera: cam.position, altitude: (level.def.baseAltitude ?? 0) + this.pos.y, hour: env.hour, rain: mode.env.rain, snow: mode.env.snow, tunnel, cabin }
