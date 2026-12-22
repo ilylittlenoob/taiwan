@@ -339,7 +339,7 @@ function railing(city: City, e: Edge, off: Float32Array, k: number, m: MeshBuild
     };
     const open = (t: number) => {
       const [x, y, z] = at(t, inner, 0);
-      return city.covered(x, z, y, e);
+      return city.covered(x, z, y, e, -0.35);
     };
     let was = open(0);
     for (let q = 0; q < n; q++) {

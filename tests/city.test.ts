@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { City, guide, signal, type CityInfo, type CityRoads, type CityTileData, type Near } from '../src/city/CityData';
-import { layoutHome } from '../src/city/home';
+import { layoutHome, tm2 } from '../src/city/home';
 import { baseMeshes, detailMeshes, owned, type Mesh } from '../src/city/tile';
 
 const dir = 'public/levels/hsinchu/';
@@ -15,6 +15,14 @@ beforeAll(() => {
 }, 30000);
 
 describe('新竹城市資料', () => {
+  it('經緯度換算成 TM2 再減掉原點，誤差在幾公尺內', () => {
+    // 用虛構的竹東起點核對
+    const [x, y] = tm2(24.7352, 121.0862);
+    const [hx, hz] = city.info.home;
+    const { origin } = city.info;
+    expect(Math.hypot(x - origin.x - hx, origin.y - y - hz)).toBeLessThan(30);
+  });
+
   it('從竹東開得到國道，路線連續而且遵守單行道', () => {
     const route = city.route(from, (e) => !!e.gate)!;
     expect(route).not.toBeNull();

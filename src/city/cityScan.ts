@@ -40,7 +40,6 @@ export function networkAt(city: City, s: number): { x: number; y: number; z: num
   return { x: p.x - p.dz * d, y: p.y, z: p.z + p.dx * d, yaw: Math.atan2(p.dx, p.dz) };
 }
 
-export const debugStuck: { on: boolean; at: object[] } = { on: false, at: [] };
 const STEEP = [8, 9, 14, 16, 22, 28, 32, 14];
 
 export async function scanCity(world: Pick<CityWorld, 'city'>, load: TileLoader, tiles: { i: number; j: number }[]): Promise<ScanResult> {
@@ -210,7 +209,6 @@ export async function driveCity(w: CityWorld, load: TileLoader, from: [number, n
     const d = garage || !q || q.edge.oneway ? 0 : q.edge.half < 3.4 ? q.edge.half * 0.35 : Math.min(q.edge.half / 2, (q.edge.half - 0.4) / lanesOf(q.edge) / 2 + (lanesOf(q.edge) > 1 ? 0 : 0.1));
     return [p.x - p.fz * d, p.y, p.z + p.fx * d];
   };
-  const trail: [number, number][] = [];
   let gate = false;
   let hint = from ? 4 : 0;
   const place = async (i: number) => {
@@ -260,7 +258,6 @@ export async function driveCity(w: CityWorld, load: TileLoader, from: [number, n
     world.step(events);
     car.sync();
     t += 1 / 120;
-    if (debugStuck.on && step % 10 === 0) trail.push([car.position.x, car.position.z]);
     top = Math.max(top, car.speed * 3.6);
     events.drainContactForceEvents((ev) => {
       if (walls.has(ev.collider1()) || walls.has(ev.collider2())) hit = Math.max(hit, ev.totalForceMagnitude());
@@ -280,7 +277,6 @@ export async function driveCity(w: CityWorld, load: TileLoader, from: [number, n
     lastVy = vy;
     slow = car.speed < 0.6 ? slow + 1 / 120 : 0;
     if (slow > 4) {
-      if (debugStuck.on) debugStuck.at.push({ x: car.position.x, y: car.position.y, z: car.position.z, yaw: Math.atan2(f.x, f.z), trail: trail.slice(-300), road: road.samples.slice(Math.max(0, hint - 30), hint + 30).map((p) => [p.x, p.z]), up: car.uprightness });
       add('stuck', 4, 's', '卡住超過 4 秒');
       await place(Math.min(n - 1, hint + 10));
       resets++;

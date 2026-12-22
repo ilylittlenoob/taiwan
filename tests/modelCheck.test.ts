@@ -45,7 +45,7 @@ describe('AI 車模型', () => {
     const traffic = new Traffic(road, def, world);
     traffic.step(1 / 60, 8, { s: 2000, offset: 9, v: 27 });
     world.step();
-    const lamps = (traffic as unknown as { lamps: THREE.InstancedMesh }).lamps;
+    const lamps = (traffic as unknown as { fleet: { lamps: THREE.InstancedMesh } }).fleet.lamps;
     const v = traffic.vehicles[0];
     v.signal = 0;
     const red = (night: boolean, braking: boolean) => {

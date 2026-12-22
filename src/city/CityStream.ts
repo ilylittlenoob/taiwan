@@ -312,6 +312,9 @@ export class CityStream {
     put('pole', kit.geo.pole, kit.props);
     put('lamp', kit.geo.lamp, kit.props);
     put('lamp', kit.geo.lampHead, kit.lampGlow);
+    put('lamp', kit.geo.lampPool, kit.pool);
+    put('pole', kit.geo.poleLamp, kit.lampGlow);
+    put('pole', kit.geo.polePool, kit.pool);
     put('scooter', kit.geo.scooter, kit.props, SCOOTER_PAINT);
     put('scooter', kit.geo.scooterTrim, kit.props, [0xffffff]);
     const cars = m.spots.car;
@@ -345,7 +348,7 @@ export class CityStream {
       o.setMatrixAt(i, m);
       if (colors) o.setColorAt(i, c.set(colors[Math.floor(v) % colors.length]));
     }
-    o.castShadow = mat !== this.kit.lampGlow;
+    o.castShadow = mat !== this.kit.lampGlow && mat !== this.kit.pool;
     o.receiveShadow = true;
     o.computeBoundingSphere();
     o.userData.timer = '街景';

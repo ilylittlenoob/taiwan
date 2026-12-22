@@ -361,7 +361,7 @@ export class HeadUnit {
       const next = nextStop(f, fix.index);
       this.$('.unit-card h2').textContent = fix.place;
       this.$('.unit-alt').textContent = fix.altitude === null ? f.level : `海拔 ${Math.round(fix.altitude)} m`;
-      this.$('.unit-next').textContent = next ? `前往 ${next.name}，${metres(next.distance)}` : '';
+      this.$('.unit-next').textContent = next ? `${/[左右迴]轉|直行/.test(next.name) ? '接著' : '前往 '}${next.name}，${metres(next.distance)}` : '';
       const gps = this.$('.unit-gps');
       gps.hidden = !this.gps.lost;
       gps.textContent = this.gps.searching ? '重新定位中…' : 'GPS 訊號中斷，顯示最後的位置';

@@ -7,7 +7,7 @@ data/srtm/（SRTM 30 m 地形）、data/osm/highway-points.json（交流道名�
 
 輸出（座標公尺，x 向東、z 向南；高度是相對 base 的公分）：
 - city.json   範圍、交流道、公開版起點、地名
-- roads.json  路網：節點與路段（折線、寬度等級、單行、橋），遊戲用來組街道、規劃路線、跑車流
+- data/overture/city-roads.json  整理前的路網；接著要跑 node tools/bake-city.mjs 解出高低關係，才會產生 roads.json
 - heights.bin 25 m 地形、far.bin 200 m 遠景（uint16）
 - t/x_z.json  500 m 一格：4 m 的土地使用格子（RLE）與建築物輪廓、樓層、種類
 

@@ -217,7 +217,9 @@ export class CityKit {
   /** 路燈與號誌的燈面：顏色由 instanceColor 或頂點色決定，不受光 */
   readonly bulbs = new THREE.MeshBasicMaterial({ vertexColors: true });
   readonly lampGlow = new THREE.MeshBasicMaterial({ color: 0xffd9a0 });
-  readonly geo: Record<'tree' | 'far' | 'palm' | 'bamboo' | 'pole' | 'lamp' | 'lampHead' | 'scooter' | 'scooterTrim' | 'rider' | 'signal' | 'bulb', THREE.BufferGeometry>;
+  /** 路燈照在地面的光暈：不算真的光源，貼著地面加亮 */
+  readonly pool = new THREE.MeshBasicMaterial({ vertexColors: true, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -60 });
+  readonly geo: Record<'tree' | 'far' | 'palm' | 'bamboo' | 'pole' | 'lamp' | 'lampHead' | 'lampPool' | 'poleLamp' | 'polePool' | 'scooter' | 'scooterTrim' | 'rider' | 'signal' | 'bulb', THREE.BufferGeometry>;
   readonly cars: Partial<Record<ModelId, ReturnType<typeof modelGeometry>>> = {};
   private readonly atlas: THREE.CanvasTexture | null;
 
@@ -236,7 +238,7 @@ export class CityKit {
     this.atlas = typeof document === 'undefined' ? null : signAtlas(q.anisotropy);
     this.signs = make('object', { map: this.atlas, roughness: 0.6, emissive: 0xffffff, emissiveMap: this.atlas, emissiveIntensity: 0 }) as CityKit['signs'];
     this.geo = {
-      tree: tree(), far: farTree(), palm: palm(), bamboo: bamboo(), pole: pole(), lamp: lamp(), lampHead: lampHead(), scooter: scooter(true), scooterTrim: scooter(false), rider: rider(), signal: signalPole(), bulb: new THREE.SphereGeometry(0.13, 10, 8),
+      tree: tree(), far: farTree(), palm: palm(), bamboo: bamboo(), pole: pole(), lamp: lamp(), lampHead: lampHead(), lampPool: pool(13, 3.2), poleLamp: boxAt(0.22, 0.06, 0.4, 0, 6.6, 0.35, 0xffffff), polePool: pool(9, 0), scooter: scooter(true), scooterTrim: scooter(false), rider: rider(), signal: signalPole(), bulb: new THREE.SphereGeometry(0.13, 10, 8),
     };
     for (const id of MODEL_LIST) if (MODELS[id].kind === 'car' || MODELS[id].kind === 'suv') this.cars[id] = modelGeometry(id);
   }
@@ -244,11 +246,13 @@ export class CityKit {
   setNight(night: number): void {
     const on = THREE.MathUtils.smoothstep(night, 0.1, 0.8);
     this.signs.emissiveIntensity = on * 0.95;
+    this.pool.visible = on > 0.02;
+    this.pool.color.setRGB(0.34 * on, 0.25 * on, 0.14 * on);
     this.lampGlow.color.setRGB(0.45 + on * 3.2, 0.44 + on * 2.4, 0.42 + on * 1.3);
   }
 
   dispose(): void {
-    for (const m of [this.ground, this.road, this.marks, this.walls, this.detail, this.signs, this.wires, this.plants, this.props, this.bulbs, this.lampGlow]) m.dispose();
+    for (const m of [this.ground, this.road, this.marks, this.walls, this.detail, this.signs, this.wires, this.plants, this.props, this.bulbs, this.lampGlow, this.pool]) m.dispose();
     this.atlas?.dispose();
     for (const g of Object.values(this.geo)) g.dispose();
     for (const c of Object.values(this.cars)) {
@@ -423,6 +427,19 @@ function bamboo(): THREE.BufferGeometry {
 const pole = () => merge([rod(0.17, 0.11, 10.1, 0, 0, 0, 0xa8a49a, 8), boxAt(2.1, 0.09, 0.09, 0, 9.62, 0, 0x8a8f92), ...[-0.9, 0, 0.9].map((x) => rod(0.05, 0.04, 0.16, x, 9.66, 0, 0x7a4a3a, 6)), rod(0.2, 0.2, 0.62, 0.34, 7.9, 0, 0x9aa0a4, 10), boxAt(0.34, 0.5, 0.2, 0, 1.6, 0.2, 0xb8bcb8), boxAt(0.36, 1.2, 0.36, 0, 0.9, 0, 0xd8b82a)]);
 /** 路燈：燈臂朝本地 +Z */
 const lamp = () => merge([rod(0.1, 0.06, 8.2, 0, 0, 0, 0x9aa2a4, 8), boxAt(0.07, 0.07, 2.2, 0, 8.25, 1.05, 0x9aa2a4), boxAt(0.26, 0.1, 0.7, 0, 8.24, 2.2, 0x8a9294)]);
+/** 平貼地面的光暈：中心亮、邊緣漸暗；z 是往道路那一側偏多少 */
+function pool(radius: number, z: number): THREE.BufferGeometry {
+  const ring = new THREE.RingGeometry(0.01, radius, 20, 5);
+  ring.rotateX(-Math.PI / 2).translate(0, 0.32, z);
+  const p = ring.attributes.position;
+  const c = new Float32Array(p.count * 3);
+  for (let i = 0; i < p.count; i++) {
+    const k = Math.max(0, 1 - Math.hypot(p.getX(i), p.getZ(i) - z) / radius);
+    c.fill(k * k, i * 3, i * 3 + 3);
+  }
+  ring.setAttribute('color', new THREE.BufferAttribute(c, 3));
+  return ring;
+}
 const lampHead = () => merge([boxAt(0.2, 0.03, 0.56, 0, 8.18, 2.2, 0xffffff)]);
 /** 號誌：桿子在路邊，橫臂伸向路中（本地 −X），燈面朝 +Z，由左到右是紅、黃、綠 */
 export const SIGNAL_LAMPS = { red: [-3.42, 5.6, 0.2], yellow: [-3.0, 5.6, 0.2], green: [-2.58, 5.6, 0.2] } as const;

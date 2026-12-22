@@ -11,14 +11,18 @@ export function settleRoads(city: City, log: (s: string) => void = () => {}): vo
   city.index();
   for (const [x, z, dx, dz] of SHIFT) shift(city, x, z, dx, dz);
   smoothMotorways(city);
+  levelShort(city);
   squeeze(city);
-  if (spread(city, 1.3)) city.index();
+  for (let k = 0; k < 1 && spread(city, 1.3); k++) city.index();
   solve(city, 260, false, log);
   // 解完還有高低差的並行路段，再往旁邊挪一次
-  if (spread(city, 0.4)) city.index();
+  for (let k = 0; k < 1 && spread(city, 0.4); k++) city.index();
   joinCrossings(city);
   city.index();
-  solve(city, 160, true, log);
+  solve(city, 160, true, () => {});
+  joinCrossings(city);
+  city.index();
+  solve(city, 140, true, log);
   for (let n = 0; n < city.links.length; n++) {
     const e = city.links[n].length ? city.edges[city.links[n][0]] : null;
     if (e) city.node[n * 3 + 2] = e.a === n ? e.p[2] : e.p[e.p.length - 1];
@@ -60,10 +64,40 @@ function smoothMotorways(city: City): void {
   }
 }
 
+/** 分隔島開口、轉角的短路段：兩端高度先拉近，差額沿相連的路 70 m 內攤掉 */
+function levelShort(city: City): void {
+  const short = city.edges.filter((e) => e.cls !== 0 && e.length < 20 && e.a !== e.b);
+  for (const e of short) for (const n of [e.a, e.b]) for (const id of city.links[n]) city.refine(city.edges[id], 10, 0, city.edges[id].length);
+  const lift = (node: number, by: number) => {
+    city.node[node * 3 + 2] += by;
+    for (const id of new Set(city.links[node])) {
+      const o = city.edges[id];
+      const L = Math.min(70, o.length);
+      for (let i = 0; i < o.s.length; i++) {
+        const t = o.a === o.b ? 1 : clamp(1 - (o.a === node ? o.s[i] : o.length - o.s[i]) / L, 0, 1);
+        o.p[i * 3 + 2] += by * t * t * (3 - 2 * t);
+      }
+    }
+  };
+  const free = (n: number) => !city.links[n].some((id) => city.edges[id].cls === 0);
+  for (let pass = 0; pass < 12; pass++)
+    for (const e of short) {
+      const dy = city.node[e.b * 3 + 2] - city.node[e.a * 3 + 2];
+      const extra = Math.abs(dy) - 0.03 * e.length;
+      if (extra < 0.02) continue;
+      const [fa, fb] = [free(e.a), free(e.b)];
+      const by = (Math.sign(dy) * extra) / (Number(fa) + Number(fb) || 1);
+      if (fa) lift(e.a, by);
+      if (fb) lift(e.b, -by);
+    }
+}
+
 /** 自動解不開、手動挪開的節點：[x, z, 往東, 往南]（公尺） */
 const SHIFT: [number, number, number, number][] = [
   // 東大路匝道的交會點壓在武陵路高架橋的車道上
   [-6333, -4264, -4.2, -1.3],
+  // 經國大橋：主線尾端壓到夾在中間的下橋匝道
+  [-1633.9, -2154.5, -2.4, 0],
 ];
 
 function shift(city: City, x: number, z: number, dx: number, dz: number): void {
@@ -134,8 +168,8 @@ function simplify(e: Edge): void {
 
 /** 各等級的坡度上限；原本就比較陡的山路照原本的，但不超過 STEEP */
 const GRADE = [0.05, 0.06, 0.08, 0.1, 0.12, 0.17, 0.2, 0.09];
-const STEEP = [0.055, 0.075, 0.13, 0.15, 0.2, 0.27, 0.3, 0.13];
-const GAP = 4.6;
+const STEEP = [0.055, 0.075, 0.12, 0.14, 0.18, 0.22, 0.25, 0.12];
+const GAP = 5.2;
 
 /** 重疊處的一個約束：頂點 i 對另一條路的 j～j+1 之間 t 處，h 是那條路在該處的橫坡高差 */
 interface Pair { e: Edge; o: Edge; at: number; i: number; j0: number; j1: number; t: number; h: number; sign: number }
@@ -149,7 +183,7 @@ function solve(city: City, rounds: number, banked: boolean, log: (s: string) => 
       // 剛出路口、和相鄰路段重疊的那一小段不算
       const near = (k: number) => Math.hypot(city.node[k * 3] - p.x, city.node[k * 3 + 1] - p.z) < city.span[k] + e.half + 3;
       const [na, nb] = [near(e.a), near(e.b)];
-      hit = touching(city, e, p.x, p.z).some(({ o }) => !(na && (o.a === e.a || o.b === e.a)) && !(nb && (o.a === e.b || o.b === e.b)));
+      hit = touching(city, e, p.x, p.z, s).some(({ o }) => o === e || !(na && (o.a === e.a || o.b === e.a)) && !(nb && (o.a === e.b || o.b === e.b)));
     }
     if (hit) city.refine(e, 5, 0, e.length);
   }
@@ -208,7 +242,7 @@ function solve(city: City, rounds: number, banked: boolean, log: (s: string) => 
     };
     for (let i = 0; i < e.s.length; i++) {
       const now = new Set<number>();
-      for (const q of touching(city, e, e.p[i * 3], e.p[i * 3 + 1])) {
+      for (const q of touching(city, e, e.p[i * 3], e.p[i * 3 + 1], e.s[i])) {
         now.add(q.o.id);
         const d = city.at(e, e.s[i]);
         const l = q.o.s[q.seg + 1] - q.o.s[q.seg] || 1;
@@ -236,7 +270,12 @@ function solve(city: City, rounds: number, banked: boolean, log: (s: string) => 
       const l = Math.max(0.5, e.s[i + 1] - e.s[i]);
       A.push(a);
       B.push(b);
-      M.push(Math.max(GRADE[e.cls], Math.min(STEEP[e.cls], Math.abs(Y0[a] - Y0[b]) / l)) * l);
+      let g = Math.max(GRADE[e.cls], Math.min(STEEP[e.cls], Math.abs(Y0[a] - Y0[b]) / l));
+      // 同一個大路口裡的短路段、髮夾彎要平緩，不然路面內外側會錯開
+      if (e.length < 14) g = Math.min(g, 0.05);
+      const [u, v] = [city.at(e, Math.max(0, e.s[i] - 7)), city.at(e, Math.min(e.length, e.s[i + 1] + 7))];
+      if (u.dx * v.dx + u.dz * v.dz < 0.75) g = Math.min(g, 0.06);
+      M.push(g * l);
     }
   const sum = new Float64Array(n);
   const deg = new Float64Array(n);
@@ -311,12 +350,14 @@ function solve(city: City, rounds: number, banked: boolean, log: (s: string) => 
 }
 
 /** 和這一點的路面重疊的其他路段，每條取最近的一處 */
-function touching(city: City, e: Edge, x: number, z: number): { o: Edge; seg: number; t: number; side: number }[] {
+function touching(city: City, e: Edge, x: number, z: number, s: number): { o: Edge; seg: number; t: number; side: number }[] {
   const best = new Map<number, { o: Edge; seg: number; t: number; side: number; d: number }>();
   const list = city.around(x, z);
   for (let q = 0; q < list.length; q += 2) {
     const o = city.edges[list[q]];
-    if (o === e) continue;
+    // 自己繞回來的地方（髮夾彎、迴圈匝道）也算
+    if (o === e && Math.min(Math.abs(e.s[list[q + 1]] - s), Math.abs(e.s[list[q + 1] + 1] - s)) < e.half * 2 + 3) continue;
+    if (o === e && s > e.s[list[q + 1]] && s < e.s[list[q + 1] + 1]) continue;
     const k = list[q + 1] * 3;
     const p = o.p;
     const dx = p[k + 3] - p[k];
@@ -347,7 +388,7 @@ function squeeze(city: City): void {
       if (dy < 0.3 || dy > 4.8) continue;
       const f = (q.distance - 0.3) / (e.half + q.edge.half);
       if (f >= 1) continue;
-      for (const o of [e, q.edge]) half.set(o, Math.min(half.get(o) ?? o.half, Math.max(o.half * f, Math.min(o.half, 1.9))));
+      for (const o of [e, q.edge]) half.set(o, Math.min(half.get(o) ?? o.half, Math.max(o.half * f, Math.min(o.half, o.oneway || o.cls > 5 ? 1.9 : 3))));
     }
   for (const [e, h] of half) e.half = h;
 }
@@ -439,8 +480,8 @@ function joinCrossings(city: City): void {
   const EASE = 14;
   for (const { e, node, gx, gz, reach } of plan) {
     const f = e.a === node;
-    const R = Math.min(reach, e.length * 0.4);
-    const end = Math.min(R + EASE, e.length * 0.6);
+    const R = Math.min(reach, e.length * 0.7);
+    const end = Math.min(R + EASE, e.length * 0.95);
     // 在接回原高度的範圍內補點
     const extra = [R * 0.5, R, R + (end - R) * 0.25, (R + end) / 2, R + (end - R) * 0.75, end].map((d) => (f ? d : e.length - d));
     // 太靠近折點的不補：急彎內側的面會翻過來
@@ -462,7 +503,7 @@ function joinCrossings(city: City): void {
       const k = t * t * (3 - 2 * t);
       const plane = ny + gx * (p.x - nx) + gz * (p.z - nz);
       q.set([p.x, p.z, plane + (p.y - plane) * k], i * 3);
-      bank[i] = p.bank + (-p.dz * gx + p.dx * gz) * (1 - k);
+      bank[i] = p.bank * k + (-p.dz * gx + p.dx * gz) * (1 - k);
     });
     e.p = q;
     e.bank = bank;
