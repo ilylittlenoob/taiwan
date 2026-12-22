@@ -14,8 +14,8 @@
 - `node tools/build-wuling-full.mjs [--refresh] [--range a-b]`：台14甲全程（霧社→武嶺）。`road.json`（道路、里程對照、地名、檢查點、OSM 建築）、`chunks/x_z.bin`（500 m 區塊，20 m 網格）、`far.bin`（100 m 遠景）；`--range` 只重算某段公里數的區塊
 - `node tools/fetch-highway.mjs [--refresh]` 下載國道 OSM 到 `data/osm/highway-*.json`；`node tools/build-highway.mjs [--route n1s|n3n] [--range a-b] [--no-terrain]` 產生 `public/levels/highway/`：國1 南下、國3 北上各一條（單一行車方向），交流道（以出口編號校正里程）、服務區、ETC 門架、測速、橋梁、隧道、隔音牆、匝道；1 km 近景區塊、10 km 遠景區塊。OSM 主線的缺口（缺 ref、標錯 ref 的路段）列在工具的 `PATCH`；縱坡限制 5%。DTM 用 `openDtm` 分塊讀取，不會整個全島載入
 
-- `npm run scan-cars`：車輛模型穿模檢查（Node）：輪胎壓縮 3 cm（紅）／8 cm（黃）含前輪打滿、排氣管露出與噴火節點、內裝穿出車身、後照鏡貼合。改 `cars/` 的外型或 `buildCar.ts` 後要紅 0（`tests/carCheck.test.ts` 也會檢查）
-- 開發用車輛檢視：`/debug/cars.html?view=front|rear|side|top|nose|tail|inside|cabin|wheel&car=id,id`；`&traffic=1` 看 AI 車款
+- `npm run scan-cars`：車輛模型穿模檢查（Node）：輪胎壓縮 3 cm（紅）／8 cm（黃）含前輪打滿、排氣管露出與噴火節點、內裝穿出車身、後照鏡貼合。改 `cars/` 的外型或 `buildCar.ts` 後要紅 0（`tests/carCheck.test.ts` 也會檢查）。AI 車款一起檢查（`src/traffic/modelCheck.ts`）：網格封口、面朝外（反了會看穿）、z-fighting、車尾牌照、車燈懸空
+- 開發用車輛檢視：`/debug/cars.html?view=front|rear|side|top|nose|tail|inside|cabin|wheel&car=id,id`；`&traffic=1` 看 AI 車款（`&double=1` 兩面都畫，破圖因此消失就是面方向反了；`&lit=1` 亮燈）
 
 - `npm run scan -- --level <id|all|highway-n1s|highway-n1s-3> [--no-drive] [--fix]`：關卡品質掃描（`all` 只掃國道第一段；`highway-<路線>` 掃全部分段）（Node，不用瀏覽器）。第一層每 1 m 九個橫向點做靜態檢查，第二層用真正的車輛物理以 40、80 km/h 自動駕駛。報告在 `reports/scan-<關卡>-<日期>.html` 與 `.json`，會和上一次（`-latest.json`）比較新增與修好；`--fix` 把地形穿出與浮空、埋入的設施寫進 `public/levels/<id>/fixes.json` 再重掃。遊戲裡按 F4 跑同一份靜態檢查並在畫面上標出；報告的「在遊戲中開啟」連到 `/?level=<id>&at=<公尺>&scan=1`
 
@@ -113,6 +113,8 @@ tests/
 
 ## 重要約定
 
+- **新增或修改車輛（玩家的車與 AI 車）之後，必須執行 npm run scan-cars，紅色必須為 0。**
+- **隱私**：家的住址與座標只能放在 `config/home.local.json`（已在 .gitignore），不可提交，也不可出現在畫面、存檔、報告、測試或註解；畫面只顯示「家」。
 - **座標**：公尺、Y 向上。車頭朝本地 +Z，所以本地右方是 **-X**。`steer > 0` 是右轉；道路曲率 `k > 0` 是右彎；橫向偏移 `offset > 0` 是道路右側。台灣靠右行駛。
 - **輸入**：遊戲邏輯只能讀 `InputManager`，不可直接碰鍵盤事件或 `navigator.getGamepads()`。`throttle`/`brake` 0~1、`steer` -1~1。
 - **扳機**：一律讀 `button.value`。Chrome 在扳機剛壓下時 `pressed` 就是 true，用它會失去半油門。
@@ -138,7 +140,7 @@ tests/
 - **路邊設施不要手動擺**：改 `roadside.ts` 的規則，關卡資料只給參數。國道的設施在 `planMotorwayProps`，邊緣在 `planMotorwayEdges`。
 - **道路斷面**：一律讀 `road.w`（`lane`、`rail`、`edge`、`spawn`、`markings`），不要用全域的 `ROAD`（那只是山路的預設值）。國道用 `motorway(車道數)`：單一行車方向，中心線在鋪面中央，左側是中央分隔。
 - **國道的橋與隧道**：高架段（`TerrainField.deck`）地形不墊高，橋墩由 `Bridges.ts` 依路廊高度擺；隧道（`TerrainField.tunnel`）山體保留在隧道上方，國道用 `tunnelBores` 雙孔。服務區是 `Lot`（kind 'service'），那一側的護欄改成 'open'，停車場地面用 `lotSurfaces`（畫面與碰撞同一份）。國道各段的修正檔在 `public/levels/highway-<路線>-<段>/fixes.json`。
-- **國道玩法**：`MotorwayTrip`（純計算、有測試）管通行費、罰單、守法模式扣分與存檔格式；油量用 `CarStatus.floor`（國道開油量系統時為 0）。車流在 `src/traffic/Traffic.ts`（車款外型在 `models.ts`：橫切面組成，車窗用頂點色、車身色用 instance color）：IDM 跟車、沒有物理（運動學碰撞體），換段用 `rebase`、換路線用 `reset`；行為看 `tests/traffic.test.ts`。
+- **國道玩法**：`MotorwayTrip`（純計算、有測試）管通行費、罰單、守法模式扣分與存檔格式；油量用 `CarStatus.floor`（國道開油量系統時為 0）。車流在 `src/traffic/Traffic.ts`（車款外型在 `models.ts`：橫切面組成，分成 `paint` 車身色與 `trim` 固定顏色兩個網格，共用矩陣；車燈是獨立方塊，位置由 `lamps` 依車身表面算出）：IDM 跟車、沒有物理（運動學碰撞體），換段用 `rebase`、換路線用 `reset`；行為看 `tests/traffic.test.ts`。
 - **國道換段不可卡**：下一段用 `Level.steps` 分成好幾個工作建，`Level.warm` 每幾步預建換段點附近一段，最後用 `Game.upload` 分批以真材質畫到 64×64 的畫布（ANGLE 第一次真的畫才轉換頂點資料）。改這裡要在瀏覽器量換段那一幀（窗格要看得到）。
 - **國道的浮動原點**：`highway.ts` 把路線切成 24 km 一段（前後重疊 3 km），每段的座標原點在該段中心。開到換段點前 3 km 在背景建好下一段，到換段點時 `Game.swapLeg` 換掉關卡並用 `VehicleSim.shift`、`ChaseCamera.shift` 平移車子與鏡頭。跨段的資料（通行費、罰單）一律用路線里程 `leg.from + s`（`MotorwayTrip`）。
 - **地形高度**：路旁 26 m 內一律由 `Corridor` 決定，不要再直接讀 `TerrainField` 擺東西。地形網格在坡面底下壓低 1.6 m，近路網格 48 格、其他 16／8／4 格（都整除 48），相鄰網格邊界頂點對齊較粗的一邊，不會有接縫。地面碰撞體就是畫面上的路緣坡面網格（`Level.groundGeometries()`）。

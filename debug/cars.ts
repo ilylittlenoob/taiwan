@@ -52,6 +52,27 @@ const h = (innerHeight - 30) / rows;
 // ?traffic=1：路上 AI 車的車款
 const traffic = q.get('traffic') === '1';
 const TRAFFIC_PAINTS = [0xe8e8e6, 0x8c9196, 0x2b3d5e, 0xf2c21b, 0x7a1c1c, 0xf4f4f2, 0x2a6db5, 0xd84c2a];
+/** ?double=1 兩面都畫（破圖時用來判斷是不是面的方向反了）；?lit=1 車燈亮 */
+function trafficCar(id: (typeof MODEL_LIST)[number], paint: number): THREE.Object3D {
+  const { paint: body, trim, lamps } = modelGeometry(id);
+  const side = q.get('double') === '1' ? THREE.DoubleSide : THREE.FrontSide;
+  const root = new THREE.Group();
+  const add = (g: THREE.BufferGeometry, color: number) => {
+    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ side, vertexColors: true, roughness: 0.45, metalness: 0.3, color }));
+    m.castShadow = true;
+    root.add(m);
+  };
+  add(body, MODELS[id].paint ?? paint);
+  add(trim, 0xffffff);
+  const lit = q.get('lit') === '1';
+  for (const k of [-1, 1])
+    for (const [l, color] of [[lamps.tail, lit ? 0xff2a1a : 0x6a0c08], ...(lit ? [[lamps.head, 0xfff4dc]] : [])] as [typeof lamps.tail, number][]) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(l.w, l.h, l.d), new THREE.MeshBasicMaterial({ color, toneMapped: false }));
+      m.position.set(k * l.x, l.y, l.z);
+      root.add(m);
+    }
+  return root;
+}
 const scenes = (traffic ? (MODEL_LIST as unknown as typeof list) : list).map((car, i) => {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x8d969e);
@@ -67,7 +88,7 @@ const scenes = (traffic ? (MODEL_LIST as unknown as typeof list) : list).map((ca
   scene.add(ground);
   const id = car as unknown as (typeof MODEL_LIST)[number];
   const model: THREE.Object3D = traffic
-    ? Object.assign(new THREE.Mesh(modelGeometry(id), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.3, color: MODELS[id].paint ?? TRAFFIC_PAINTS[i % TRAFFIC_PAINTS.length] })), { castShadow: true })
+    ? trafficCar(id, TRAFFIC_PAINTS[i % TRAFFIC_PAINTS.length])
     : buildCar(car);
   if (traffic) model.scale.setScalar(4.5 / Math.max(4.5, MODELS[id].length));
   else placeWheels(model, car);

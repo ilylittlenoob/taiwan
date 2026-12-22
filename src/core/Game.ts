@@ -713,7 +713,7 @@ export class Game {
     this.visual.wetness = Math.max(s.mode.env.rain, s.mode.env.wet * 0.5);
     this.visual.update(time, car, this.lights);
     s.lamps.update(this.visual.headlights, env.mist, env.light.night);
-    this.traffic?.render(env.light.night > 0.4);
+    this.traffic?.render(env.light.night > 0.4, this.chase.camera.position);
 
     if (running)
       this.chase.update(dt, this.pos, this.rot, car.velocity, car.speed, {

@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { checkModels } from '../traffic/modelCheck';
+import { MODEL_LIST, MODELS } from '../traffic/models';
 import { buildCar } from './buildCar';
 import { CARS, groundOf, type CarSpec } from './cars';
 
@@ -202,6 +204,15 @@ export function main(): number {
     console.log(`${mine.some((i) => i.level === 'red') ? '✗' : '✓'} ${c.name}（${c.id}）${mine.length ? '' : '：沒有問題'}`);
     for (const i of mine) console.log(`    ${i.level === 'red' ? '紅' : '黃'} ${i.kind} ${i.part}：${i.detail}`);
   }
-  console.log(`\n紅色 ${red}，黃色 ${issues.length - red}`);
-  return red ? 1 : 0;
+  // 路上的 AI 車款
+  const models = checkModels();
+  console.log('\nAI 車');
+  for (const id of MODEL_LIST) {
+    const mine = models.filter((i) => i.model === id);
+    console.log(`${mine.some((i) => i.level === 'red') ? '✗' : '✓'} ${MODELS[id].name}（${id}）${mine.length ? '' : '：沒有問題'}`);
+    for (const i of mine) console.log(`    ${i.level === 'red' ? '紅' : '黃'} ${i.kind}：${i.detail}`);
+  }
+  const total = red + models.filter((i) => i.level === 'red').length;
+  console.log(`\n紅色 ${total}，黃色 ${issues.length + models.length - total}`);
+  return total ? 1 : 0;
 }
