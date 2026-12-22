@@ -10,3 +10,4 @@ data/dtm/*
 # 可以重新下載的大檔（tools/fetch-overture.py）
 /data/overture
 /data/srtm
+__pycache__
