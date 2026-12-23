@@ -47,7 +47,7 @@
 | 武嶺（真實道路與地形；清晨、午後、冬季、星空）、測試環道（晴、雨、夜、隧道） | 完成，待試玩 |
 | 擬真傳動：引擎慣量、離合器、渦輪遲滯、補油降檔、空氣密度 | 完成，待試玩 |
 | 超高畫質細節：路面貼花與視差、3D 草葉、冷杉 impostor、SSGI、TAA、ray-march 雲海、星空、車內視角、照片模式 | 完成，待試玩 |
-| 四級畫質、自訂項目、自動偵測、動態解析度、F3 效能面板 | 完成（WebGL） |
+| 四級畫質（只調整內容，不降解析度）、解析度獨立設定、自訂項目、自動偵測、F3 效能面板 | 完成（WebGL），待真機確認 fps |
 | 甩尾與反打：依滑移角解除轉向限制、回正力矩、反打輔助、ESC 三段 | 完成，待試玩 |
 | 3D 空間音效：HRTF／立體聲／環繞、車內隔音、隧道殘響、混音群組 | 完成，待試聽（環繞與都卜勒未實測） |
 | 車機：本機音樂與影片（走車內音響）、任何網址的影音、導航、車輛、天氣；車內視角影片貼在中控台螢幕 | 完成，待試玩 |
@@ -82,7 +82,8 @@ src/
   core/
     Game.ts            狀態（title / driving / paused）、關卡載入與釋放、串接所有系統
     Loop.ts            固定步長（120 Hz）物理 + 可變更新率畫面、FPS 上限
-    quality.ts         全部畫質數值、自訂項目、動態解析度
+    quality.ts         全部畫質數值、自訂項目（只有內容與精細度，不含解析度）
+    resolution.ts      渲染像素比、銳化強度、動態解析度
     autoQuality.ts     detect-gpu 判斷起始畫質、開場 5 秒實測
     Renderer.ts        WebGLRenderer + 後製、車身即時反射
     effects.ts volumetrics.ts  自製後製效果
@@ -98,6 +99,7 @@ src/
     cars/              每台車一個設定檔；types.ts 是欄位說明，index.ts 自動收集
     VehicleSim.ts      物理，只讀 CarSpec，不依賴畫面
     Powertrain.ts      引擎、離合器、變速箱、渦輪、空氣密度
+    Smoke.ts           輪胎煙與冷車排氣
     CarStatus.ts       車機顯示的油耗、水溫、胎溫（只供顯示，不影響操控）
     carSurface.ts      金屬片車漆、髒污、玻璃水珠、胎壁變形
     lookMath.ts        視角的死區曲線與角度範圍
@@ -148,6 +150,8 @@ tests/
 - **公開版的起點**（`cities.json` 的 `start`）是公開地點，不可用任何人的住址。新竹是使用者指定的竹中車站正對面（車站模型是 `LandmarkModels.ts` 的 `railstation`，月台高度要配合 `CityStream.railway` 的高架軌面）；其他城市選平坦、不在學校裡、離大路近的路。只改 `start` 時，`public/levels/<城市>/city.json` 的 `home` 要一起改。
 - **城市的其他起點**：`cities.json` 的 `starts`（區域座標，只能是公開地點）加一筆，再到 `registry.ts` 加一個 `LevelEntry`（`loadTown(城市, 起點)`，`start` 是選單上的名稱）。和原本共用同一張地圖（`def.id` 不變），掃描用 `--level hsinchu-jubei`。
 - **城市的穿山隧道**（`Edge.tunnel`）：地面不為它整平（`City.ground` 會略過），洞口的地面三角形由 `tile.ts` 拿掉；路面、內壁、洞口在 `tunnel()`。覆土不到 8 m 的部分做成路塹。平地的「地下道」不是隧道，是挖深的平面道路。路邊落差 2 m 以上會自動加護欄。
+- **城市的樹與停車格**：樹一律經過 `hitsRoad`（樹冠不可伸進車道、不可穿出橋面），`CROWNS` 要和 `kit.ts` 的模型一致；停車格一律用 `parkingSlots`（橋、隧道、橋頭、引道沒有），標線、停著的車與車流的靠邊距離都讀它。掃描會檢查樹（紅色）。山路與國道的植物用 `Vegetation.ts` 的 `REACH`。
+- **城市的路線會變**：導航後 `level.road` 會換成別的長度，不可直接用 `roadIndex` 去讀關卡建立時的陣列（`ice`、`echo` 要用 `iceAt`、`echoAt`）；曾經讀到 undefined，抓地力變成 NaN，畫面全黑卡死。下載失敗的格子要放開並重試，不然車子會一直等路面。
 - **導航**：目的地離家 60 m 內一律當作「家」，不可顯示地址，也不可存進最近的目的地。輸入的文字不可送到任何網站。目的地在路的中間：`planRoute` 算到那裡為止（`tests/city.test.ts`）。
 - **天氣**：場景一律讀 `env.preset`（每幀會變），不要讀 `mode.env`（關卡原本的設定）。天氣服務只能送 `stations.ts` 的固定座標。加法混色的 ShaderMaterial 不可寫入 alpha，畫面會出現暗斑。
 - **DTM 保留路堤、不含橋面**：從路堤下穿過的路，`build-city.py` 用兩側地面的高度（箱涵）；橋頭凹陷會填平。改這些規則後要重跑 `bake-city.mjs` 與新竹掃描（靜態＋六條自動駕駛）。
@@ -185,6 +189,9 @@ tests/
 - `installAtmosphere()` 必須在任何材質建立之前呼叫一次。材質用 `weathered(mat, 類型)` 才會有濕、雪、冰與風。
 - three 的 shader 裡 float 不可和整數比較；改 shader 後要在瀏覽器確認 console 沒有錯誤，編譯失敗只會讓物件變黑。
 - 場景每次重建都會整批 dispose：`levels/` 不可有模組層級的共用材質或貼圖。
+- **解析度和畫質等級無關**（使用者指定）：`quality.ts` 不可出現解析度；渲染像素比只由 `resolution.ts` 決定，任何情況不低於 1.0，預設「平衡」，只有玩家選「效能」或開動態解析度（下限 0.85 倍）才會降低，而且要銳化。效能不夠時找出最吃效能的效果去調整，不可動解析度。每個等級都要有抗鋸齒、色調映射、看得清楚的標線與路牌；貼圖最低 1024。HUD、選單、地圖一律用原生解析度。
+- **低畫質的陰影**：車子附近 50 m 是即時的，其他是 `SunShadows` 烘焙的一張（走 70 m、太陽移動或載入新景物才重畫）；會動的東西要列在 `sun.movers`，不然影子會留在地上。視距以外由 `ATMO[19]` 的霧遮住，留下遠山剪影。
+- **後製的最後一步要畫到畫面上**：停用最後一個 pass 時要把 `renderToScreen` 交給前一個，不然整個畫面是黑的。
 - 畫質數值只寫在 `quality.ts`。新效果預設只在超高開啟；共用 shader 裡的新計算要能在其他等級關掉，中、低才不會變慢。
 - shader 的步進迴圈裡取貼圖用 `textureLod`；`texture()` 會讓 GPU 無法略過迴圈（體積雲曾因此慢 4 倍）。
 - 車上的小零件不投影；名稱列在 `buildCar.ts` 的 `CABIN_PARTS`、`FINE_PARTS`。

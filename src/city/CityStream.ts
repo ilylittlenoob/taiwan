@@ -130,6 +130,11 @@ export class CityStream {
       this.request(at.x, at.z);
       this.release(at.x, at.z);
       this.refreshCoarse();
+      for (const t of this.tiles.values())
+        for (const o of t.detail?.children ?? []) {
+          const s = o.userData.near && (o as THREE.InstancedMesh).boundingSphere;
+          if (s) o.visible = Math.hypot(s.center.x - at.x, s.center.z - at.z) < this.near + s.radius;
+        }
     }
     for (const t of this.tiles.values()) if (t.signals && this.distance(t, at.x, at.z) < 500) this.lights(t.signals);
   }
@@ -343,13 +348,9 @@ export class CityStream {
       g.add(new THREE.LineSegments(w, kit.wires));
     }
     const put = (k: SpotKind, geo: THREE.BufferGeometry, mat: THREE.Material, colors?: number[]) => {
-      const o = this.spots(m.spots[k], geo, mat, colors);
-      if (o) g.add(o);
+      this.street(g, m.spots[k], geo, mat, colors);
     };
-    for (const k of ['tree', 'palm', 'bamboo'] as const) {
-      const o = this.spots(this.thin(m.spots[k]), kit.geo[k], kit.plants);
-      if (o) g.add(o);
-    }
+    for (const k of ['tree', 'palm', 'bamboo'] as const) this.street(g, this.thin(m.spots[k]), kit.geo[k], kit.plants);
     put('pole', kit.geo.pole, kit.props);
     put('lamp', kit.geo.lamp, kit.props);
     put('lamp', kit.geo.lampHead, kit.lampGlow);
@@ -367,13 +368,36 @@ export class CityStream {
         for (let i = 0; i < cars.length; i += 5) if (cars[i + 4] % CARS.length === k) mine.push(...cars.subarray(i, i + 5));
         const list = new Float32Array(mine);
         const model = kit.cars[id]!;
-        const paint = this.spots(list, model.paint, kit.props, id === 'taxi' ? [0xf2c21c] : PAINT);
-        const trim = this.spots(list, model.trim, kit.props, [0xffffff]);
-        if (paint) g.add(paint, trim!);
+        this.street(g, list, model.paint, kit.props, id === 'taxi' ? [0xf2c21c] : PAINT);
+        this.street(g, list, model.trim, kit.props, [0xffffff]);
       });
     g.updateMatrixWorld(true);
     t.detail = g;
     this.root.add(g);
+  }
+
+  /** 一格的街景分成 4×4 小塊，超出範圍或在鏡頭外的小塊不畫；小塊的中心在 userData.cell */
+  private split(s: Spots | undefined): Spots[] {
+    if (!s?.length) return [];
+    const { bounds } = this.city.info;
+    const size = this.city.info.tile / 4;
+    const cells = new Map<string, number[]>();
+    for (let i = 0; i < s.length; i += 5) {
+      const key = `${Math.floor((s[i] - bounds[0]) / size)},${Math.floor((s[i + 2] - bounds[1]) / size)}`;
+      const c = cells.get(key);
+      const one = s.subarray(i, i + 5);
+      if (c) c.push(...one);
+      else cells.set(key, [...one]);
+    }
+    return [...cells.values()].map((v) => new Float32Array(v));
+  }
+
+  private street(g: THREE.Group, s: Spots | undefined, geo: THREE.BufferGeometry, mat: THREE.Material, colors?: number[]): void {
+    for (const part of this.split(s)) {
+      const o = this.spots(part, geo, mat, colors)!;
+      o.userData.near = true;
+      g.add(o);
+    }
   }
 
   /** 依畫質減少植被：每次留下同樣的那幾棵 */
