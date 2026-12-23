@@ -133,7 +133,7 @@ export class CityTraffic {
           const p = this.city.at(e, v.forward ? e.length - c + 1 : c - 1);
           const k = v.forward ? 1 : -1;
           // 和 tile.ts 的號誌位置相同，燈號才一致
-          const state = signal(p.x - p.dz * k * (e.half + 0.5), p.z + p.dx * k * (e.half + 0.5), dx, dz, clock);
+          const state = signal(p.x - p.dz * k * (p.half + 0.5), p.z + p.dx * k * (p.half + 0.5), dx, dz, clock);
           hold = state === 'red' || (state === 'yellow' && stop > (v.v * v.v) / 7);
         } else if (stop < 12 && e.cls >= 5 && v.wait < 5) {
           const [nx, nz] = [this.city.node[node * 3], this.city.node[node * 3 + 1]];

@@ -50,10 +50,10 @@ export function layoutHome(city: City, x: number, z: number): HomePlan {
   /** 房子與門前空地離其他街道的最近距離 */
   const free = (road: Near, k: number) => {
     let worst = Infinity;
-    for (let d = road.edge.half + 3; d <= road.edge.half + HOUSE.yard + HOUSE.depth + 1; d += 2)
+    for (let d = road.half + 3; d <= road.half + HOUSE.yard + HOUSE.depth + 1; d += 2)
       for (const w of [-HOUSE.width / 2, 0, HOUSE.width / 2]) {
         const n = city.nearest(road.x + -road.dz * k * d + road.dx * w, road.z + road.dx * k * d + road.dz * w, null, 30, (e) => e !== road.edge);
-        worst = Math.min(worst, n ? n.distance - n.edge.half : 30);
+        worst = Math.min(worst, n ? n.distance - n.half : 30);
       }
     return worst;
   };
@@ -68,7 +68,7 @@ export function layoutHome(city: City, x: number, z: number): HomePlan {
     seen.add(e);
     for (let s = Math.min(8, e.length / 2); s <= Math.max(e.length - 8, e.length / 2); s += 4) {
       const p = city.at(e, s);
-      const n: Near = { edge: e, s, x: p.x, z: p.z, y: p.y, distance: 0, dx: p.dx, dz: p.dz };
+      const n: Near = { edge: e, s, x: p.x, z: p.z, y: p.y, distance: 0, dx: p.dx, dz: p.dz, half: p.half };
       const away = Math.hypot(p.x - first.x, p.z - first.z);
       if (away > best) continue;
       for (const k of [1, -1]) {
@@ -77,10 +77,10 @@ export function layoutHome(city: City, x: number, z: number): HomePlan {
       }
     }
   }
-  const reach = road.edge.half + HOUSE.yard + HOUSE.depth;
+  const reach = road.half + HOUSE.yard + HOUSE.depth;
   const [nx, nz] = [-road.dz * side, road.dx * side];
   const at = (d: number): [number, number] => [road.x + nx * d, road.z + nz * d];
-  const face = road.edge.half + HOUSE.yard;
+  const face = road.half + HOUSE.yard;
   const front = at(face);
   const center = at(face + HOUSE.depth / 2);
   const car = at(face + 4.2);

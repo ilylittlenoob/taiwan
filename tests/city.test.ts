@@ -2,13 +2,14 @@ import CITIES from '../src/city/cities.json';
 import fs from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { City, guide, signal, type CityInfo, type CityRoads, type CityTileData, type Near } from '../src/city/CityData';
+import { City, guide, signal, through, type CityInfo, type CityRoads, type CityTileData, type Near } from '../src/city/CityData';
 import { loadCityForTest } from './cityData';
+import { railHeights } from '../src/city/rails';
 import { layoutHome, tm2 } from '../src/city/home';
 import { CityLevel } from '../src/city/CityLevel';
 import { Level } from '../src/levels/Level';
 import { planRoute } from '../src/levels/cities';
-import { baseMeshes, CROWNS, detailMeshes, hitsRoad, owned, parkable, parkingSlots, type Mesh } from '../src/city/tile';
+import { baseMeshes, CROWNS, detailMeshes, hitsRoad, owned, parkable, parkingSlots, railRuns, type Mesh } from '../src/city/tile';
 
 const dir = 'public/levels/hsinchu/';
 let city: City;
@@ -223,9 +224,72 @@ describe('重新規劃路線', () => {
   });
 });
 
+describe('橋頭的護欄與路寬', () => {
+  /** 只有兩段相接、直直過去的橋頭 */
+  const joints = () => city.links.flatMap((ids, n) => {
+    const pair = ids.length === 2 && ids.some((id) => city.edges[id].bridge) ? through(city, n) : null;
+    return pair && !pair.some((e) => e.tunnel) ? [{ n, pair }] : [];
+  });
+
+  it('橋和引道在接點一樣寬，沿路慢慢變化', () => {
+    const list = joints();
+    expect(list.length).toBeGreaterThan(300);
+    const uneven = list.filter(({ n, pair }) => {
+      const [a, b] = pair.map((e) => e.w[e.a === n ? 0 : e.w.length - 1]);
+      return Math.abs(a - b) > 0.05;
+    });
+    expect(uneven.length / list.length).toBeLessThan(0.005);
+    for (const e of city.edges) for (let i = 1; i < e.w.length; i++) expect(Math.abs(e.w[i] - e.w[i - 1])).toBeLessThan((e.s[i] - e.s[i - 1]) / 14 + 0.1);
+  });
+
+  it('護欄在接點連得起來，引道上繼續延伸', () => {
+    let [whole, broken] = [0, 0];
+    for (const { n, pair } of joints()) for (const e of pair) for (const k of [-1, 1]) {
+      const runs = railRuns(city, e, k);
+      if (e.a === n ? runs[0]?.[0] === 0 : runs.at(-1)?.[1] === e.length) whole++;
+      else broken++;
+    }
+    // 斷開的只剩橋頭旁邊就有岔路、或和對向車道併成同一座橋的地方
+    expect(broken / (whole + broken)).toBeLessThan(0.1);
+  }, 30000);
+
+  it('高架鐵路不從路面或橋面中間穿過去', () => {
+    const line = (JSON.parse(fs.readFileSync(`${dir}rails.json`, 'utf8')) as number[][]).filter((l) => l.length > 20);
+    let checked = 0;
+    for (const l of line) {
+      const pts: [number, number, number][] = [];
+      for (let k = 0; k + 3 < l.length; k += 2) {
+        const n = Math.max(1, Math.round(Math.hypot(l[k + 2] - l[k], l[k + 3] - l[k + 1]) / 25));
+        for (let q = 0; q < n; q++) pts.push([l[k] + ((l[k + 2] - l[k]) * q) / n, 0, l[k + 1] + ((l[k + 3] - l[k + 1]) * q) / n]);
+      }
+      const [x0, z0, x1, z1] = city.info.bounds;
+      const own = pts.filter(([x, , z]) => x > x0 && x < x1 && z > z0 && z < z1);
+      if (own.length < 3) continue;
+      railHeights(city, own);
+      for (const [x, y, z] of own) {
+        const q = city.nearest(x, z, null, 14, (e) => e.bridge);
+        if (!q || q.distance > q.half) continue;
+        checked++;
+        expect(y > q.y + 4.5 || y < q.y - 4.5).toBe(true);
+      }
+    }
+    expect(checked).toBeGreaterThan(10);
+  });
+
+  it('幾乎所有雙向的路都超過 4.4 m 寬，幹道更寬', () => {
+    const least = city.edges.filter((e) => !e.oneway).map((e) => Math.min(...e.w));
+    // 夾在上下層道路之間、真的放不下的只有零星幾段
+    expect(Math.min(...least)).toBeGreaterThan(1.85);
+    expect(least.filter((v) => v < 2.2).length / least.length).toBeLessThan(0.002);
+    const typical = (c: number) => city.edges.filter((e) => e.cls === c && !e.oneway).reduce((a, e, _, l) => a + e.half / l.length, 0);
+    expect(typical(5)).toBeGreaterThan(4);
+    expect(typical(4)).toBeGreaterThan(5.5);
+  });
+});
+
 describe('路邊的樹與停車格', () => {
   it('橋、隧道與橋頭沒有停車格，平面的寬路有', () => {
-    const wide = city.edges.filter((e) => e.cls >= 3 && e.cls <= 4 && !e.oneway && e.half > 4.4);
+    const wide = city.edges.filter((e) => e.cls >= 3 && e.cls <= 4 && !e.oneway && e.half > 5.2);
     expect(wide.some((e) => e.bridge)).toBe(true);
     for (const e of wide.filter((q) => q.bridge || q.tunnel)) expect([parkable(e), parkingSlots(city, e).length]).toEqual([false, 0]);
     const slots = wide.flatMap((e) => parkingSlots(city, e).map((s) => ({ e, s })));

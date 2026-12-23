@@ -97,14 +97,14 @@ export async function scanCity(world: Pick<CityWorld, 'city'>, load: TileLoader,
         for (let s = 2; s < e.length; s += 4) {
           const p = city.at(e, s);
           // 很陡的急彎，內外側的高度本來就不同
-          const [u, w] = [city.at(e, s - e.half), city.at(e, s + e.half)];
+          const [u, w] = [city.at(e, s - p.half), city.at(e, s + p.half)];
           const slack = 0.35 + Math.min(1, 0.2 + 2 * Math.acos(clamp(u.dx * w.dx + u.dz * w.dz, -1, 1))) * Math.max(Math.abs(u.y - p.y), Math.abs(w.y - p.y), Math.abs(u.y - w.y));
           for (const k of [-0.9, -0.45, 0, 0.45, 0.9]) {
-            const [x, z] = [p.x - p.dz * e.half * k, p.z + p.dx * e.half * k];
+            const [x, z] = [p.x - p.dz * p.half * k, p.z + p.dx * p.half * k];
             // 地圖邊緣外沒有網格
             if (x < b[0] || x > b[2] || z < b[1] || z > b[3]) continue;
             samples++;
-            const found = hits(x, z).map((h) => ({ tag: h.tag, y: h.y - p.y - p.bank * e.half * k }));
+            const found = hits(x, z).map((h) => ({ tag: h.tag, y: h.y - p.y - p.bank * p.half * k }));
             const ys = found.map((h) => h.y);
             const at = { x, y: p.y, z };
             // 斜坡、橫坡與相鄰車道的高低差：0.35 m 內視為路面
@@ -126,7 +126,7 @@ export async function scanCity(world: Pick<CityWorld, 'city'>, load: TileLoader,
         const q = city.nearest(x, z, null, 16, (e) => !e.tunnel);
         samples++;
         if (!q || (q.edge.bridge && y + crown.top * size < q.y - 1)) continue;
-        const into = q.edge.half + crown.r * size - q.distance;
+        const into = q.half + crown.r * size - q.distance;
         if (into > 0) add('intrude', 'red', q.edge, q.s, { x, y: q.y, z }, into, 'm', `樹${q.edge.bridge ? '從橋面穿出' : '伸進路面'} ${into.toFixed(1)} m`);
       }
     // 外牆與護欄不可以在路面裡
@@ -139,8 +139,8 @@ export async function scanCity(world: Pick<CityWorld, 'city'>, load: TileLoader,
           const [x, z] = [(v[m][0] + v[n][0]) / 2, (v[m][2] + v[n][2]) / 2];
           for (const q of [city.nearest(x, z, (lo + hi) / 2, 12)]) {
             samples++;
-            if (!q || q.distance > q.edge.half - 0.4 || hi < q.y + 0.25 || lo > q.y + 3) continue;
-            add('intrude', q.distance < q.edge.half - 1 ? 'red' : 'yellow', q.edge, q.s, { x, y: q.y, z }, q.edge.half - q.distance, 'm', `牆或護欄伸進路面 ${(q.edge.half - q.distance).toFixed(1)} m`);
+            if (!q || q.distance > q.half - 0.4 || hi < q.y + 0.25 || lo > q.y + 3) continue;
+            add('intrude', q.distance < q.half - 1 ? 'red' : 'yellow', q.edge, q.s, { x, y: q.y, z }, q.half - q.distance, 'm', `牆或護欄伸進路面 ${(q.half - q.distance).toFixed(1)} m`);
           }
         }
       }
@@ -219,7 +219,7 @@ export async function driveCity(w: CityWorld, load: TileLoader, from: [number, n
     const p = road.at(i);
     const q = city.nearest(p.x, p.z, p.y, 6);
     const garage = from === null && p.s < 14;
-    const d = garage || !q || q.edge.oneway ? 0 : q.edge.half < 3.4 ? q.edge.half * 0.35 : Math.min(q.edge.half / 2, (q.edge.half - 0.4) / lanesOf(q.edge) / 2 + (lanesOf(q.edge) > 1 ? 0 : 0.1));
+    const d = garage || !q || q.edge.oneway ? 0 : q.half < 3.4 ? q.half * 0.35 : Math.min(q.half / 2, (q.half - 0.4) / lanesOf(q.edge) / 2 + (lanesOf(q.edge) > 1 ? 0 : 0.1));
     return [p.x - p.fz * d, p.y, p.z + p.fx * d];
   };
   let gate = false;
@@ -248,7 +248,7 @@ export async function driveCity(w: CityWorld, load: TileLoader, from: [number, n
       await around(car.position.x, car.position.z);
       // 開上國道主線：遊戲在這裡換到國道關卡
       const g = to ? null : city.nearest(car.position.x, car.position.z, car.position.y, 12, (e) => !!e.gate);
-      if (g && g.distance < g.edge.half && g.s > 20) {
+      if (g && g.distance < g.half && g.s > 20) {
         gate = true;
         break;
       }

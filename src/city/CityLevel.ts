@@ -88,7 +88,7 @@ export class CityLevel extends Level {
   /** 穿山隧道裡是 1，洞口漸變 */
   private inTunnel(x: number, y: number, z: number): number {
     const q = this.world.city.nearest(x, z, y, 16, (e) => e.tunnel, 9);
-    if (!q || q.distance > q.edge.half + 1) return 0;
+    if (!q || q.distance > q.half + 1) return 0;
     const { edge: e, s } = q;
     const out = (n: number) => this.world.city.links[n].some((id) => !this.world.city.edges[id].tunnel);
     return Math.min(1, 0.4 + Math.min(out(e.a) ? s : 99, out(e.b) ? e.length - s : 99) / 12);
@@ -178,7 +178,7 @@ export class CityLevel extends Level {
   /** 到路面邊緣的距離（路上為負），輪胎聲與震動用 */
   override shoulder(x: number, y: number, z: number): number {
     const q = this.world.city.nearest(x, z, y, 30);
-    return q ? q.distance - q.edge.half : 30;
+    return q ? q.distance - q.half : 30;
   }
 
   /** 路名；家附近只顯示「家」 */
@@ -194,7 +194,7 @@ export class CityLevel extends Level {
   /** 開上國道主線了：回傳交接的路線與里程 */
   gateAt(x: number, y: number, z: number, yaw: number): NonNullable<Edge['gate']> | null {
     const q = this.world.city.nearest(x, z, y, 14, (e) => !!e.gate);
-    if (!q || q.distance > q.edge.half) return null;
+    if (!q || q.distance > q.half) return null;
     const [dx, dz] = dirAt(q.edge, true, false);
     return Math.sin(yaw) * dx + Math.cos(yaw) * dz > 0.5 ? q.edge.gate : null;
   }

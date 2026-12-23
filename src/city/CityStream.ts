@@ -1,6 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import type { Quality } from '../core/quality';
+import { railHeights } from './rails';
 import { BARRIER_GROUP, CAR_GROUP, groups, ROAD_GROUP } from '../levels/RoadCollision';
 import { MODEL_LIST, type ModelId } from '../traffic/models';
 import { signal, type City, type CityTileData } from './CityData';
@@ -507,7 +508,6 @@ export class CityStream {
     const parts: THREE.BufferGeometry[] = [];
     const [x0, z0, x1, z1] = this.city.info.bounds;
     const inside = (x: number, z: number) => x > x0 && x < x1 && z > z0 && z < z1;
-    // 逐點的高度：跨越道路時抬高，再沿線平滑
     for (const line of rails) {
       const pts: [number, number, number][] = [];
       for (let k = 0; k + 3 < line.length; k += 2) {
@@ -521,16 +521,7 @@ export class CityStream {
         }
       }
       if (pts.length < 3) continue;
-      const raw = pts.map(([x, , z]) => {
-        const g = this.city.ground(x, z);
-        return g.y + (g.road < 4 ? 6.4 : 0.7);
-      });
-      // 取附近 250 m 的最大值再平滑，坡度才緩
-      const top = raw.map((_, i) => Math.max(...raw.slice(Math.max(0, i - 6), i + 7)));
-      pts.forEach((p, i) => {
-        const w = top.slice(Math.max(0, i - 6), i + 7);
-        p[1] = w.reduce((a, b) => a + b, 0) / w.length;
-      });
+      railHeights(this.city, pts);
       for (let i = 0; i < pts.length - 1; i++) {
         const [a, b] = [pts[i], pts[i + 1]];
         const l = Math.hypot(b[0] - a[0], b[2] - a[2]);
@@ -540,7 +531,8 @@ export class CityStream {
         const g = this.city.terrain(x, z);
         const high = y - g > 2.5;
         const seg = [boxAt(4.6, high ? 1 : 1.4, l + 0.4, 0, high ? -0.7 : -0.9, 0, high ? 0xb8b6ae : 0x807a70), ...[-0.72, 0.72].map((k) => boxAt(0.09, 0.14, l + 0.2, k, -0.13, 0, 0x6a5850))];
-        if (high && i % 2 === 0 && this.city.ground(x, z).road > 1.5) seg.push(boxAt(1.8, y - g, 1.6, 0, (g - y) / 2 - 1.2, 0, 0xaaa89f));
+        const below = high ? this.city.nearest(x, z, null, 12, (e) => e.bridge) : null;
+        if (high && i % 2 === 0 && this.city.ground(x, z).road > 1.5 && !(below && below.distance < below.half + 1.6 && below.y < y)) seg.push(boxAt(1.8, y - g, 1.6, 0, (g - y) / 2 - 1.2, 0, 0xaaa89f));
         const m = mergeParts(seg);
         m.rotateX(-Math.atan2(b[1] - a[1], l)).rotateY(yaw).translate(x, y, z);
         parts.push(m);

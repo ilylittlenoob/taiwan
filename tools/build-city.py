@@ -117,8 +117,9 @@ def ground(x, z):
 
 # ── 路網 ─────────────────────────────────────
 CLASSES = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'residential', 'service', 'link']
-# 半寬（公尺）：雙向、單行
-HALF = {'motorway': (11, 6.6), 'trunk': (8, 5), 'primary': (8, 5.6), 'secondary': (6.5, 4.6), 'tertiary': (4.6, 3.6), 'residential': (3.2, 2.7), 'service': (2.3, 2.1), 'link': (4.5, 3.2)}
+# 半寬（公尺）：雙向、單行。HALF 是下限；兩旁的房子退得比較遠時放寬到 WIDE
+HALF = {'motorway': (11, 7), 'trunk': (8.5, 5.6), 'primary': (8.5, 6), 'secondary': (7, 5), 'tertiary': (5, 4), 'residential': (3.5, 3), 'service': (2.6, 2.4), 'link': (4.6, 3.6)}
+WIDE = {'motorway': (11, 7.4), 'trunk': (10, 7), 'primary': (11, 7.6), 'secondary': (8.6, 6.4), 'tertiary': (6.6, 5.2), 'residential': (5, 4.2), 'service': (3.5, 3.2), 'link': (5, 4)}
 ALIAS = {'unclassified': 'residential', 'living_street': 'service', 'unknown': 'service'}
 seg = []
 for r in rows('segment'):
@@ -657,7 +658,48 @@ def refit(kind, levels, known, m, around, a):
     if kind == TOWER and h < 17: kind = HOUSE if a < 900 else SHOP
     return kind, int(min(60, max(1, round(h / FLOOR[kind]))))
 
-half = lambda e: HALF[e['c']][1 if e['one'] else 0]
+# 路寬：量路兩旁到房子的距離，同一條街（同名、同等級、直直接下去）取同樣的寬度
+walls = [g for g in (geom(r) for r in brow if not r['is_underground']) if g.geom_type in ('Polygon', 'MultiPolygon') and g.area >= 9]
+wt = STRtree(walls)
+room = []
+for e in edges:
+    l = LineString(e['pts'])
+    n = max(1, int(l.length // 8))
+    q = [l.interpolate((k + 0.5) / n, normalized=True) for k in range(n)]
+    pair, d = wt.query_nearest(q, max_distance=14, return_distance=True, all_matches=False)
+    d_ = np.full(n, 14.0)
+    d_[pair[0]] = d
+    room.append((float(np.percentile(d_, 20)) - 0.9, l.length))
+up_ = list(range(len(edges)))
+def top_(k):
+    while up_[k] != k: up_[k] = up_[up_[k]]; k = up_[k]
+    return k
+ends_ = {}
+for k, e in enumerate(edges):
+    p = np.asarray(e['pts'])
+    for q, a, b in ((e['a'], p[0], p[1]), (e['b'], p[-1], p[-2])):
+        ends_.setdefault(q, []).append((k, (b - a) / (math.hypot(*(b - a)) or 1)))
+for l in ends_.values():
+    for x in range(len(l)):
+        for y in range(x):
+            (k, u), (m, v) = l[x], l[y]
+            if (edges[k]['c'], edges[k]['one'], edges[k]['name']) == (edges[m]['c'], edges[m]['one'], edges[m]['name']) and float(u @ v) < -0.85: up_[top_(k)] = top_(m)
+streets_ = {}
+for k in range(len(edges)): streets_.setdefault(top_(k), []).append(k)
+for g in streets_.values():
+    # 依長度加權，三成的路段比這個還窄
+    o = sorted(g, key=lambda k: room[k][0]); w_ = np.cumsum([room[k][1] for k in o])
+    typical = room[o[int(np.searchsorted(w_, w_[-1] * 0.3))]][0]
+    for k in g:
+        c, one = edges[k]['c'], 1 if edges[k]['one'] else 0
+        want = typical if edges[k]['bridge'] or edges[k]['tun'] else min(typical, room[k][0] + 0.8)
+        if edges[k]['bridge'] or edges[k]['tun']: want = min(want, (HALF[c][one] + WIDE[c][one]) / 2)
+        edges[k]['half'] = round(min(WIDE[c][one], max(HALF[c][one], want)), 1)
+for c in HALF:
+    for one in (0, 1):
+        v = [e['half'] for e in edges if e['c'] == c and bool(e['one']) == bool(one)]
+        if v: log('半寬', c, '單行' if one else '雙向', len(v), '段，平均', round(float(np.mean(v)), 1))
+half = lambda e: e['half']
 rt = STRtree([LineString(e['pts']) if not e['tun'] else LineString([[1e6, 1e6], [1e6 + 1, 1e6]]) for e in edges])   # 隧道上面的房子不動
 tiles = {}
 found, skyline = [], []
@@ -728,6 +770,7 @@ for r in rows('place'):
 keep = {f: open(f'{OUT}/{f}', 'rb').read() for f in ('address.txt', 'places.txt') if os.path.exists(f'{OUT}/{f}')}
 shutil.rmtree(OUT, ignore_errors=True)
 os.makedirs(f'{OUT}/t')
+for f, b in keep.items(): open(f'{OUT}/{f}', 'wb').write(b)
 np.round(np.array(skyline)).astype('<i2').tofile(f'{OUT}/skyline.bin')
 log('天際線', len(skyline), '棟；地標', len(MARKS))
 def rle(a):
@@ -766,7 +809,7 @@ for e in edges:
     rec = [remap[e['a']], remap[e['b']], CLASSES.index(e['c']), f, nidx.get(e['name'], -1), np.round(np.column_stack([p * 10, (y - BASE) * 100])).astype(int).ravel().tolist()]
     if 'gate' in e: rec.append(e['gate'])
     el.append(rec)
-json.dump({'classes': CLASSES, 'half': [HALF[c] for c in CLASSES], 'names': names, 'nodes': len(nlist), 'signals': sorted(remap[q] for q in sig if q in remap), 'edges': el}, open(RAW, 'w'), ensure_ascii=False, separators=(',', ':'))
+json.dump({'classes': CLASSES, 'half': [HALF[c] for c in CLASSES], 'names': names, 'halves': [round(e['half'] * 100) for e in edges], 'nodes': len(nlist), 'signals': sorted(remap[q] for q in sig if q in remap), 'edges': el}, open(RAW, 'w'), ensure_ascii=False, separators=(',', ':'))
 np.round((H - BASE) / UNIT).astype('<u2').tofile(f'{OUT}/heights.bin')
 fx, fz = np.arange(X0 - 20000, X1 + 20001, 200), np.arange(Z0 - 20000, Z1 + 20001, 200)
 F = blur(patched('far', *np.meshgrid(fx, fz), 10), 0.6)

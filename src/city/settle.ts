@@ -1,6 +1,6 @@
 import { clamp } from '../core/math';
 import { citySetup } from './landmarks';
-import type { City, CityRoads, Edge } from './CityData';
+import { through, type City, type CityRoads, type Edge } from './CityData';
 
 /**
  * 離線整理路網（tools/bake-city.mjs），遊戲只讀結果：
@@ -9,12 +9,20 @@ import type { City, CityRoads, Edge } from './CityData';
  * 3. 路口整成同一個坡面
  */
 export function settleRoads(city: City, log: (s: string) => void = () => {}): void {
+  // 高低關係用較窄的路面解，定案後再往兩側放寬到不碰別條路為止
+  const lean = Float32Array.from(city.edges, (e) => Math.min(e.half, LEAN[e.cls][e.oneway ? 1 : 0]));
+  // 陡的山路不放寬：路口的橫坡會讓較寬的路面和岔路錯開。小路的雙孔隧道也不放寬，中間沒有空間
+  const full = Float32Array.from(city.edges, (e, i) => {
+    let climb = 0;
+    for (let k = 1; k < e.s.length; k++) climb += Math.abs(e.p[k * 3 + 2] - e.p[k * 3 - 1]);
+    return (!e.bridge && !e.tunnel && climb > e.length * 0.06) || (e.tunnel && e.cls > 4) ? lean[i] : e.half;
+  });
   city.index();
   for (const [x, z, dx, dz] of citySetup(city.info.id).shift) shift(city, x, z, dx, dz);
   for (const [x, z, dy] of citySetup(city.info.id).lift ?? []) lift(city, x, z, dy);
   smoothMotorways(city);
   levelShort(city);
-  squeeze(city);
+  squeeze(city, lean);
   for (let k = 0; k < 1 && spread(city, 1.3); k++) city.index();
   solve(city, 260, false, log);
   // 解完還有高低差的並行路段，再往旁邊挪一次
@@ -25,11 +33,15 @@ export function settleRoads(city: City, log: (s: string) => void = () => {}): vo
   joinCrossings(city);
   city.index();
   solve(city, 140, true, log);
+  widths(city, full);
   for (let n = 0; n < city.links.length; n++) {
     const e = city.links[n].length ? city.edges[city.links[n][0]] : null;
     if (e) city.node[n * 3 + 2] = e.a === n ? e.p[2] : e.p[e.p.length - 1];
   }
 }
+
+/** 解高低關係時各等級的半寬（雙向、單行），順序同 build-city.py 的 CLASSES */
+const LEAN = [[11, 6.6], [8, 5], [8, 5.6], [6.5, 4.6], [4.6, 3.6], [3.2, 2.7], [2.3, 2.1], [4.5, 3.2]];
 
 /** 國道的高程是 20 m 網格的地面，橋頭與路堤邊會有假的陡坡：先單獨把坡度壓到 5% 以內，其他路再配合它 */
 function smoothMotorways(city: City): void {
@@ -154,14 +166,16 @@ function bend(city: City, x: number, z: number, dx: number, dz: number): void {
 /** 整理後的路網存回 roads.json 的格式 */
 export function packRoads(city: City, raw: CityRoads): CityRoads {
   const banks: Record<number, number[]> = {};
+  const widths: Record<number, number[]> = {};
   const edges = city.edges.map((e, i) => {
     simplify(e);
     if (e.bank.some((v) => Math.abs(v) > 0.0005)) banks[i] = Array.from(e.bank, (v) => Math.round(v * 1000));
+    if (e.w.some((v) => v < e.half - 0.005)) widths[i] = Array.from(e.w, (v) => Math.round(v * 100));
     const r = [...raw.edges[i]] as CityRoads['edges'][number];
     r[5] = Array.from(e.p, (v, k) => Math.round(v * (k % 3 === 2 ? 100 : 10)));
     return r;
   });
-  return { ...raw, edges, halves: city.edges.map((e) => Math.round(e.half * 100)), banks };
+  return { ...raw, edges, halves: city.edges.map((e) => Math.round(e.half * 100)), banks, widths };
 }
 
 /** 拿掉直線、等坡段中間的點 */
@@ -175,7 +189,7 @@ function simplify(e: Edge): void {
       for (let k = a + 1; k < c && ok; k++) {
         const t = (e.s[k] - e.s[a]) / (e.s[c] - e.s[a]);
         const off = (q: number) => Math.abs(e.p[k * 3 + q] - e.p[a * 3 + q] - (e.p[c * 3 + q] - e.p[a * 3 + q]) * t);
-        ok = off(0) < 0.08 && off(1) < 0.08 && off(2) < 0.04 && Math.abs(e.bank[k] - e.bank[a] - (e.bank[c] - e.bank[a]) * t) < 0.006;
+        ok = off(0) < 0.08 && off(1) < 0.08 && off(2) < 0.04 && Math.abs(e.bank[k] - e.bank[a] - (e.bank[c] - e.bank[a]) * t) < 0.006 && Math.abs(e.w[k] - e.w[a] - (e.w[c] - e.w[a]) * t) < 0.03;
       }
       if (!ok) break;
       b = c;
@@ -186,6 +200,7 @@ function simplify(e: Edge): void {
   if (keep.length === n) return;
   e.p = new Float32Array(keep.flatMap((k) => [e.p[k * 3], e.p[k * 3 + 1], e.p[k * 3 + 2]]));
   e.bank = new Float32Array(keep.map((k) => e.bank[k]));
+  e.w = new Float32Array(keep.map((k) => e.w[k]));
   e.s = new Float32Array(keep.map((k) => e.s[k]));
 }
 
@@ -386,7 +401,8 @@ function solve(city: City, rounds: number, banked: boolean, log: (s: string) => 
 }
 
 /** 和這一點的路面重疊的其他路段，每條取最近的一處 */
-function touching(city: City, e: Edge, x: number, z: number, s: number): { o: Edge; seg: number; t: number; side: number }[] {
+function touching(city: City, e: Edge, x: number, z: number, s: number): { o: Edge; seg: number; t: number; side: number; d: number }[] {
+  const own = city.at(e, s).half;
   const best = new Map<number, { o: Edge; seg: number; t: number; side: number; d: number }>();
   const list = city.around(x, z);
   for (let q = 0; q < list.length; q += 2) {
@@ -401,7 +417,7 @@ function touching(city: City, e: Edge, x: number, z: number, s: number): { o: Ed
     const l2 = dx * dx + dz * dz || 1;
     const t = clamp(((x - p[k]) * dx + (z - p[k + 1]) * dz) / l2, 0, 1);
     const d = Math.hypot(x - p[k] - dx * t, z - p[k + 1] - dz * t);
-    if (d > e.half + o.half + 0.2 || d >= (best.get(o.id)?.d ?? Infinity)) continue;
+    if (d > own + o.w[list[q + 1]] + (o.w[list[q + 1] + 1] - o.w[list[q + 1]]) * t + 0.2 || d >= (best.get(o.id)?.d ?? Infinity)) continue;
     best.set(o.id, { o, seg: list[q + 1], t, side: ((x - p[k]) * -dz + (z - p[k + 1]) * dx) / Math.sqrt(l2), d });
   }
   return [...best.values()];
@@ -411,7 +427,12 @@ function touching(city: City, e: Edge, x: number, z: number, s: number): { o: Ed
  * 高架橋旁的平面車道、並行的引道：路寬是依等級估的，高度不同的兩條可能重疊，
  * 橋的護欄就會站在旁邊的車道上。這種路段兩邊都縮窄到剛好不重疊。
  */
-function squeeze(city: City): void {
+function squeeze(city: City, lean: Float32Array): void {
+  for (const e of city.edges) {
+    e.half = lean[e.id];
+    e.w.fill(e.half);
+  }
+  city.index();
   const half = new Map<Edge, number>();
   for (const e of city.edges)
     for (let s = 5; s < e.length; s += 12) {
@@ -426,7 +447,88 @@ function squeeze(city: City): void {
       if (f >= 1) continue;
       for (const o of [e, q.edge]) half.set(o, Math.min(half.get(o) ?? o.half, Math.max(o.half * f, Math.min(o.half, o.oneway || o.cls > 5 ? 1.9 : 3))));
     }
-  for (const [e, h] of half) e.half = h;
+  for (const [e, h] of half) e.w.fill((e.half = h));
+  city.index();
+}
+
+/** 路寬每公尺最多變化多少：車道慢慢收窄，不會突然斷一截 */
+const TAPER = 1 / 14;
+
+/**
+ * 路寬沿線調整。路寬是估的，並行的路可能重疊，高低不同時橋的護欄就會站在旁邊的車道上：
+ * 高度定案後放寬到 full，只有重疊的那一段縮窄，前後慢慢恢復；接續的兩段在節點一樣寬，路面和護欄才接得起來。
+ */
+function widths(city: City, full: Float32Array): void {
+  // 再擠也留這麼寬
+  const settled = city.edges.map((e) => Math.min(e.half, e.oneway ? 2.3 : 3));
+  for (const e of city.edges) {
+    e.half = full[e.id];
+    e.w.fill(e.half);
+  }
+  city.index();
+  /** 這一點能有多寬 */
+  const room = (e: Edge, s: number): number => {
+    const p = city.at(e, s);
+    let best = p.half;
+    for (const { o, seg, t, d } of touching(city, e, p.x, p.z, s)) {
+      if (d < 2) continue;
+      const k = seg * 3;
+      const joined = o !== e && (o.a === e.a || o.b === e.a || o.a === e.b || o.b === e.b);
+      const dy = Math.abs(o.p[k + 2] + (o.p[k + 5] - o.p[k + 2]) * t - p.y);
+      // 一樣高的並排車道、剛分開的岔路可以重疊
+      if (dy > 4.8 || dy < (joined ? 0.45 : 0.3)) continue;
+      best = Math.min(best, Math.max((p.half * (d - 0.5)) / (p.half + o.w[seg] + (o.w[seg + 1] - o.w[seg]) * t), Math.min(p.half, settled[e.id])));
+    }
+    return best;
+  };
+  /** 急彎的內側：太寬的話路面會摺疊。各節的寬度上限 */
+  const curl = (e: Edge): number[] => {
+    const dir = Array.from({ length: e.s.length - 1 }, (_, i) => Math.atan2(e.p[i * 3 + 4] - e.p[i * 3 + 1], e.p[i * 3 + 3] - e.p[i * 3]));
+    const bend = [0, ...dir.slice(1).map((d, i) => Math.tan(Math.min(1.4, Math.abs(Math.atan2(Math.sin(d - dir[i]), Math.cos(d - dir[i]))) / 2))), 0];
+    return dir.map((_, i) => Math.max(2.2, (0.9 * (e.s[i + 1] - e.s[i])) / (bend[i] + bend[i + 1] + 1e-4)));
+  };
+  const pairs = city.links.map((ids, n) => (ids.length > 1 ? through(city, n) : null));
+  const uneven = new Set<Edge>();
+  const tip = (e: Edge, n: number) => e.w[e.a === n ? 0 : e.w.length - 1];
+  for (const [n, p] of pairs.entries()) if (p && Math.abs(tip(p[0], n) - tip(p[1], n)) > 0.05) p.forEach((e) => uneven.add(e));
+  for (const e of city.edges) for (let s = 3; s < e.length && !uneven.has(e); s += 6) if (room(e, s) < city.at(e, s).half - 0.05) uneven.add(e);
+  for (const e of city.edges) if (curl(e).some((v, i) => v < Math.min(e.w[i], e.w[i + 1]))) uneven.add(e);
+  for (const e of uneven) city.refine(e, 7, 0, e.length);
+  city.index();
+  const goal = new Map<Edge, Float32Array>();
+  for (const e of uneven) goal.set(e, Float32Array.from(e.s, (s, i) => Math.min(e.w[i], room(e, clamp(s, 1, e.length - 1)))));
+  for (const [e, w] of goal) curl(e).forEach((v, i) => [i, i + 1].forEach((k) => (w[k] = Math.min(w[k], v))));
+  const ease = (e: Edge) => {
+    const w = goal.get(e)!;
+    for (let i = 1; i < w.length; i++) w[i] = Math.min(w[i], w[i - 1] + (e.s[i] - e.s[i - 1]) * TAPER);
+    for (let i = w.length - 2; i >= 0; i--) w[i] = Math.min(w[i], w[i + 1] + (e.s[i + 1] - e.s[i]) * TAPER);
+  };
+  for (const e of uneven) ease(e);
+  for (let round = 0; round < 30; round++)
+    for (const [node, pair] of pairs.entries()) {
+      if (!pair) continue;
+      const end = (e: Edge) => (goal.get(e) ?? e.w)[e.a === node ? 0 : e.w.length - 1];
+      const v = Math.min(end(pair[0]), end(pair[1]));
+      for (const e of pair) {
+        if (end(e) - v < 0.01) continue;
+        if (!goal.has(e)) {
+          city.refine(e, 7, 0, e.length);
+          goal.set(e, e.w.slice());
+        }
+        goal.get(e)![e.a === node ? 0 : e.w.length - 1] = v;
+        ease(e);
+      }
+    }
+  for (const [e, w] of goal) {
+    e.w = w;
+    e.half = Math.max(...w);
+  }
+  city.span.fill(0);
+  for (const e of city.edges) {
+    city.span[e.a] = Math.max(city.span[e.a], e.w[0]);
+    city.span[e.b] = Math.max(city.span[e.b], e.w[e.w.length - 1]);
+  }
+  city.index();
 }
 
 /** 縮窄後還是重疊、而且一高一低的並行路段：低等級的那條往旁邊挪，最多 5 m；路口的位置不動 */
@@ -443,7 +545,7 @@ function spread(city: City, least: number): boolean {
       const q = city.nearest(x, z, null, e.half + 8, (o) => o !== e && (o.cls < e.cls || (o.cls === e.cls && o.id < e.id)));
       if (!q || q.distance < 0.2 || Math.abs(q.dx * p.dx + q.dz * p.dz) < 0.85) continue;
       const dy = Math.abs(q.y - y);
-      const lack = e.half + q.edge.half + 0.35 - q.distance;
+      const lack = e.w[i] + q.half + 0.35 - q.distance;
       if (dy < least || dy > 5 || lack <= 0) continue;
       const k = Math.min(lack, 5) / q.distance;
       push.set([(x - q.x) * k, (z - q.z) * k], i * 2);
@@ -531,6 +633,7 @@ function joinCrossings(city: City): void {
     const at = [...old, ...clear].sort((x, y) => x - y);
     const q = new Float32Array(at.length * 3);
     const bank = new Float32Array(at.length);
+    const w = new Float32Array(at.length);
     const [nx, nz, ny] = [city.node[node * 3], city.node[node * 3 + 1], city.node[node * 3 + 2]];
     at.forEach((v, i) => {
       const p = city.at(e, v);
@@ -540,9 +643,11 @@ function joinCrossings(city: City): void {
       const plane = ny + gx * (p.x - nx) + gz * (p.z - nz);
       q.set([p.x, p.z, plane + (p.y - plane) * k], i * 3);
       bank[i] = p.bank * k + (-p.dz * gx + p.dx * gz) * (1 - k);
+      w[i] = p.half;
     });
     e.p = q;
     e.bank = bank;
+    e.w = w;
     e.s = new Float32Array(at);
     e.length = at.at(-1)!;
   }

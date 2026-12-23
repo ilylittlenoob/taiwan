@@ -126,6 +126,7 @@ src/
     settle.ts          只給 tools/bake-city.mjs 用：國道縱坡、上下層淨空、路口接平
     smooth.ts          只給 tools/bake-city.mjs 用：街道的轉折換成圓弧（cities.json 的 smooth: true，目前只有新竹）
     search.ts          地址與地點搜尋（純計算，全在本機比對）
+    rails.ts           高架鐵路的軌面高度（純計算）
     tile.ts cityWorker.ts CityStream.ts  500 m 一格的街道與建築網格（worker 產生）、依距離載入
     CityLevel.ts CityTraffic.ts navMap.ts cityScan.ts  關卡、市區車流、導航地圖、掃描
     home.ts HomeModel.ts  家的配置與外觀參數（HOME_STYLE）
@@ -147,6 +148,8 @@ tests/
 - **新增或修改車輛（玩家的車與 AI 車）之後，必須執行 npm run scan-cars，紅色必須為 0。**
 - **隱私**：家的住址與座標只能放在 `config/home.local.json`（已在 .gitignore），不可提交，也不可出現在畫面、存檔、報告、測試或註解；畫面只顯示「家」。
 - **城市路網**：不要手改 `roads.json`；高低不對就改 `settle.ts` 再重跑 `bake-city.mjs`（六個城市都要重跑、重掃），只有一處解不開就加進 `cities.json` 的 `shift`、`drop`、`lift`、`merge`。改 `tile.ts` 後六個城市都要重掃。
+- **城市的路寬**：`build-city.py` 的 `HALF` 是各等級下限、`WIDE` 是上限，依兩旁房子的距離決定（同一條街一致），房子跟著新的路寬切；改這兩個表要從 `build-city.py` 重跑。`settle.ts` 先用較窄的 `LEAN`、`squeeze` 解高低關係（用寬的路解會多出幾十處錯層），定案後 `widths` 才放寬到不碰高度不同的別條路為止，沿線漸變（`Edge.w` 各頂點半寬，`half` 是最寬處）。量「離路邊多遠」一律用當地的寬度：`city.at().half`、`city.nearest().half`，不要用 `edge.half`。
+- **城市的護欄**：`tile.ts` 的 `railRuns` 決定哪些里程有護欄。橋與引道、同一條路的前後段用 `through(city, node)` 配對，兩段在節點的寬度與邊緣方向（`offsets`）相同，護欄才接得起來；過了橋頭沿引道延伸，斷開的一端逐漸降低。鐵路的高度在 `rails.ts`（從橋下穿過或抬到橋上）。
 - **公開版的起點**（`cities.json` 的 `start`）是公開地點，不可用任何人的住址。新竹是使用者指定的竹中車站正對面（車站模型是 `LandmarkModels.ts` 的 `railstation`，月台高度要配合 `CityStream.railway` 的高架軌面）；其他城市選平坦、不在學校裡、離大路近的路。只改 `start` 時，`public/levels/<城市>/city.json` 的 `home` 要一起改。
 - **城市的其他起點**：`cities.json` 的 `starts`（區域座標，只能是公開地點）加一筆，再到 `registry.ts` 加一個 `LevelEntry`（`loadTown(城市, 起點)`，`start` 是選單上的名稱）。和原本共用同一張地圖（`def.id` 不變），掃描用 `--level hsinchu-jubei`。
 - **城市的穿山隧道**（`Edge.tunnel`）：地面不為它整平（`City.ground` 會略過），洞口的地面三角形由 `tile.ts` 拿掉；路面、內壁、洞口在 `tunnel()`。覆土不到 8 m 的部分做成路塹。平地的「地下道」不是隧道，是挖深的平面道路。路邊落差 2 m 以上會自動加護欄。

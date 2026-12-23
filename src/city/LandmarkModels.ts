@@ -118,7 +118,7 @@ export class LandmarkModels {
       for (const side of [-1, 1]) {
         if (r() < 0.25) continue;
         const p = city.at(e, s);
-        const d = side * (e.half + 1.5);
+        const d = side * (p.half + 1.5);
         const [x, z] = [p.x - p.dz * d, p.z + p.dx * d];
         if (city.ground(x, z).road < 0.9) continue;
         const yaw = Math.atan2(p.dz * side, -p.dx * side);

@@ -19,6 +19,7 @@ for (const [x, z] of drop) {
   const k = raw.edges.reduce((b, e, i) => (off(e) < off(raw.edges[b]) ? i : b), 0);
   if (off(raw.edges[k]) > 3) throw new Error(`drop 找不到路段（${x}, ${z}）`);
   raw.edges.splice(k, 1);
+  raw.halves.splice(k, 1);
 }
 if (smooth) console.log(`轉折換成圓弧 ${smoothStreets(raw)} 處`);
 const bin = fs.readFileSync(dir + 'heights.bin');

@@ -34,6 +34,8 @@ export interface CityRoads {
   /** tools/bake-city.mjs 整理過的：各路段的半寬（cm）、有橫坡的路段各頂點的橫坡（千分比） */
   halves?: number[];
   banks?: Record<number, number[]>;
+  /** 寬度沿線有變化的路段：各頂點的半寬（公分） */
+  widths?: Record<number, number[]>;
 }
 
 /** 一塊 500 m 的土地使用（RLE）、建築 [種類, 樓層, x, z…]（0.1 m）、店面 [種類, x, z] */
@@ -72,6 +74,8 @@ export interface Edge {
   gate: Gate | null;
   /** 路口附近的橫坡：往行進方向右方每公尺升高多少 */
   bank: Float32Array;
+  /** 各頂點的半寬；half 是其中最寬的 */
+  w: Float32Array;
 }
 
 /** 建築、街道不可佔用的矩形平地（家） */
@@ -96,6 +100,8 @@ export interface Near {
   /** 路段方向（單位向量） */
   dx: number;
   dz: number;
+  /** 這裡的半寬 */
+  half: number;
 }
 
 /** 平面道路把地面整平的範圍：路緣外 FLAT 公尺內和路面等高，再用 FADE 公尺接回地形 */
@@ -142,13 +148,15 @@ export class City {
       const half = roads.halves ? roads.halves[id] / 100 : roads.half[cls][flags & 1];
       const bank = new Float32Array(n);
       roads.banks?.[id]?.forEach((v, i) => (bank[i] = v / 1000));
+      const w = new Float32Array(n).fill(half);
+      roads.widths?.[id]?.forEach((v, i) => (w[i] = v / 100));
       this.links[a].push(id);
       if (b !== a) this.links[b].push(id);
       this.node.set(p.subarray(0, 3), a * 3);
       this.node.set(p.subarray(n * 3 - 3), b * 3);
       this.span[a] = Math.max(this.span[a], half);
       this.span[b] = Math.max(this.span[b], half);
-      return { id, a, b, cls, oneway: !!(flags & 1), bridge: !!(flags & 2), tunnel: !!(flags & 4), mouths: [false, false] as [boolean, boolean], name: roads.names[name] ?? '', half, p, s, bank, length: s[n - 1], gate: gate ? { route: gate[0], s: gate[1], name: gate[2] } : null };
+      return { id, a, b, cls, oneway: !!(flags & 1), bridge: !!(flags & 2), tunnel: !!(flags & 4), mouths: [false, false] as [boolean, boolean], name: roads.names[name] ?? '', half, p, s, bank, w, length: s[n - 1], gate: gate ? { route: gate[0], s: gate[1], name: gate[2] } : null };
     });
     const dark = (n: number) => this.links[n].some((id) => this.edges[id].tunnel);
     for (const e of this.edges) if (!e.tunnel && !e.bridge) e.mouths = [dark(e.a), dark(e.b)];
@@ -185,14 +193,16 @@ export class City {
       for (let q = 1; q < n; q++) at.push(e.s[i] + (l * q) / n);
     }
     if (at.length === e.s.length) return;
-    const [p, bank] = [new Float32Array(at.length * 3), new Float32Array(at.length)];
+    const [p, bank, w] = [new Float32Array(at.length * 3), new Float32Array(at.length), new Float32Array(at.length)];
     at.forEach((s, i) => {
       const q = this.at(e, s);
       p.set([q.x, q.z, q.y], i * 3);
       bank[i] = q.bank;
+      w[i] = q.half;
     });
     e.p = p;
     e.bank = bank;
+    e.w = w;
     e.s = new Float32Array(at);
   }
 
@@ -202,12 +212,13 @@ export class City {
     for (let q = 0; q < list.length; q += 2) {
       const e = this.edges[list[q]];
       if (e === skip) continue;
-      const k = list[q + 1] * 3;
+      const i = list[q + 1];
+      const k = i * 3;
       const p = e.p;
       const dx = p[k + 3] - p[k];
       const dz = p[k + 4] - p[k + 1];
       const t = clamp(((x - p[k]) * dx + (z - p[k + 1]) * dz) / (dx * dx + dz * dz || 1), 0, 1);
-      if (Math.abs(p[k + 2] + (p[k + 5] - p[k + 2]) * t - y) < 1.5 && Math.hypot(x - p[k] - dx * t, z - p[k + 1] - dz * t) < e.half - margin) return true;
+      if (Math.abs(p[k + 2] + (p[k + 5] - p[k + 2]) * t - y) < 1.5 && Math.hypot(x - p[k] - dx * t, z - p[k + 1] - dz * t) < e.w[i] + (e.w[i + 1] - e.w[i]) * t - margin) return true;
     }
     return false;
   }
@@ -263,17 +274,18 @@ export class City {
       const raw = ((x - p[k]) * dx + (z - p[k + 1]) * dz) / (dx * dx + dz * dz || 1);
       if ((raw < 0 && !k && e.mouths[0]) || (raw > 1 && k === p.length - 6 && e.mouths[1])) continue;
       const t = clamp(raw, 0, 1);
+      const i = list[q + 1];
+      const half = e.w[i] + (e.w[i + 1] - e.w[i]) * t;
       if (e.bridge) {
-        const out = Math.hypot(x - p[k] - dx * t, z - p[k + 1] - dz * t) - e.half;
+        const out = Math.hypot(x - p[k] - dx * t, z - p[k + 1] - dz * t) - half;
         cap = Math.min(cap, p[k + 2] + (p[k + 5] - p[k + 2]) * t - 0.7 + Math.max(0, out - CELL));
         continue;
       }
-      const i = list[q + 1];
-      const side = clamp(((x - p[k]) * -dz + (z - p[k + 1]) * dx) / (Math.hypot(dx, dz) || 1), -e.half - 1, e.half + 1);
+      const side = clamp(((x - p[k]) * -dz + (z - p[k + 1]) * dx) / (Math.hypot(dx, dz) || 1), -half - 1, half + 1);
       const d = Math.hypot(x - p[k] - dx * t, z - p[k + 1] - dz * t);
       const y = p[k + 2] + (p[k + 5] - p[k + 2]) * t + (e.bank[i] + (e.bank[i + 1] - e.bank[i]) * t) * side;
-      add(d, e.half, y);
-      cap = Math.min(cap, y + Math.max(0, d - e.half - CELL));
+      add(d, half, y);
+      cap = Math.min(cap, y + Math.max(0, d - half - CELL));
     }
     for (const p of this.pads) {
       const dx = p.x1 - p.x0;
@@ -331,19 +343,19 @@ export class City {
     const p = e.p;
     const [dx, dz] = [p[k + 3] - p[k], p[k + 4] - p[k + 1]];
     const l = Math.hypot(dx, dz) || 1;
-    const best: Near = { edge: e, s: e.s[seg] + l * along, x: p[k] + dx * along, z: p[k + 1] + dz * along, y: p[k + 2] + (p[k + 5] - p[k + 2]) * along, distance: Math.sqrt(limit), dx: dx / l, dz: dz / l };
+    const best: Near = { edge: e, s: e.s[seg] + l * along, x: p[k] + dx * along, z: p[k + 1] + dz * along, y: p[k + 2] + (p[k + 5] - p[k + 2]) * along, distance: Math.sqrt(limit), dx: dx / l, dz: dz / l, half: e.w[seg] + (e.w[seg + 1] - e.w[seg]) * along };
     return best;
   }
 
   /** 路段上里程 s 的位置與方向 */
-  at(e: Edge, s: number): { x: number; z: number; y: number; dx: number; dz: number; bank: number } {
+  at(e: Edge, s: number): { x: number; z: number; y: number; dx: number; dz: number; bank: number; half: number } {
     let i = 0;
     while (i < e.s.length - 2 && e.s[i + 1] < s) i++;
     const k = i * 3;
     const l = e.s[i + 1] - e.s[i] || 1;
     const t = clamp((s - e.s[i]) / l, 0, 1);
     const p = e.p;
-    return { x: p[k] + (p[k + 3] - p[k]) * t, z: p[k + 1] + (p[k + 4] - p[k + 1]) * t, y: p[k + 2] + (p[k + 5] - p[k + 2]) * t, dx: (p[k + 3] - p[k]) / l, dz: (p[k + 4] - p[k + 1]) / l, bank: e.bank[i] + (e.bank[i + 1] - e.bank[i]) * t };
+    return { x: p[k] + (p[k + 3] - p[k]) * t, z: p[k + 1] + (p[k + 4] - p[k + 1]) * t, y: p[k + 2] + (p[k + 5] - p[k + 2]) * t, dx: (p[k + 3] - p[k]) / l, dz: (p[k + 4] - p[k + 1]) / l, bank: e.bank[i] + (e.bank[i + 1] - e.bank[i]) * t, half: e.w[i] + (e.w[i + 1] - e.w[i]) * t };
   }
 
   /** 從某個位置開到第一個符合 goal 的路段，回傳依序的路段與方向（依時間最短；遵守單行道） */
@@ -507,4 +519,25 @@ export function signal(x: number, z: number, dx: number, dz: number, time: numbe
   const phase = Math.abs(dx + dz) > Math.abs(dx - dz) ? 0 : 29;
   const t = (time + h + phase) % 58;
   return t < 24 ? 'green' : t < 27 ? 'yellow' : 'red';
+}
+
+/** 在節點上直直接下去的兩個路段（橋與引道、同一條路的前後段）；其他的是岔路或橫街 */
+export function through(city: City, node: number): [Edge, Edge] | null {
+  const list = [...new Set(city.links[node])].map((id) => city.edges[id]).filter((e) => e.a !== e.b);
+  if (list.length < 2) return null;
+  const out = list.map((e) => {
+    const p = city.at(e, e.a === node ? Math.min(3, e.length / 2) : Math.max(e.length - 3, e.length / 2));
+    return e.a === node ? [p.dx, p.dz] : [-p.dx, -p.dz];
+  });
+  let best = Infinity;
+  let pair: [Edge, Edge] | null = null;
+  for (let i = 0; i < list.length; i++)
+    for (let j = i + 1; j < list.length; j++) {
+      const straight = -(out[i][0] * out[j][0] + out[i][1] * out[j][1]);
+      if (straight < (list.length === 2 ? 0.5 : 0.93)) continue;
+      const rank = (e: Edge) => (e.cls === 7 ? 3 : e.cls);
+      const cost = Math.max(rank(list[i]), rank(list[j])) + (1 - straight) * 20;
+      if (cost < best) [best, pair] = [cost, [list[i], list[j]]];
+    }
+  return pair;
 }

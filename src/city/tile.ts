@@ -1,7 +1,7 @@
 import { replaced } from './landmarks';
 import { ShapeUtils, Vector2 } from 'three';
 import { clamp, noise2, rng, smoothstep } from '../core/math';
-import { classes, REACH, type City, type CityTileData, type Edge, type Pad } from './CityData';
+import { classes, REACH, through, type City, type CityTileData, type Edge, type Pad } from './CityData';
 
 /**
  * 把 500 m 一格的城市資料變成頂點陣列（純計算，在 cityWorker 執行）。
@@ -129,8 +129,11 @@ const inPad = (pads: Pad[], x: number, z: number, margin: number) =>
 export function owned(city: City, i: number, j: number): Edge[] {
   const [x0, z0] = [city.info.bounds[0] + i * city.info.tile, city.info.bounds[1] + j * city.info.tile];
   const t = city.info.tile;
+  const [bx, bz, cx, cz] = city.info.bounds;
   return city.edges.filter((e) => {
-    const m = middle(e);
+    // 中點在地圖外的路段歸最靠近的格子，不然沒有人畫它
+    const c = middle(e);
+    const m = [clamp(c[0], bx, cx - 1), clamp(c[1], bz, cz - 1)];
     return m[0] >= x0 && m[0] < x0 + t && m[1] >= z0 && m[1] < z0 + t;
   });
 }
@@ -216,7 +219,7 @@ export function groundMesh(city: City, x0: number, z0: number, cls: Uint8Array):
   const blocks = (a: number, b: number, c: number) => {
     const at = (k: number) => (position[a * 3 + k] + position[b * 3 + k] + position[c * 3 + k]) / 3;
     const q = city.nearest(at(0), at(2), null, 14, (e) => e.tunnel);
-    if (!q || q.distance > q.edge.half + 2.6) return false;
+    if (!q || q.distance > q.half + 2.6) return false;
     const y = [a, b, c].map((v) => position[v * 3 + 1] - q.y);
     return Math.min(...y) < 6.4 && Math.max(...y) > 0.4;
   };
@@ -243,26 +246,50 @@ function segment(e: Edge, k: number): [number, number] {
   return [dx / l, dz / l];
 }
 
-/** 折線每個頂點往左右偏移的方向（接角處取平均，並補償寬度） */
-function offsets(e: Edge): Float32Array {
+/** 接續的另一段在節點 node 的行進方向（以 e 的方向為準）；沒有接續、或頭尾那一節太短時是 null */
+function onward(city: City, e: Edge, node: number): [number, number] | null {
+  const pair = through(city, node);
+  const o = pair?.[0] === e ? pair[1] : pair?.[1] === e ? pair[0] : null;
+  if (!pair || !o || e.a === e.b) return null;
+  const [u, v] = pair.map((q) => segment(q, q.a === node ? 0 : q.s.length - 2).map((c) => (q.a === node ? c : -c)));
+  const cos = -(u[0] * v[0] + u[1] * v[1]);
+  const need = Math.max(city.span[node], 1) * Math.sqrt(Math.max(0, 1 - cos) / (1 + cos));
+  if (cos < 0.5 || pair.some((q) => (q.a === node ? q.s[1] : q.length - q.s[q.s.length - 2]) < need)) return null;
+  const [d, k] = [o === pair[0] ? u : v, e.a === node ? -1 : 1];
+  return [d[0] * k, d[1] * k];
+}
+
+/** 折線每個頂點往左右偏移的方向（接角處取平均，並補償寬度）；兩端和接續的路段對齊，寬度沿線變化也算在內 */
+function offsets(city: City, e: Edge): Float32Array {
   const n = e.s.length;
   const out = new Float32Array(n * 2);
+  const [before, after] = [onward(city, e, e.a), onward(city, e, e.b)];
   for (let i = 0; i < n; i++) {
-    const a = Math.max(0, i - 1) * 3;
-    const b = Math.min(n - 2, i) * 3;
-    const d = (k: number) => {
-      const l = Math.hypot(e.p[k + 3] - e.p[k], e.p[k + 4] - e.p[k + 1]) || 1;
-      return [(e.p[k + 3] - e.p[k]) / l, (e.p[k + 4] - e.p[k + 1]) / l];
-    };
-    const [p, q] = [d(a), d(b)];
+    const p = i ? segment(e, i - 1) : (before ?? segment(e, 0));
+    const q = i < n - 1 ? segment(e, i) : (after ?? segment(e, n - 2));
     const [mx, mz] = [p[0] + q[0], p[1] + q[1]];
     const l = Math.hypot(mx, mz) || 1;
-    const k = 1 / Math.max(0.6, (mx * q[0] + mz * q[1]) / l);
+    const k = e.w[i] / e.half / Math.max(0.6, (mx * q[0] + mz * q[1]) / l);
     // 行進方向的右方
     out[i * 2] = (-mz / l) * k;
     out[i * 2 + 1] = (mx / l) * k;
   }
   return out;
+}
+
+/** 沿路段里程 s、離中心線 d（以最寬處為準）、比路面高 y 的點 */
+function layer(e: Edge, off: Float32Array): (s: number, d: number, y: number) => number[] {
+  return (s, d, y) => {
+    let i = 0;
+    while (i < e.s.length - 2 && e.s[i + 1] < s) i++;
+    const t = clamp((s - e.s[i]) / (e.s[i + 1] - e.s[i] || 1), 0, 1);
+    const l = (k: number, o: number) => {
+      const p = e.p[i * 3 + k] + off[i * 2 + o] * d;
+      return p + (e.p[i * 3 + 3 + k] + off[i * 2 + 2 + o] * d - p) * t;
+    };
+    const wide = (d * (e.w[i] + (e.w[i + 1] - e.w[i]) * t)) / e.half;
+    return [l(0, 0), e.p[i * 3 + 2] + (e.p[i * 3 + 5] - e.p[i * 3 + 2]) * t + (e.bank[i] + (e.bank[i + 1] - e.bank[i]) * t) * wide + y, l(1, 1)];
+  };
 }
 
 export const LIFT = 0.02;
@@ -273,16 +300,16 @@ const GUTTER = 0.45;
 function streets(city: City, edges: Edge[], road: MeshBuilder, marks: MeshBuilder, rails: MeshBuilder): void {
   const discs = new Set<number>();
   for (const e of edges) {
-    const off = offsets(e);
+    const off = offsets(city, e);
     const n = e.s.length;
     const col = ASPHALT[e.cls];
-    const at = (i: number, d: number, y: number): number[] => [e.p[i * 3] + off[i * 2] * d, e.p[i * 3 + 2] + e.bank[i] * d + y, e.p[i * 3 + 1] + off[i * 2 + 1] * d];
+    const at = (i: number, d: number, y: number): number[] => [e.p[i * 3] + off[i * 2] * d, e.p[i * 3 + 2] + (e.bank[i] * d * e.w[i]) / e.half + y, e.p[i * 3 + 1] + off[i * 2 + 1] * d];
     /** 路緣側面往下蓋到地面（旁邊有較低的路時會很深，像擋土牆）；正好在別條路上方時只留橋面的厚度 */
     const skirt = (x: number, y: number, z: number, dx: number, dz: number) => {
       if (e.bridge) return -1.1;
       if (e.tunnel) return -0.5;
       const under = city.nearest(x, z, null, 12, (o) => o !== e && !o.bridge && !o.tunnel);
-      if (under && y - under.y > 1.6 && under.distance < under.edge.half + 0.4) return -0.6;
+      if (under && y - under.y > 1.6 && under.distance < under.half + 0.4) return -0.6;
       const low = Math.min(city.ground(x, z).y, city.ground(x + dx * 3, z + dz * 3).y);
       return y - low > 0.45 ? -Math.min(9, y - low + 0.8) : -0.5;
     };
@@ -302,11 +329,11 @@ function streets(city: City, edges: Edge[], road: MeshBuilder, marks: MeshBuilde
         if (city.covered(x, z, y, e, -0.25)) return false;
         // 髮夾彎：同一條路折回來、比較低的車道
         const self = city.nearest(x, z, y - 2, e.half + 0.2, (o) => o === e, 3.8);
-        if (self && self.distance < e.half + 0.1 && self.y < y - 0.15) return false;
+        if (self && self.distance < self.half + 0.1 && self.y < y - 0.15) return false;
         if (d > -1.7) return true;
         // 擋土牆：下面緊鄰另一條路就不往外伸
         const low = city.nearest(x, z, null, 12, (o) => o !== e && !o.bridge && !o.tunnel);
-        return !low || low.distance > low.edge.half + 0.5;
+        return !low || low.distance > low.half + 0.5;
       }) ? GUTTER : 0);
       let d0 = deep(0);
       let near = width(0, d0);
@@ -337,7 +364,8 @@ function streets(city: City, edges: Edge[], road: MeshBuilder, marks: MeshBuilde
       const [a, b] = [segment(e, i - 1), segment(e, i)];
       return a[0] * b[0] + a[1] * b[1] < 0.5;
     });
-    const square = (i: number, seg: number, d: number, y: number): number[] => {
+    const square = (i: number, seg: number, wide: number, y: number): number[] => {
+      const d = (wide * e.w[i]) / e.half;
       const [dx, dz] = segment(e, seg);
       return [e.p[i * 3] - dz * d, e.p[i * 3 + 2] + e.bank[i] * d + y, e.p[i * 3 + 1] + dx * d];
     };
@@ -355,13 +383,13 @@ function streets(city: City, edges: Edge[], road: MeshBuilder, marks: MeshBuilde
     for (let i = 1; i < n - 1; i++) {
       const [u, v] = [[e.p[i * 3] - e.p[i * 3 - 3], e.p[i * 3 + 1] - e.p[i * 3 - 2]], [e.p[i * 3 + 3] - e.p[i * 3], e.p[i * 3 + 4] - e.p[i * 3 + 1]]];
       const cos = (u[0] * v[0] + u[1] * v[1]) / (Math.hypot(u[0], u[1]) * Math.hypot(v[0], v[1]) || 1);
-      if (cos < 0.88) round(road, e.p[i * 3], e.p[i * 3 + 2], e.p[i * 3 + 1], e.half, col, drape(city, [e]));
+      if (cos < 0.88) round(road, e.p[i * 3], e.p[i * 3 + 2], e.p[i * 3 + 1], e.w[i], col, drape(city, [e]));
     }
     for (const node of [e.a, e.b]) if (!discs.has(node)) discs.add(node);
     if (e.bridge) {
       piers(city, e, road);
-      for (const k of [-1, 1]) railing(city, e, off, k, rails);
-    } else if (!e.tunnel && e.cls > 0) for (const k of [-1, 1]) railing(city, e, off, k, rails, true);
+    }
+    if (!e.tunnel) for (const k of [-1, 1]) railing(city, e, off, k, rails);
     markings(city, e, off, marks);
   }
   for (const node of discs) disc(city, node, road);
@@ -398,7 +426,7 @@ function tunnel(city: City, e: Edge, road: MeshBuilder, m: MeshBuilder, glow: Me
       for (let d = 0.5; d <= 6; d += 0.5) {
         const [x, y, z] = point(s, [k * (w + d), 0]);
         const q = city.nearest(x, z, y, 9, (o) => o !== e && o.a !== node && o.b !== node, 9);
-        if (q && q.distance < q.edge.half + 0.6) return w + d - 0.5;
+        if (q && q.distance < q.half + 0.6) return w + d - 0.5;
       }
       return w + 6;
     };
@@ -431,51 +459,128 @@ function dropAt(city: City, e: Edge, x: number, y: number, z: number, dx: number
     const [px, pz] = [x + dx * d, z + dz * d];
     if (city.covered(px, pz, y, e, -0.35)) return 0;
     const q = city.nearest(px, pz, null, 9, (o) => !o.bridge && !o.tunnel && o.cls < 7);
-    return y - (q && q.distance < q.edge.half + 0.2 ? Math.min(q.y, city.ground(px, pz).y) : city.ground(px, pz).y);
+    return y - (q && q.distance < q.half + 0.2 ? Math.min(q.y, city.ground(px, pz).y) : city.ground(px, pz).y);
   };
   return Math.min(at(0.8), at(2.2));
 }
 
-/** 橋面護欄：約 3 m 一節；匝道口與並行車道重疊的地方留空，車子才過得去 */
-function railing(city: City, e: Edge, off: Float32Array, k: number, m: MeshBuilder, onlyDrops = false): void {
+/** 這一點在別條高度相近的路面上。和 e 接在同一個節點的路，節點以外只算比較寬的橫街凸出來的那一圈 */
+function inLane(city: City, e: Edge, x: number, y: number, z: number, accept?: (o: Edge) => boolean): boolean {
+  const list = city.around(x, z);
+  for (let q = 0; q < list.length; q += 2) {
+    const o = city.edges[list[q]];
+    if (o === e || (accept && !accept(o))) continue;
+    const i = list[q + 1];
+    const { p } = o;
+    const k = i * 3;
+    const [dx, dz] = [p[k + 3] - p[k], p[k + 4] - p[k + 1]];
+    const raw = ((x - p[k]) * dx + (z - p[k + 1]) * dz) / (dx * dx + dz * dz || 1);
+    const tip = raw < 0 && i === 0 ? o.a : raw > 1 && i === o.s.length - 2 ? o.b : -1;
+    const linked = tip >= 0 && (tip === e.a || tip === e.b);
+    if (linked && next(city, e, tip) === o) continue;
+    const t = clamp(raw, 0, 1);
+    if (Math.abs(p[k + 2] + (p[k + 5] - p[k + 2]) * t - y) < 1.5 && Math.hypot(x - p[k] - dx * t, z - p[k + 1] - dz * t) < o.w[i] + (o.w[i + 1] - o.w[i]) * t - (linked ? 0.8 : 0.05)) return true;
+  }
+  return false;
+}
+
+/** 護欄沿著引道往下延伸：過了橋頭至少這麼長；引道高出旁邊的地面時繼續，最多 APPROACH_MAX */
+const APPROACH = 10;
+const APPROACH_MAX = 120;
+
+/** 在節點 node 接續的另一段 */
+function next(city: City, e: Edge, node: number): Edge | null {
+  const pair = e.a === e.b ? null : through(city, node);
+  return pair?.[0] === e ? pair[1] : pair?.[1] === e ? pair[0] : null;
+}
+
+/** 哪些里程有護欄（k：1 右側、-1 左側）。匝道口與別條車道重疊的地方留空，車子才過得去 */
+export function railRuns(city: City, e: Edge, k: number, off = offsets(city, e)): [number, number][] {
+  if (e.tunnel) return [];
+  const hi = k * e.half;
+  const at = layer(e, off);
+  const [A, B] = [next(city, e, e.a), next(city, e, e.b)];
+  // 平面道路：離橋頭多遠
+  const deck = (s: number) => (e.bridge ? 0 : Math.min(A?.bridge ? s : Infinity, B?.bridge ? e.length - s : Infinity));
+  if (!e.bridge && e.cls === 0 && deck(0) === Infinity && deck(e.length) === Infinity) return [];
+  const open = (s: number): boolean => {
+    const [x, y, z] = at(s, hi, 0);
+    const [ix, , iz] = at(s, k * (e.half - 0.3), 0);
+    // 急彎的內側：同一條路折回來的路面
+    const self = city.nearest(ix, iz, y, e.half + 1, (o) => o === e, 1.5);
+    if (self && self.distance < self.half - 0.5) return true;
+    if (inLane(city, e, x, y, z)) return true;
+    if (e.bridge) return false;
+    // 和低一點的車道重疊：護欄會立在別人的車道上
+    const under = city.nearest(ix, iz, null, 12, (o) => o !== e && !o.bridge && !o.tunnel);
+    if (under && under.distance < under.half + 0.2 && y - under.y > 0.35 && y - under.y < 3.2) return true;
+    const far = deck(s);
+    if (far < APPROACH) return false;
+    const l = Math.hypot(x - ix, z - iz) || 1;
+    return dropAt(city, e, x, y, z, (x - ix) / l, (z - iz) / l) < (far < APPROACH_MAX ? 0.9 : 2);
+  };
+  // 每 1.5 m 看一次，交界處再細分，護欄才會剛好停在匝道的邊緣
+  const n = Math.max(1, Math.ceil(e.length / 1.5));
+  const runs: [number, number][] = [];
+  let start = open(0) ? -1 : 0;
+  for (let q = 1; q <= n; q++) {
+    const s = (q / n) * e.length;
+    const now = open(s);
+    if (now === start < 0) continue;
+    let [a, b] = [((q - 1) / n) * e.length, s];
+    for (let r = 0; r < 4; r++) {
+      const mid = (a + b) / 2;
+      if (open(mid) === now) b = mid;
+      else a = mid;
+    }
+    if (now) {
+      runs.push([start, a]);
+      start = -1;
+    } else start = b;
+  }
+  if (start >= 0) runs.push([start, e.length]);
+  return runs;
+}
+
+/**
+ * 護欄。橋上兩側都有，過了橋頭沿引道延伸；平面道路只在落差 2 m 以上的地方有。
+ * 斷開的那一端逐漸降低並封口，和下一段相接的一端直接連過去。
+ */
+function railing(city: City, e: Edge, off: Float32Array, k: number, m: MeshBuilder): void {
+  const runs = railRuns(city, e, k, off);
+  if (!runs.length) return;
   const H = 0.9;
   const c = [186, 184, 178] as const;
-  const [lo, hi] = k > 0 ? [e.half - 0.25, e.half] : [-e.half, -e.half + 0.25];
-  const inner = k * (e.half - 0.3);
-  for (let i = 0; i < e.s.length - 1; i++) {
-    const n = Math.max(1, Math.round((e.s[i + 1] - e.s[i]) / 3));
-    const at = (t: number, d: number, y: number): number[] => {
-      const p = (q: number, o: number) => {
-        const a = e.p[i * 3 + q] + off[i * 2 + o] * d;
-        return a + (e.p[i * 3 + 3 + q] + off[i * 2 + 2 + o] * d - a) * t;
-      };
-      return [p(0, 0), e.p[i * 3 + 2] + (e.p[i * 3 + 5] - e.p[i * 3 + 2]) * t + (e.bank[i] + (e.bank[i + 1] - e.bank[i]) * t) * d + y, p(1, 1)];
-    };
-    const open = (t: number) => {
-      const [x, y, z] = at(t, inner, 0);
-      if (!onlyDrops && city.covered(x, z, y, e, -0.35)) return true;
-      // 急彎的內側：同一條路折回來的路面
-      const self = city.nearest(x, z, y, e.half + 1, (o) => o === e, 1.5);
-      if (self && self.distance < e.half - 0.9) return true;
-      if (!onlyDrops) return false;
-      // 和低一點的車道重疊：護欄會立在別人的車道上
-      const under = city.nearest(x, z, null, 12, (o) => o !== e && !o.bridge && !o.tunnel);
-      if (under && under.distance < under.edge.half + 0.2 && y - under.y > 0.35 && y - under.y < 3.2) return true;
-      const [ax, , az] = at(t, k * e.half, 0);
-      const l = Math.hypot(ax - x, az - z) || 1;
-      return dropAt(city, e, ax, y, az, (ax - x) / l, (az - z) / l) < 2;
-    };
-    let was = open(0);
-    for (let q = 0; q < n; q++) {
-      const [t0, t1] = [q / n, (q + 1) / n];
-      const now = open(t1);
-      if (!was && !now && !open((t0 + t1) / 2)) {
-        m.quad(at(t0, hi, H), at(t1, hi, H), at(t1, lo, H), at(t0, lo, H), c);
-        m.quad(at(t1, hi, H), at(t0, hi, H), at(t0, hi, 0), at(t1, hi, 0), c);
-        m.quad(at(t0, lo, H), at(t1, lo, H), at(t1, lo, 0), at(t0, lo, 0), c);
-      }
-      was = now;
+  const [lo, hi] = [k * (e.half - 0.25), k * e.half];
+  const at = layer(e, off);
+  const [A, B] = [next(city, e, e.a), next(city, e, e.b)];
+  const joined = (o: Edge | null) => !!o && (e.bridge || o.bridge);
+  for (const [a, b] of runs) {
+    const [ja, jb] = [a === 0 && joined(A), b === e.length && joined(B)];
+    // 太短的一小截不如沒有
+    if (b - a < (ja || jb ? 0.4 : 2)) continue;
+    const ease = Math.min(3, (b - a) / 2);
+    const top = (s: number) => Math.min(H, ja ? H : 0.3 + ((s - a) / ease) * 0.6, jb ? H : 0.3 + ((b - s) / ease) * 0.6);
+    const cuts = [a, ...Array.from(e.s).filter((s) => s > a + 0.05 && s < b - 0.05), b];
+    if (!ja) cuts.push(a + ease);
+    if (!jb) cuts.push(b - ease);
+    cuts.sort((p, q) => p - q);
+    // 長的直線分段：碰撞與陰影的三角形不要太細長
+    const list = cuts.flatMap((s, i) => {
+      const l = (cuts[i + 1] ?? s) - s;
+      const parts = Math.max(1, Math.round(l / 8));
+      return Array.from({ length: parts }, (_, q) => s + (l * q) / parts);
+    }).filter((s, i, l) => !i || s - l[i - 1] > 0.02);
+    const face = (p: number[], q: number[], r: number[], s: number[]) => (k > 0 ? m.quad(p, q, r, s, c) : m.quad(q, p, s, r, c));
+    for (let i = 0; i < list.length - 1; i++) {
+      const [s, t] = [list[i], list[i + 1]];
+      const [u, v] = [top(s), top(t)];
+      face(at(s, hi, u), at(t, hi, v), at(t, lo, v), at(s, lo, u));
+      face(at(t, hi, v), at(s, hi, u), at(s, hi, 0), at(t, hi, 0));
+      face(at(s, lo, u), at(t, lo, v), at(t, lo, 0), at(s, lo, 0));
     }
+    if (!ja) face(at(a, hi, top(a)), at(a, lo, top(a)), at(a, lo, 0), at(a, hi, 0));
+    if (!jb) face(at(b, lo, top(b)), at(b, hi, top(b)), at(b, hi, 0), at(b, lo, 0));
   }
 }
 
@@ -489,15 +594,15 @@ function piers(city: City, e: Edge, m: MeshBuilder): void {
       if (d < 0 || d > e.length) return false;
       const q = city.at(e, d);
       const low = city.nearest(q.x, q.z, q.y - 14, 12, (o) => o !== e, 12);
-      return city.ground(q.x, q.z).road > 1.2 && !(low && low.distance < low.edge.half + 1.6);
+      return city.ground(q.x, q.z).road > 1.2 && !(low && low.distance < low.half + 1.6);
     });
     if (s === undefined) continue;
     const p = city.at(e, s);
     const g = city.ground(p.x, p.z);
     if (p.y - g.y < 3.2) continue;
     const c = [160, 158, 152] as const;
-    m.box(p.x, p.z, p.dx, p.dz, 0.8, Math.min(1.6, e.half * 0.4), g.y - 1, p.y - 2, c);
-    m.box(p.x, p.z, p.dx, p.dz, 0.9, e.half * 0.8, p.y - 2, p.y - 1.05, c, true);
+    m.box(p.x, p.z, p.dx, p.dz, 0.8, Math.min(1.6, p.half * 0.4), g.y - 1, p.y - 2, c);
+    m.box(p.x, p.z, p.dx, p.dz, 0.9, p.half * 0.8, p.y - 2, p.y - 1.05, c, true);
   }
 }
 
@@ -505,8 +610,11 @@ function piers(city: City, e: Edge, m: MeshBuilder): void {
 function disc(city: City, node: number, m: MeshBuilder): void {
   const links = city.links[node].map((id) => city.edges[id]);
   if (links.length < 2) return;
-  const r = Math.max(...links.map((e) => e.half));
-  const e = links.find((l) => l.half === r)!;
+  // 前後兩段的邊緣已經對齊，不用補（圓盤會從護欄外面露出來）
+  if (links.length === 2 && onward(city, links[0], node)) return;
+  const end = (e: Edge) => e.w[e.a === node ? 0 : e.w.length - 1];
+  const r = Math.max(...links.map(end));
+  const e = links.find((l) => end(l) === r)!;
   const [x, z, y] = city.node.subarray(node * 3, node * 3 + 3);
   round(m, x, y, z, r, ASPHALT[e.cls], drape(city, links));
   corners(city, node, links, m);
@@ -554,7 +662,7 @@ function drape(city: City, links: Edge[]): (x: number, z: number, y: number) => 
   return (x, z, y) => {
     const q = city.nearest(x, z, y, 20, (e) => own.has(e));
     if (!q) return y;
-    const side = clamp((x - q.x) * -q.dz + (z - q.z) * q.dx, -q.edge.half, q.edge.half);
+    const side = clamp((x - q.x) * -q.dz + (z - q.z) * q.dx, -q.half, q.half);
     return q.y + city.at(q.edge, q.s).bank * side;
   };
 }
@@ -584,7 +692,7 @@ export function clearance(city: City, e: Edge, node: number): number {
 }
 
 /** 可以路邊停車的幹道：夠寬的雙向市區道路。橋與隧道沒有停車格 */
-export const parkable = (e: Edge) => e.cls >= 3 && e.cls <= 4 && !e.oneway && !e.bridge && !e.tunnel && e.half > 4.4;
+export const parkable = (e: Edge) => e.cls >= 3 && e.cls <= 4 && !e.oneway && !e.bridge && !e.tunnel && e.half > 5.2;
 /** 橋頭這麼遠以內也不畫停車格 */
 const BRIDGE_CLEAR = 45;
 
@@ -600,7 +708,7 @@ export function parkingSlots(city: City, e: Edge): number[] {
   for (let s = from + 16; s < to - 20; s += 6) {
     if ((Math.floor(s / 36) + e.id) % 3 || s < lo || s + 6 > hi) continue;
     const p = city.at(e, s + 3);
-    if (p.y - city.terrain(p.x, p.z) < 1.5) out.push(s);
+    if (p.half > e.half - 0.1 && p.y - city.terrain(p.x, p.z) < 1.5) out.push(s);
   }
   return out;
 }
@@ -618,7 +726,7 @@ export function hitsRoad(city: City, x: number, y: number, z: number, crown: { r
     const k = list[q + 1] * 3;
     const [dx, dz] = [p[k + 3] - p[k], p[k + 4] - p[k + 1]];
     const t = clamp(((x - p[k]) * dx + (z - p[k + 1]) * dz) / (dx * dx + dz * dz || 1), 0, 1);
-    if (Math.hypot(x - p[k] - dx * t, z - p[k + 1] - dz * t) > e.half + crown.r * size + 0.3) continue;
+    if (Math.hypot(x - p[k] - dx * t, z - p[k + 1] - dz * t) > e.w[k / 3] + (e.w[k / 3 + 1] - e.w[k / 3]) * t + crown.r * size + 0.3) continue;
     // 高架橋下可以種樹，只要樹頂碰不到橋底
     if (e.bridge && y + crown.top * size < p[k + 2] + (p[k + 5] - p[k + 2]) * t - 1.2) continue;
     return true;
@@ -636,20 +744,24 @@ function markings(city: City, e: Edge, off: Float32Array, m: MeshBuilder): void 
   const to = e.length - cb;
   if (to - from < 4) return;
   const y = LIFT;
-  const at = (s: number, d: number): number[] => {
-    let i = 0;
-    while (i < e.s.length - 2 && e.s[i + 1] < s) i++;
-    const t = clamp((s - e.s[i]) / (e.s[i + 1] - e.s[i] || 1), 0, 1);
-    const l = (k: number, o: number) => {
-      const p = e.p[i * 3 + k] + off[i * 2 + o] * d;
-      return p + (e.p[i * 3 + 3 + k] + off[i * 2 + 2 + o] * d - p) * t;
-    };
-    return [l(0, 0), e.p[i * 3 + 2] + (e.p[i * 3 + 5] - e.p[i * 3 + 2]) * t + (e.bank[i] + (e.bank[i + 1] - e.bank[i]) * t) * d + y, l(1, 1)];
+  const lay = layer(e, off);
+  const at = (s: number, d: number) => lay(s, d, y);
+  // 匝道分岔、匯入：兩條路的路面重疊，標線只留等級高的那一條，不會交叉成一團
+  const busy = e.bridge || e.cls <= 2 || e.cls === 7;
+  const rank = (o: Edge) => (o.cls === 7 ? 3.5 : o.cls) * 1e6 + o.id;
+  const clear = (s: number, d: number) => {
+    const [px, py, pz] = lay(s, d, 0);
+    return !inLane(city, e, px, py, pz, (o) => rank(o) < rank(e));
   };
   const strip = (a: number, b: number, d: number, w: number, c: readonly [number, number, number]) => {
     // 遇到折點要跟著轉
     const cuts = [a, ...Array.from(e.s).filter((s) => s > a + 0.05 && s < b - 0.05), b];
-    for (let k = 0; k < cuts.length - 1; k++) m.quad(at(cuts[k], d + w / 2), at(cuts[k + 1], d + w / 2), at(cuts[k + 1], d - w / 2), at(cuts[k], d - w / 2), c);
+    if (busy) for (let k = cuts.length - 2; k >= 0; k--) {
+      const n = Math.floor((cuts[k + 1] - cuts[k]) / 5);
+      const l = cuts[k + 1] - cuts[k];
+      cuts.splice(k + 1, 0, ...Array.from({ length: Math.max(0, n - 1) }, (_, q) => cuts[k] + (l * (q + 1)) / n));
+    }
+    for (let k = 0; k < cuts.length - 1; k++) if (!busy || clear((cuts[k] + cuts[k + 1]) / 2, d)) m.quad(at(cuts[k], d + w / 2), at(cuts[k + 1], d + w / 2), at(cuts[k + 1], d - w / 2), at(cuts[k], d - w / 2), c);
   };
   const dashes = (d: number, c: readonly [number, number, number]) => {
     for (let s = from + 1; s + 4 < to; s += 10) strip(s, s + 4, d, 0.12, c);
@@ -703,7 +815,7 @@ function signals(city: City, edges: Edge[]): Spots {
       const p = city.at(e, forward ? e.length - c + 1 : c - 1);
       const k = forward ? 1 : -1;
       // 立在行進方向右側，燈面朝向來車
-      out.push(p.x - p.dz * k * (e.half + 0.5), p.y, p.z + p.dx * k * (e.half + 0.5), Math.atan2(-p.dx * k, -p.dz * k), 1);
+      out.push(p.x - p.dz * k * (p.half + 0.5), p.y, p.z + p.dx * k * (p.half + 0.5), Math.atan2(-p.dx * k, -p.dz * k), 1);
     }
   return new Float32Array(out);
 }
@@ -742,7 +854,7 @@ export function shapeOf(city: City, b: number[], x0: number, z0: number): Shape 
   }
   if (replaced(city.info.id, cx, cz)) return null;
   const over = city.nearest(cx, cz, null, 20, (e) => e.bridge);
-  if (over && over.distance < over.edge.half + 2) return null;
+  if (over && over.distance < over.half + 2) return null;
   const r = rng(Math.round(cx * 13 + cz * 7));
   const kind = b[0];
   const pal = WALLS[kind];
@@ -910,7 +1022,7 @@ function decorate(city: City, s: Shape, m: MeshBuilder, signs: MeshBuilder, scoo
       for (let k = 1; k < levels && k < 9; k++) if (r() < 0.35) m.box(a[0] + dx * len * r() * 0.9 + ox * 0.3, a[1] + dz * len * r() * 0.9 + oz * 0.3, dx, dz, 0.42, 0.18, y1 + (k - 1) * floor + 0.5, y1 + (k - 1) * floor + 1.15, [214, 214, 208], true);
       continue;
     }
-    const gap = road.distance - road.edge.half;
+    const gap = road.distance - road.half;
     const busy = road.edge.cls <= 4;
     const shop = kind === K.Shop || r() < (busy ? 0.7 : 0.12);
     const units = Math.max(1, Math.round(len / 5));
@@ -997,9 +1109,9 @@ function furniture(city: City, edges: Edge[]): { poles: Spots; lamps: Spots; wir
     const [ca, cb] = [clearance(city, e, e.a), clearance(city, e, e.b)];
     const put = (s: number, side: number, out: number) => {
       const p = city.at(e, s);
-      const d = side * (e.half + out);
+      const d = side * (p.half + out);
       const [x, z] = [p.x - p.dz * d, p.z + p.dx * d];
-      return { x, z, p, clear: city.ground(x, z).road > out - 0.25 && !inPad(city.pads, x, z, 0) };
+      return { x, z, p, clear: city.ground(x, z).road > out - 0.25 && !inPad(city.pads, x, z, 0) && !hitsRoad(city, x, p.y, z, { r: out - 0.5, top: 9.8 }, 1) };
     };
     if (e.cls >= 4 && e.cls <= 6 && e.length > 25) {
       const side = r() < 0.5 ? 1 : -1;
@@ -1016,9 +1128,11 @@ function furniture(city: City, edges: Edge[]): { poles: Spots; lamps: Spots; wir
         const y = q.p.y;
         const a = Math.atan2(q.p.dx, q.p.dz);
         poles.push(q.x, y - 0.3, q.z, a, 1);
+        // 電線不可以穿過橋面
+        const under = !!last && [0.25, 0.5, 0.75].some((t) => hitsRoad(city, q.x + (last![3] - q.x) * t, y, q.z + (last![5] - q.z) * t, { r: 1, top: 9.8 }, 1) && !!city.nearest(q.x + (last![3] - q.x) * t, q.z + (last![5] - q.z) * t, null, 14, (o) => o.bridge));
         for (const [w, h] of [[-0.9, 9.4], [0, 9.6], [0.9, 9.4], [0, 7.4]]) {
           const c = [q.x - q.p.dz * w, y + h, q.z + q.p.dx * w];
-          if (last) {
+          if (last && !under) {
             // 中間下垂
             const o = last;
             const idx = [[-0.9, 9.4], [0, 9.6], [0.9, 9.4], [0, 7.4]].findIndex(([a1, b1]) => a1 === w && b1 === h) * 3;
@@ -1041,7 +1155,7 @@ function furniture(city: City, edges: Edge[]): { poles: Spots; lamps: Spots; wir
       for (const side of [-1, 1]) {
         if (r() < 0.45) continue;
         const p = city.at(e, s + 3);
-        const d = side * (e.half - 1.4);
+        const d = side * (p.half - 1.4);
         cars.push(p.x - p.dz * d, p.y, p.z + p.dx * d, Math.atan2(p.dx * side, p.dz * side), Math.floor(r() * 60));
       }
   }
@@ -1078,7 +1192,7 @@ function trees(city: City, x0: number, z0: number, cls: Uint8Array, detail: bool
     // 洞口附近的地面拿掉了，樹會懸在路上
     if (hills) {
       const q = city.nearest(x, z, null, 14, (e) => e.tunnel);
-      if (q && q.distance < q.edge.half + 4 && g.y - q.y < 16) continue;
+      if (q && q.distance < q.half + 4 && g.y - q.y < 16) continue;
     }
     // 建築佔到的地方：只檢查街區
     const w = noise2(x * 0.012, z * 0.012);
