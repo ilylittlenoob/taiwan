@@ -1,15 +1,24 @@
-// 整理路網（立體交叉的淨空、並行路段、路口坡面）：data/overture/city-roads.json → public/levels/hsinchu/roads.json
-// 先執行 python tools/build-city.py，再執行 node tools/bake-city.mjs
+// 整理路網（立體交叉的淨空、並行路段、路口坡面）：data/overture/<城市>/city-roads.json → public/levels/<城市>/roads.json
+// 先執行 python tools/build-city.py <城市>，再執行 node tools/bake-city.mjs <城市>
 import { createServer } from 'vite';
 import fs from 'node:fs';
 import path from 'node:path';
 
 process.chdir(path.join(import.meta.dirname, '..'));
-const dir = 'public/levels/hsinchu/';
+const id = process.argv[2] ?? 'hsinchu';
+const dir = `public/levels/${id}/`;
 const server = await createServer({ server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom', logLevel: 'error', optimizeDeps: { noDiscovery: true, include: [] } });
 const { City } = await server.ssrLoadModule('/src/city/CityData.ts');
 const { settleRoads, packRoads } = await server.ssrLoadModule('/src/city/settle.ts');
-const raw = JSON.parse(fs.readFileSync('data/overture/city-roads.json', 'utf8'));
+const raw = JSON.parse(fs.readFileSync(`data/overture/${id}/city-roads.json`, 'utf8'));
+const { drop = [] } = JSON.parse(fs.readFileSync('src/city/cities.json', 'utf8'))[id];
+for (const [x, z] of drop) {
+  // 中點：頭尾頂點的平均
+  const off = (e) => Math.hypot((e[5][0] + e[5].at(-3)) / 20 - x, (e[5][1] + e[5].at(-2)) / 20 - z);
+  const k = raw.edges.reduce((b, e, i) => (off(e) < off(raw.edges[b]) ? i : b), 0);
+  if (off(raw.edges[k]) > 3) throw new Error(`drop 找不到路段（${x}, ${z}）`);
+  raw.edges.splice(k, 1);
+}
 const bin = fs.readFileSync(dir + 'heights.bin');
 const city = new City(JSON.parse(fs.readFileSync(dir + 'city.json', 'utf8')), raw, new Uint16Array(bin.buffer, bin.byteOffset, bin.length / 2));
 const t0 = Date.now();

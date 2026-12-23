@@ -65,6 +65,7 @@ export function titlePage(a: GameActions): MenuPage {
     items: [
       { label: '從家裡出發', hint: '新竹，清晨。從車庫開出去，整個新竹縣市都能逛', confirm: () => a.play(HOME, HOME.modes[0]) },
       { label: '開始駕駛', hint: '武嶺，清晨', confirm: () => a.play(LEVELS[0], LEVELS[0].modes[0]) },
+      { label: '開車逛城市', hint: '臺北・新北、桃園、臺中、臺南、高雄、新竹：真實的街道，每條都能開', confirm: () => a.menu.push(() => levelPage(a, '開車逛城市', LEVELS.filter((l) => l.city))) },
       { label: '選擇關卡', confirm: () => a.menu.push(() => levelPage(a)) },
       { label: '車庫', hint: `目前：${carById(a.settings.car).name}`, confirm: () => { a.showGarage(true); a.menu.push(() => garagePage(a)); } },
       { label: '設定', confirm: () => a.menu.push(() => settingsPage(a)) },
@@ -73,10 +74,10 @@ export function titlePage(a: GameActions): MenuPage {
   };
 }
 
-function levelPage(a: GameActions): MenuPage {
+function levelPage(a: GameActions, title = '選擇關卡', list = LEVELS): MenuPage {
   return {
-    title: '選擇關卡',
-    items: LEVELS.map((l) => ({
+    title,
+    items: list.map((l) => ({
       label: l.name,
       hint: l.description,
       confirm: () =>
@@ -375,13 +376,13 @@ function capture(a: GameActions, device: 'pad' | 'keyboard', label: string, bind
 function aboutPage(): MenuPage {
   return {
     title: '關於',
-    body: `<p>台灣山路是在瀏覽器執行的 3D 駕駛遊戲。武嶺、國道與新竹關卡以真實地理資料產生，所有車輛皆為虛構車款。</p>
+    body: `<p>台灣山路是在瀏覽器執行的 3D 駕駛遊戲。武嶺、國道與各城市關卡以真實地理資料產生，所有車輛皆為虛構車款。</p>
       <h3>資料來源</h3>
       <p>道路與地標位置：© OpenStreetMap contributors（ODbL）</p>
       <p>地形高程：內政部地政司 20m DTM（政府資料開放授權條款第1版）</p>
-      <p>新竹與國道兩旁的道路、建築與土地使用：Overture Maps Foundation、© OpenStreetMap contributors（ODbL）；部分建築輪廓與樓高來自 Zenodo 8174931（CC BY 4.0）；地表覆蓋來自 ESA WorldCover（CC BY 4.0）</p>
-      <p>新竹地形與樓高：內政部 20 公尺網格數值地形模型 DTM、DSM（2026 年版，政府資料開放授權條款第 1 版）；範圍外：NASA SRTM（公有領域）</p>
-      <p>新竹門牌：新竹市政府、新竹縣政府、苗栗縣政府門牌資料，由 OpenAddresses 與 Overture Maps 整理（CC BY 4.0）；地點名稱：Overture Maps（CDLA-Permissive-2.0）</p>
+      <p>各城市與國道兩旁的道路、建築與土地使用：Overture Maps Foundation、© OpenStreetMap contributors（ODbL）；部分建築輪廓與樓高來自 Zenodo 8174931（CC BY 4.0）；地表覆蓋來自 ESA WorldCover（CC BY 4.0）</p>
+      <p>城市地形與樓高：內政部 20 公尺網格數值地形模型 DTM、DSM（2026 年版，政府資料開放授權條款第 1 版）；範圍外：NASA SRTM（公有領域）</p>
+      <p>門牌：臺北市、新北市、桃園市、臺中市、彰化縣、臺南市、高雄市、屏東縣、新竹市、新竹縣、苗栗縣政府門牌資料，由 OpenAddresses 與 Overture Maps 整理（CC BY 4.0）；地點名稱：Overture Maps（CDLA-Permissive-2.0）</p>
       <p>即時天氣：<a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Weather data by Open-Meteo.com</a>（CC BY 4.0）</p>
       <h3>YouTube</h3>
       <p>車機的影片功能使用 YouTube API 服務，播放影片即表示你同意 <a href="https://www.youtube.com/t/terms" target="_blank" rel="noreferrer">YouTube 服務條款</a>，並適用 <a href="https://policies.google.com/privacy" target="_blank" rel="noreferrer">Google 隱私權政策</a>。第一次播放影片時才會連線到 YouTube。</p>

@@ -1,5 +1,6 @@
 import { guide, SPEED, type City, type CityTileData, type Edge, type Gate, type Near, type Turn } from '../city/CityData';
 import { HOME_STYLE, layoutHome, tm2, type HomePlan, type HomeStyle } from '../city/home';
+import { cityTitle, type CityId } from '../city/landmarks';
 import { loadCity, loadFar, loadTile, type CityFar } from '../city/load';
 import { BASE, type EnvironmentPreset } from '../env/presets';
 import type { LevelDefinition, LevelMode } from './types';
@@ -11,6 +12,8 @@ export interface CityWorld {
   /** 起點（家）的區域座標，worker 要用同一個 */
   at: [number, number];
   home: HomePlan;
+  /** 起點在畫面上的名稱：新竹是「家」，其他城市是「車庫」 */
+  label: string;
   style: HomeStyle;
   far: CityFar;
   seed: Map<string, CityTileData>;
@@ -19,8 +22,8 @@ export interface CityWorld {
 }
 
 const PLAIN: EnvironmentPreset = { ...BASE, turbidity: 0.9, rayleigh: 1.9, cloudCover: 0.25, fogDensity: 0.00006, cloudShadow: 0.35, valleyFog: { y: 20, density: 0.00016, falloff: 0.02 } };
-export const HSINCHU_MODES: LevelMode[] = [
-  { id: 'dawn', name: '清晨', description: '天剛亮，鐵捲門慢慢升起，從家裡開出巷子。', env: { ...PLAIN, hour: 6.4, godRays: 0.7, valleyFog: { y: 20, density: 0.0006, falloff: 0.03 }, grade: { shadows: [0.98, 0.99, 1.04], highlights: [1.04, 1, 0.95], saturation: 1.08, contrast: 1.05 } } },
+export const CITY_MODES: LevelMode[] = [
+  { id: 'dawn', name: '清晨', description: '天剛亮，鐵捲門慢慢升起，從車庫開出巷子。', env: { ...PLAIN, hour: 6.4, godRays: 0.7, valleyFog: { y: 20, density: 0.0006, falloff: 0.03 }, grade: { shadows: [0.98, 0.99, 1.04], highlights: [1.04, 1, 0.95], saturation: 1.08, contrast: 1.05 } } },
   { id: 'day', name: '上午', description: '天氣晴朗，路上車子和機車很多。', env: { ...PLAIN, hour: 9.6, grade: { shadows: [0.98, 0.99, 1.02], highlights: [1, 1, 0.99], saturation: 1.1, contrast: 1.1 } } },
   { id: 'dusk', name: '黃昏', description: '下班時間，招牌一盞一盞亮起來。', env: { ...PLAIN, hour: 17.7, turbidity: 5, rayleigh: 2.2, godRays: 0.8, grade: { shadows: [0.99, 0.96, 1.06], highlights: [1.07, 1, 0.9], saturation: 1.1, contrast: 1.05 } } },
   { id: 'night', name: '夜晚', description: '路燈、招牌與窗戶的燈光。', env: { ...PLAIN, hour: 20.5, cloudCover: 0.1, cloudShadow: 0, godRays: 0 } },
@@ -47,11 +50,11 @@ async function localHome(): Promise<LocalHome | null> {
   }
 }
 
-export async function loadHsinchu(): Promise<LevelDefinition> {
-  const path = `${import.meta.env.BASE_URL}levels/hsinchu/`;
+export async function loadTown(id: CityId): Promise<LevelDefinition> {
+  const path = `${import.meta.env.BASE_URL}levels/${id}/`;
   // worker 的相對路徑基準不同，一律用完整網址
   const base = typeof document === 'undefined' ? path : new URL(path, document.baseURI).href;
-  const [city, far, mine] = await Promise.all([loadCity(base), loadFar(base), localHome()]);
+  const [city, far, mine] = await Promise.all([loadCity(base), loadFar(base), id === 'hsinchu' ? localHome() : null]);
   const { origin, bounds, tile } = city.info;
   let at = city.info.home;
   if (mine) {
@@ -68,8 +71,8 @@ export async function loadHsinchu(): Promise<LevelDefinition> {
 
   const plan = planRoute(city, home, null);
   return {
-    id: 'hsinchu', name: '新竹：從家裡出發', points: plan.points, closed: false, baseAltitude: city.info.base, modes: HSINCHU_MODES,
-    city: { city, base, at, home, style: { ...HOME_STYLE, ...mine?.style }, far, seed, turns: plan.turns, gate: plan.gate },
+    id, name: cityTitle(id), points: plan.points, closed: false, baseAltitude: city.info.base, modes: CITY_MODES,
+    city: { city, base, at, home, label: id === 'hsinchu' ? '家' : '車庫', style: { ...HOME_STYLE, ...mine?.style }, far, seed, turns: plan.turns, gate: plan.gate },
   };
 }
 
@@ -94,7 +97,7 @@ function routeTo(city: City, near: Near, end: Near): Steps | null {
 
 /** 導航：從家（from 為 null）或某個位置到 goal */
 export function planRoute(city: City, home: HomePlan, from: { x: number; y: number; z: number } | null, goal: RouteGoal = null): { points: [number, number, number][]; turns: Turn[]; gate: Gate | null } {
-  const near = from ? city.nearest(from.x, from.z, from.y, 300) : home.road;
+  let near = from ? city.nearest(from.x, from.z, from.y, 300) : home.road;
   if (!near) throw new Error('附近沒有道路');
   const spot = Array.isArray(goal) ? goal : null;
   const way = goal && !Array.isArray(goal) ? goal : null;
@@ -103,18 +106,25 @@ export function planRoute(city: City, home: HomePlan, from: { x: number; y: numb
   const gate = (e: Edge) => !!e.gate && (!way || (e.gate.route === way.route && e.gate.s < way.s - 500));
   let end: Near | null = null;
   let route: Steps | null = null;
-  if (!spot) route = city.route(near, gate);
-  else {
-    // 最近的路可能是開不到的孤立小段，換下一條
-    const tried = new Set<Edge>();
-    for (let k = 0; k < 12 && !route; k++) {
-      end = back && !k ? home.road : city.nearest(spot[0], spot[1], null, 600, (e) => e.cls >= 2 && e.cls !== 7 && !e.bridge && !tried.has(e));
-      if (!end) break;
-      tried.add(end.edge);
-      route = routeTo(city, near, end);
+  // 停在只進不出的單行道盡頭時，改從旁邊的路出發
+  const stuck = new Set<Edge>();
+  for (let k = 0; k < 6 && near && !route; k++) {
+    if (!spot) route = city.route(near, gate);
+    else {
+      // 最近的路可能是開不到的孤立小段，換下一條
+      const tried = new Set<Edge>();
+      for (let q = 0; q < (k ? 3 : 12) && !route; q++) {
+        end = back && !q ? home.road : city.nearest(spot[0], spot[1], null, 600, (e) => e.cls >= 2 && e.cls !== 7 && !e.bridge && !e.tunnel && !tried.has(e));
+        if (!end) break;
+        tried.add(end.edge);
+        route = routeTo(city, near, end);
+      }
     }
+    if (route || !from) break;
+    stuck.add(near.edge);
+    near = city.nearest(from.x, from.z, from.y, 300, (e) => !stuck.has(e));
   }
-  if (!route) throw new Error('找不到路線');
+  if (!route || !near) throw new Error('找不到路線');
   const lead: [number, number, number][] = from ? [] : [[home.x, home.y, home.z], [(home.front[0] * 2 + home.road.x) / 3, home.y, (home.front[1] * 2 + home.road.z) / 3]];
   const g = guide(city, route, near, lead, end);
   // 家附近的巷名不顯示
@@ -129,5 +139,11 @@ function thin(p: [number, number, number][]): [number, number, number][] {
   const out = [p[0]];
   for (let i = 1; i < p.length - 1; i++) if (Math.hypot(p[i][0] - out.at(-1)![0], p[i][2] - out.at(-1)![2]) > 4) out.push(p[i]);
   out.push(p.at(-1)!);
-  return out;
+  // 路線會做成平滑曲線：長直線中間補點，曲線才不會彎出巷子
+  return out.flatMap((q, i) => {
+    if (!i) return [q];
+    const o = out[i - 1];
+    const n = Math.ceil(Math.hypot(q[0] - o[0], q[2] - o[2]) / 14);
+    return Array.from({ length: n }, (_, k): [number, number, number] => [0, 1, 2].map((a) => o[a] + ((q[a] - o[a]) * (k + 1)) / n) as [number, number, number]);
+  });
 }

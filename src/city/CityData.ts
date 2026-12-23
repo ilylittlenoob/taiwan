@@ -2,9 +2,11 @@ import { clamp, smoothstep } from '../core/math';
 
 /**
  * 城市關卡的資料與純計算：路網、地面高度、最近的街道、路線規劃。不依賴 DOM，worker 與測試共用。
- * 資料由 tools/build-city.py 產生（public/levels/hsinchu/）。
+ * 資料由 tools/build-city.py 產生（public/levels/<城市>/）。
  */
 export interface CityInfo {
+  /** cities.json 的代號 */
+  id: string;
   source: string[];
   base: number;
   /** 區域座標原點的 TM2（TWD97）座標 */
@@ -15,12 +17,12 @@ export interface CityInfo {
   /** unit：heights.bin 一單位的公尺數 */
   heights: { x: number; z: number; cell: number; nx: number; nz: number; unit: number };
   far: { x: number; z: number; cell: number; nx: number; nz: number };
-  /** 公開版的起點（虛構的家，竹東市區） */
+  /** 公開版的起點（虛構的車庫） */
   home: [number, number];
   places: { name: string; at: [number, number] }[];
 }
 
-/** 原始路段：起點、終點、等級、旗標（1 單行、2 橋）、路名、[x, z, y]（0.1 m、0.1 m、1 cm）…、國道交接 [路線, 里程, 交流道] */
+/** 原始路段：起點、終點、等級、旗標（1 單行、2 橋、4 穿山隧道）、路名、[x, z, y]（0.1 m、0.1 m、1 cm）…、國道交接 [路線, 里程, 交流道] */
 export type RawEdge = [number, number, number, number, number, number[], [string, number, string]?];
 export interface CityRoads {
   classes: string[];
@@ -56,6 +58,10 @@ export interface Edge {
   cls: number;
   oneway: boolean;
   bridge: boolean;
+  /** 穿山隧道：地面維持原本的山，不為它整平 */
+  tunnel: boolean;
+  /** 起點、終點是隧道口（外側的平面道路）：整地到洞口為止 */
+  mouths: [boolean, boolean];
   name: string;
   half: number;
   /** 頂點 x、z、y 交錯 */
@@ -142,8 +148,10 @@ export class City {
       this.node.set(p.subarray(n * 3 - 3), b * 3);
       this.span[a] = Math.max(this.span[a], half);
       this.span[b] = Math.max(this.span[b], half);
-      return { id, a, b, cls, oneway: !!(flags & 1), bridge: !!(flags & 2), name: roads.names[name] ?? '', half, p, s, bank, length: s[n - 1], gate: gate ? { route: gate[0], s: gate[1], name: gate[2] } : null };
+      return { id, a, b, cls, oneway: !!(flags & 1), bridge: !!(flags & 2), tunnel: !!(flags & 4), mouths: [false, false] as [boolean, boolean], name: roads.names[name] ?? '', half, p, s, bank, length: s[n - 1], gate: gate ? { route: gate[0], s: gate[1], name: gate[2] } : null };
     });
+    const dark = (n: number) => this.links[n].some((id) => this.edges[id].tunnel);
+    for (const e of this.edges) if (!e.tunnel && !e.bridge) e.mouths = [dark(e.a), dark(e.b)];
     this.index();
   }
 
@@ -247,11 +255,14 @@ export class City {
     const list = this.around(x, z);
     for (let q = 0; q < list.length; q += 2) {
       const e = this.edges[list[q]];
+      if (e.tunnel) continue;
       const k = list[q + 1] * 3;
       const p = e.p;
       const dx = p[k + 3] - p[k];
       const dz = p[k + 4] - p[k + 1];
-      const t = clamp(((x - p[k]) * dx + (z - p[k + 1]) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+      const raw = ((x - p[k]) * dx + (z - p[k + 1]) * dz) / (dx * dx + dz * dz || 1);
+      if ((raw < 0 && !k && e.mouths[0]) || (raw > 1 && k === p.length - 6 && e.mouths[1])) continue;
+      const t = clamp(raw, 0, 1);
       if (e.bridge) {
         const out = Math.hypot(x - p[k] - dx * t, z - p[k + 1] - dz * t) - e.half;
         cap = Math.min(cap, p[k + 2] + (p[k + 5] - p[k + 2]) * t - 0.7 + Math.max(0, out - CELL));

@@ -14,10 +14,15 @@
 - `node tools/build-wuling-full.mjs [--refresh] [--range a-b]`：台14甲全程（霧社→武嶺）。`road.json`（道路、里程對照、地名、檢查點、OSM 建築）、`chunks/x_z.bin`（500 m 區塊，20 m 網格）、`far.bin`（100 m 遠景）；`--range` 只重算某段公里數的區塊
 - `node tools/fetch-highway.mjs [--refresh]` 下載國道 OSM 到 `data/osm/highway-*.json`；`node tools/build-highway.mjs [--route n1s|n3n] [--range a-b] [--no-terrain]` 產生 `public/levels/highway/`：國1 南下、國3 北上各一條（單一行車方向），交流道（以出口編號校正里程）、服務區、ETC 門架、測速、橋梁、隧道、隔音牆、匝道；1 km 近景區塊、10 km 遠景區塊。OSM 主線的缺口（缺 ref、標錯 ref 的路段）列在工具的 `PATCH`；縱坡限制 5%。DTM 用 `openDtm` 分塊讀取，不會整個全島載入
 
-- `python3 tools/fetch-overture.py` 下載新竹縣市的道路、建築、土地使用（Overture Maps，由 OSM 整理）；`python3 tools/build-city.py` 產生 `public/levels/hsinchu/` 的街區與地形，再跑 `node tools/bake-city.mjs` 解出路網的高低關係並寫出 `roads.json`。**兩步都要跑**；`build-city.py` 會刪掉整個資料夾重建，之後開發伺服器要重開
-- `node tools/crop-dtm.mjs`：由 `data/dtm/`、`data/dsm/`（內政部 20 m，新竹縣、市的分幅 zip 解壓到子資料夾）裁出 `data/hsinchu-dtm.bin.gz`（3.7 MB，已提交）。`build-city.py` 只讀這個檔，平常不用重跑。樓高＝DSM − DTM，量不到的小房子跟鄰屋，再不行才依地區推估
-- `python3 tools/fetch-overture.py hsinchu 120.90,24.68,121.13,24.87 addresses/address places/place` 後跑 `python3 tools/build-address.py`：導航搜尋用的門牌（18.7 萬個）與地點 `public/levels/hsinchu/address.txt`、`places.txt`（`build-city.py` 會保留這兩個檔）
-- `node tools/crop-dsm.mjs`：由 `data/dsm/`（全島一個 tif 或各縣市分幅）算出國道兩側建築的實測高度 `data/highway-dsm.bin.gz`（已提交）。可以分批：這次沒涵蓋的格子保留原有內容。目前有新竹、桃園、臺北、臺南 178／419 格；拿到其他縣市的 DSM 後重跑，再跑 `build-scenery.py`
+- **城市關卡**（hsinchu、taipei＝臺北＋新北、taoyuan、taichung、tainan、kaohsiung）全部的設定在 `src/city/cities.json`：原點（TM2）、範圍、起點、地名、自動駕駛路線、地標，與路網的修正（`shift` 挪動、`drop` 拿掉、`lift` 抬高、`merge` 接起兩個節點）。遊戲與工具讀同一份。產生一個城市（都可帶城市代號，省略就是 hsinchu）：
+  1. `python3 tools/fetch-overture.py <城市> <範圍>`：Overture 的道路、建築、土地使用、門牌、地點 → `data/overture/<城市>/`（不提交）
+  2. `node tools/crop-dtm.mjs <城市>`：由 `data/dtm/`、`data/dsm/`（內政部 20 m，全島或分幅，解壓到子資料夾）裁出 `data/<城市>-dtm.bin.gz`（已提交，平常不用重跑）
+  3. `python3 tools/build-city.py <城市>`：街區、地形、穿山隧道 → `public/levels/<城市>/`（會刪掉整個資料夾重建，之後開發伺服器要重開）與整理前的路網 `data/overture/<城市>/city-roads.json`
+  4. `node tools/bake-city.mjs <城市>`：解出路網的高低關係，寫出 `roads.json`。**3、4 都要跑**；只改 `shift`、`drop`、`lift` 時跑 4 就好
+  5. `python3 tools/build-address.py <城市>`：導航搜尋用的門牌與地點 `address.txt`、`places.txt`
+  6. `npm run scan -- --level <城市>`（很久，可用 `--no-drive --part k/n` 平行、`--drive-only`）紅色要是 0
+  樓高＝DSM − DTM，量不到的小房子跟鄰屋，再不行才依地區推估
+- `node tools/crop-dsm.mjs`：由 `data/dsm/`（全島一個 tif 或各縣市分幅）算出國道兩側建築的實測高度 `data/highway-dsm.bin.gz`（已提交）。可以分批：這次沒涵蓋的格子保留原有內容。全線 419／419 格都是實測；重跑後要再跑 `build-scenery.py`
 - `python3 tools/fetch-scenery.py` 下載國道兩側的建築與土地使用，`python3 tools/build-scenery.py` 產生 `public/levels/highway/scenery/`（4 km 一格，約 3 分鐘；重建後開發伺服器要重開）。檢視時可用 `/?level=highway&month=6` 指定水田的月份
 
 - `npm run scan-cars`：車輛模型穿模檢查（Node）：輪胎壓縮 3 cm（紅）／8 cm（黃）含前輪打滿、排氣管露出與噴火節點、內裝穿出車身、後照鏡貼合。改 `cars/` 的外型或 `buildCar.ts` 後要紅 0（`tests/carCheck.test.ts` 也會檢查）。AI 車款一起檢查（`src/traffic/modelCheck.ts`）：網格封口、面朝外（反了會看穿）、z-fighting、車尾牌照、車燈懸空
@@ -54,8 +59,9 @@
 | 國道第二批：對向車道、高架橋墩、雙孔隧道、國3 北上（18 段）與南北環線、服務區（停車場、餐廳、加油站；加油、存檔、換車、快速移動）、AI 車流（小客車、休旅、貨車、聯結車、客運；方向燈換道、超車、下匝道、尖峰與湖口塞車）、油量與拖吊、守法模式安全分數、全島地圖、行程統計、換段不卡頓 | 完成，待試玩 |
 | 車輛外觀：各車依真實車款的燈組、格柵、進氣口、尾燈（`shape.graphics`）、輪拱外擴、後照鏡、依年代的內裝（`shape.interior`）；AI 車改成台灣常見車款（掀背、房車、計程車、跨界休旅、休旅）；穿模檢查 `npm run scan-cars` 紅 0 | 完成，待試玩 |
 | 「從家裡出發」：真實新竹縣市（竹東、竹科、新竹市、竹北）的街道、建築、招牌、電線、地標；家與車庫的開場；市區車流、機車、紅綠燈；導航與轉彎提示；從交流道接上國道 | 完成，待試玩（紅 0、黃 8：地下道引道與陡坡路口）。地形是內政部 20 m DTM（路堤、堤防、溪谷都是實測），樓高由 DSM 量出，遠方有天際線。改裝還沒做 |
-| 國道兩旁真實景觀：兩側 2 km 的土地使用（水田、魚塭、甘蔗、香蕉、果園、街區、工業區、次生林、河川）、200 m 內完整建築、2 km 內方塊建築與天際線、遠方夜燈、水田依月份變化 | 完成，待試玩。新竹、桃園、臺北、臺南（178／419 格）的樓高是 DSM 實測，其他路段是 OSM 標示或依地區推估，等使用者提供 DSM |
-| 導航：車機導航頁輸入地址、路名、地點（新竹縣市門牌 18.7 萬個，國道與山路選前方的交流道、服務區、景點）；駕駛畫面的小地圖、中控台螢幕、車機都有轉彎箭頭、距離、預估時間；抵達、結束導航、偏離重新規劃 | 完成，待試玩 |
+| 國道兩旁真實景觀：兩側 2 km 的土地使用（水田、魚塭、甘蔗、香蕉、果園、街區、工業區、次生林、河川）、200 m 內完整建築、2 km 內方塊建築與天際線、遠方夜燈、水田依月份變化 | 完成，待試玩。全線（419／419 格）的樓高都由 DSM 量出，量不到的小房子跟鄰屋 |
+| 開車逛城市：臺北＋新北、桃園、臺中、臺南、高雄（和新竹同一套：真實街道、建築、門牌搜尋、車流、紅綠燈、接國道），臺北的穿山隧道、101、中正紀念堂、高雄 85 大樓 | 完成，待試玩。沒有捷運高架列車、過港隧道 |
+| 導航：車機導航頁輸入地址、路名、地點（各城市的門牌，國道與山路選前方的交流道、服務區、景點）；駕駛畫面的小地圖、中控台螢幕、車機都有轉彎箭頭、距離、預估時間；抵達、結束導航、偏離重新規劃 | 完成，待試玩 |
 | 服務區建築內部（加油車道、換車車庫） | 進行中（`levels/serviceArea.ts` 配置寫好，還沒接上） |
 | 改車與賺錢 | 未開始 |
 | 天氣與時間：十種天氣、Open-Meteo 即時同步（十四個固定觀測點）、台灣現在時間、自訂時刻、時間流速到 600 倍；真實的太陽、月亮（月相）、星空；路面逐漸濕、乾、積雪；雷雨 | 完成，待試玩 |
@@ -101,7 +107,7 @@ src/
     CarVisual.ts Turntable.ts ChaseCamera.ts
   levels/
     types.ts Level.ts  LevelDefinition；關卡清單 LEVELS；組場景
-    wuling.ts testTrack.ts
+    wuling.ts testTrack.ts cities.ts（六個城市共用）
     RoadPath.ts TerrainField.ts roadside.ts RoadCollision.ts CameraBlock.ts tunnelShape.ts  純計算
     registry.ts        關卡清單 LEVELS、loadLevel、levelCore（道路＋地形＋整地，主執行緒與 worker 共用）
     Stream.ts terrainWorker.ts  長路線分段載入：每 500 m 一段，車子周圍 quality.stream 公尺內建畫面、350 m 內建碰撞；細地形、路緣坡面與植物位置在 worker 算；粗地形一直載入
@@ -111,7 +117,8 @@ src/
     scan/              關卡品質掃描：scan.ts（靜態檢查）、drive.ts（自動駕駛）、report.ts（HTML／JSON）、SurfaceIndex.ts（三角形格點查詢）、cli.ts（tools/scan.mjs 用 Vite SSR 執行）
     surfaceTextures.ts decals.ts GrassBlades.ts firs.ts  超高畫質的貼圖、貼花、草葉、冷杉
     RoadMesh.ts TerrainMesh.ts Vegetation.ts Landmarks.ts Props.ts Tunnel.ts geometry.ts
-  city/                城市關卡（新竹）：路線只是導航用，街道另外由路網產生
+  city/                城市關卡：路線只是導航用，街道另外由路網產生
+    cities.json landmarks.ts  各城市的設定；citySetup、CITY_IDS
     CityData.ts        路網、地面高度、找路、轉彎提示、號誌時相（純計算）
     settle.ts          只給 tools/bake-city.mjs 用：國道縱坡、上下層淨空、路口接平
     search.ts          地址與地點搜尋（純計算，全在本機比對）
@@ -135,7 +142,8 @@ tests/
 
 - **新增或修改車輛（玩家的車與 AI 車）之後，必須執行 npm run scan-cars，紅色必須為 0。**
 - **隱私**：家的住址與座標只能放在 `config/home.local.json`（已在 .gitignore），不可提交，也不可出現在畫面、存檔、報告、測試或註解；畫面只顯示「家」。
-- **城市路網**：不要手改 `roads.json`；高低不對就改 `settle.ts` 再重跑 `bake-city.mjs`，自動解不開的地方加進 `SHIFT`。改完跑 `npm run scan -- --level hsinchu`。
+- **城市路網**：不要手改 `roads.json`；高低不對就改 `settle.ts` 再重跑 `bake-city.mjs`（六個城市都要重跑、重掃），只有一處解不開就加進 `cities.json` 的 `shift`、`drop`、`lift`、`merge`。改 `tile.ts` 後六個城市都要重掃。
+- **城市的穿山隧道**（`Edge.tunnel`）：地面不為它整平（`City.ground` 會略過），洞口的地面三角形由 `tile.ts` 拿掉；路面、內壁、洞口在 `tunnel()`。覆土不到 8 m 的部分做成路塹。平地的「地下道」不是隧道，是挖深的平面道路。路邊落差 2 m 以上會自動加護欄。
 - **導航**：目的地離家 60 m 內一律當作「家」，不可顯示地址，也不可存進最近的目的地。輸入的文字不可送到任何網站。目的地在路的中間：`planRoute` 算到那裡為止（`tests/city.test.ts`）。
 - **天氣**：場景一律讀 `env.preset`（每幀會變），不要讀 `mode.env`（關卡原本的設定）。天氣服務只能送 `stations.ts` 的固定座標。加法混色的 ShaderMaterial 不可寫入 alpha，畫面會出現暗斑。
 - **DTM 保留路堤、不含橋面**：從路堤下穿過的路，`build-city.py` 用兩側地面的高度（箱涵）；橋頭凹陷會填平。改這些規則後要重跑 `bake-city.mjs` 與新竹掃描（靜態＋六條自動駕駛）。

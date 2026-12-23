@@ -7,6 +7,8 @@ import { kmAt } from '../types';
 export interface ScanReport extends ScanResult {
   date: string;
   drives: DriveRun[];
+  /** 城市關卡：里程是整個路網接起來的 */
+  city?: boolean;
   /** 和上一次比：新增、修好 */
   diff: { added: number; fixed: number; previous: string } | null;
 }

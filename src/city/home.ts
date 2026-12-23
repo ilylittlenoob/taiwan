@@ -42,7 +42,7 @@ export interface HomePlan {
 
 /** 依座標把房子擺在最近的巷子旁。同時把門前到屋內的地面整平（加進 city.pads）。 */
 export function layoutHome(city: City, x: number, z: number): HomePlan {
-  const lane = (e: Edge) => !e.bridge && e.cls >= 4 && e.cls <= 6;
+  const lane = (e: Edge) => !e.bridge && !e.tunnel && e.cls >= 4 && e.cls <= 6;
   const first = city.nearest(x, z, null, 400, lane);
   if (!first) throw new Error('家附近沒有可以開車的巷子');
   // 房子在巷子的哪一側：依座標；座標就在巷子中心時兩側都可以

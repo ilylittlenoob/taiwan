@@ -6,9 +6,16 @@ import { tint } from '../levels/geometry';
 import { BARRIER_GROUP, CAR_GROUP, groups } from '../levels/RoadCollision';
 import type { City } from './CityData';
 import { boxAt, mergeParts, rod } from './kit';
-import { LANDMARKS } from './landmarks';
+import { citySetup, type Landmark } from './landmarks';
 
 type Box = [w: number, h: number, d: number, x: number, y: number, z: number];
+
+interface Model {
+  parts: THREE.BufferGeometry[];
+  glass: THREE.BufferGeometry[];
+  boxes: Box[];
+}
+const MODELS: Record<Exclude<Landmark['id'], 'market'>, () => Model> = { gate: eastGate, station, tower101, tower85, memorial };
 
 /** 地標的模型與碰撞體。數量很少，關卡載入時一次建好。 */
 export class LandmarkModels {
@@ -18,12 +25,12 @@ export class LandmarkModels {
   private readonly solids: { x: number; y: number; z: number; yaw: number; boxes: Box[] }[] = [];
 
   constructor(city: City) {
-    for (const l of LANDMARKS) {
+    for (const l of citySetup(city.info.id).landmarks) {
       if (l.id === 'market') {
         this.market(city, l.at);
         continue;
       }
-      const { parts, glass, boxes } = l.id === 'gate' ? eastGate() : station();
+      const { parts, glass, boxes } = MODELS[l.id]();
       const y = city.ground(...l.at).y;
       this.add(parts, glass, l.at[0], y, l.at[1], l.yaw);
       this.solids.push({ x: l.at[0], y, z: l.at[1], yaw: l.yaw, boxes });
@@ -219,4 +226,76 @@ function station(): { parts: THREE.BufferGeometry[]; glass: THREE.BufferGeometry
   for (const y of [4.6, 9]) parts.push(boxAt(W * 1.55, 0.4, L * 1.5, 0, y, 0, 0xd9d8d3));
   boxes.push([W * 1.7, 12, L * 1.35, 0, 6, 0], [W * 1.2, 12, L * 1.86, 0, 6, 0]);
   return { parts, glass, boxes };
+}
+
+/** 方錐台：底寬 w0、頂寬 w1 */
+const taper = (w0: number, w1: number, h: number, y: number, c: number, x = 0, z = 0): THREE.BufferGeometry =>
+  tint(new THREE.CylinderGeometry(w1 / Math.SQRT2, w0 / Math.SQRT2, h, 4, 1).rotateY(Math.PI / 4).translate(x, y + h / 2, z).toNonIndexed(), c);
+
+/** 台北 101：斜收的塔座、八個往外張的花瓣節、內收的塔頂與塔尖，508 m */
+function tower101(): Model {
+  const [skin, frame] = [0x4d7f7a, 0x9fb8b0];
+  const parts = [taper(64, 50, 112, 0, skin), taper(52, 52, 3, 112, frame)];
+  const glass: THREE.BufferGeometry[] = [];
+  // 每 4.2 m 一圈窗帶
+  const bands = (w0: number, w1: number, y: number, h: number) => {
+    for (let k = 4.2; k < h - 1; k += 4.2) {
+      const w = w0 + ((w1 - w0) * k) / h + 0.25;
+      glass.push(taper(w, w, 1.5, y + k, 0x8fb5b0));
+    }
+  };
+  bands(64, 50, 0, 112);
+  for (let i = 0; i < 8; i++) {
+    const y = 115 + i * 34;
+    parts.push(taper(44, 53, 31.5, y, skin), taper(55, 54, 1.2, y + 31.5, frame), taper(47, 45, 1.3, y + 32.7, skin));
+    bands(44, 53, y, 31.5);
+    // 每節四面的如意
+    for (const k of [1, -1]) parts.push(boxAt(5, 5, 0.8, 0, y + 28, k * 26.4, 0xcfc9a8), boxAt(0.8, 5, 5, k * 26.4, y + 28, 0, 0xcfc9a8));
+  }
+  parts.push(taper(38, 34, 22, 387, skin), taper(36, 36, 1.2, 409, frame), taper(26, 22, 22, 410, skin), taper(17, 13, 16, 432, frame), rod(3.2, 2.4, 30, 0, 448, 0, frame, 10), rod(1.3, 0.4, 30, 0, 478, 0, 0xd8dedd, 8));
+  bands(38, 34, 387, 22);
+  bands(26, 22, 410, 22);
+  // 東側的購物中心
+  parts.push(boxAt(62, 30, 112, 68, 15, 0, 0xa9b3ae), boxAt(56, 3, 100, 68, 31.5, 0, 0x8fa6a2));
+  for (let y = 4; y < 28; y += 6) glass.push(boxAt(62.4, 2, 112.4, 68, y, 0, 0x8fb5b0));
+  // 裙樓的入口雨庇
+  for (const k of [1, -1]) parts.push(boxAt(30, 0.6, 6, 0, 7, k * 34, frame), boxAt(6, 0.6, 30, k * 34, 7, 0, frame));
+  return { parts, glass, boxes: [[64, 12, 64, 0, 6, 0], [62, 12, 112, 68, 6, 0]] };
+}
+
+/** 高雄 85 大樓：兩側的塔腿、中間挑空、上方單塔，378 m */
+function tower85(): Model {
+  const [skin, frame] = [0x8d9a9c, 0xb9c0bd];
+  const parts: THREE.BufferGeometry[] = [boxAt(118, 24, 58, 0, 12, 0, 0xb3ada2)];
+  const glass: THREE.BufferGeometry[] = [];
+  const block = (w: number, h: number, d: number, x: number, y: number) => {
+    parts.push(boxAt(w, h, d, x, y + h / 2, 0, skin), boxAt(w + 1, 1.4, d + 1, x, y + h, 0, frame));
+    for (let k = 3; k < h - 1; k += 4.1) glass.push(boxAt(w + 0.3, 1.5, d + 0.3, x, y + k, 0, 0x6f878d));
+  };
+  for (const k of [1, -1]) {
+    block(27, 126, 42, k * 34, 24);
+    block(20, 20, 32, k * 32, 150);
+    parts.push(taper(18, 3, 18, 170, frame, k * 32));
+  }
+  block(44, 150, 40, 0, 104);
+  block(34, 44, 32, 0, 254);
+  parts.push(taper(30, 14, 30, 298, skin), taper(13, 5, 20, 328, frame), rod(1.2, 0.4, 30, 0, 348, 0, 0xd5d9d9, 8));
+  return { parts, glass, boxes: [[118, 24, 58, 0, 12, 0]] };
+}
+
+/** 中正紀念堂：三層白色臺基、白牆與藍色八角攢尖頂，正面朝 +Z */
+function memorial(): Model {
+  const [white, blue] = [0xe9e7e1, 0x2f5a9c];
+  const parts: THREE.BufferGeometry[] = [];
+  [[104, 0], [88, 4.5], [72, 9]].forEach(([w, y]) => parts.push(boxAt(w, 4.5, w, 0, y + 2.25, 0, white), boxAt(w + 0.6, 0.5, w + 0.6, 0, y + 4.4, 0, 0xf4f3ee)));
+  // 正面階梯
+  for (let i = 0; i < 18; i++) parts.push(boxAt(20, 0.75, 1.4, 0, 13.1 - i * 0.75, 37 + i * 1.4, 0xdcd9d1));
+  parts.push(boxAt(44, 26, 44, 0, 26.5, 0, white), boxAt(10, 16, 0.4, 0, 22, 22.1, 0x4a3b2c), boxAt(14, 3, 0.6, 0, 33, 22.2, blue));
+  const eave = (r0: number, r1: number, y: number, h: number, c: number) => parts.push(tint(new THREE.CylinderGeometry(r1, r0, h, 8, 1).rotateY(Math.PI / 8).translate(0, y + h / 2, 0).toNonIndexed(), c));
+  eave(34, 32, 38.5, 1.6, white);
+  eave(35, 21, 40, 7.5, blue);
+  eave(20, 20, 47, 4.5, white);
+  eave(25, 1.4, 51.5, 15, blue);
+  parts.push(rod(1.3, 0.3, 5, 0, 66, 0, 0xd9b44a, 8));
+  return { parts, glass: [], boxes: [[104, 4.5, 104, 0, 2.25, 0], [72, 13.5, 72, 0, 6.75, 0], [44, 26, 44, 0, 26.5, 0]] };
 }

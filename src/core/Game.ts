@@ -19,7 +19,7 @@ import { loadHighwayOptions, loadHighwaySave, MotorwayTrip, saveHighway, saveHig
 import { HIGHWAY_MODES, legAt, loadLeg, routeMaps, ROUTES } from '../levels/highway';
 import { Traffic } from '../traffic/Traffic';
 import { CityTraffic } from '../city/CityTraffic';
-import { LANDMARKS } from '../city/landmarks';
+import { citySetup } from '../city/landmarks';
 import { garagePage } from '../ui/garage';
 import type { MenuItem, MenuPage } from '../ui/Menu';
 import { TANK } from '../vehicle/CarStatus';
@@ -738,7 +738,7 @@ export class Game {
         void this.startHighway(gate.route, mode, null, { s: gate.s + 60, keep: false }).then(() => (this.target = goal)).finally(() => (this.leaving = false));
       }
     }
-    const lost = car.uprightness < 0.3 || y < level.world.city.ground(x, z).y - 5;
+    const lost = car.uprightness < 0.3 || (y < level.world.city.ground(x, z).y - 5 && level.shoulder(x, y, z) > 1);
     this.stuckTime = lost ? this.stuckTime + dt : 0;
     if (this.stuckTime > 1.5) this.resetCar();
   }
@@ -766,7 +766,7 @@ export class Game {
     if (level instanceof CityLevel) {
       const { home, city } = level.world;
       void this.addressBook();
-      return [{ name: '家', at: [home.x, home.z] }, NEAREST, ...this.recent(), ...LANDMARKS, ...city.info.places].map(({ name, at }) => ({ name, at: at as [number, number] }));
+      return [{ name: level.world.label, at: [home.x, home.z] }, NEAREST, ...this.recent(), ...citySetup(city.info.id).landmarks, ...city.info.places].map(({ name, at }) => ({ name, at: at as [number, number] }));
     }
     // 只有一條路的關卡：前方的交流道、服務區與景點
     const at = level.road.at(this.roadIndex).s;
@@ -780,9 +780,10 @@ export class Game {
       .map((p) => ({ name: p.name, at: [p.s, NaN], note: metres(p.s - here) }));
   }
 
-  /** 新竹的門牌與地點，第一次用到才下載 */
+  /** 城市的門牌與地點，第一次用到才下載 */
   private addressBook(): Promise<AddressBook> {
     const { base, city } = (this.session!.level as CityLevel).world;
+    if (this.bookOf !== base) [this.book, this.bookOf] = [null, base];
     this.book ??= (async () => {
       const [a, p, maps] = await Promise.all([...['address', 'places'].map(async (f) => {
         const r = await fetch(`${base}${f}.txt`);
@@ -790,7 +791,7 @@ export class Game {
         return r.text();
       }), routeMaps()] as const) as [string, string, Awaited<ReturnType<typeof routeMaps>>];
       this.exits = maps.flatMap((m) => [...m.exits, ...m.services].filter((e) => e.name).map((e) => ({ name: `${ROUTES[m.route]}　${e.name}`, at: [e.s, NaN] as [number, number], note: m.route })));
-      return new AddressBook(a, p, [...LANDMARKS, ...city.info.places].map(({ name, at }) => ({ name, at: at as [number, number] })));
+      return new AddressBook(a, p, [...citySetup(city.info.id).landmarks, ...city.info.places].map(({ name, at }) => ({ name, at: at as [number, number] })));
     })();
     this.book.catch(() => (this.book = null));
     return this.book;
@@ -804,12 +805,13 @@ export class Game {
     const list = book.search(text, [this.pos.x, this.pos.z], 14);
     // 家附近的地址只顯示「家」
     const out: Place[] = [];
-    if (text === '家') out.push({ name: '家', at: [home.x, home.z] });
+    const { label } = level.world;
+    if (text === label) out.push({ name: label, at: [home.x, home.z] });
     for (const p of list) {
       if (Math.hypot(p.at[0] - home.x, p.at[1] - home.z) >= HOME_RANGE) out.push(p);
-      else if (!out.some((o) => o.name === '家')) out.push({ name: '家', at: [home.x, home.z] });
+      else if (!out.some((o) => o.name === label)) out.push({ name: label, at: [home.x, home.z] });
     }
-    // 其他縣市：從新竹上國道開得到的交流道與服務區
+    // 其他縣市：從這裡上國道開得到的交流道與服務區
     if (/\d/.test(text) || text.length < 2) return out;
     const gates = city.edges.flatMap((e) => (e.gate ? [e.gate] : []));
     const far = this.exits.filter((e) => e.name.includes(text) && gates.some((g) => g.route === e.note && g.s < e.at[0] - 1000)).slice(0, 6);
@@ -831,7 +833,7 @@ export class Game {
     const atHome = Math.hypot(p.at[0] - home.x, p.at[1] - home.z) < HOME_RANGE;
     const goal = p === NEAREST || Number.isNaN(p.at[0]) ? null
       : exit ? { name: p.name, to: { route: p.note!, s: p.at[0] } }
-        : atHome ? { name: '家', to: [home.x, home.z] as [number, number] } : { name: p.name, to: p.at };
+        : atHome ? { name: level.world.label, to: [home.x, home.z] as [number, number] } : { name: p.name, to: p.at };
     if (!level.navigate(goal, car.position)) return false;
     level.guiding = true;
     this.departed = true;
@@ -846,10 +848,18 @@ export class Game {
     if (this.session?.level instanceof CityLevel) this.session.level.guiding = false;
   }
 
+  /** 各城市的座標原點不同，分開存 */
+  private recentKey(): string {
+    const id = this.session!.level.def.id;
+    return id === 'hsinchu' ? RECENT : `${RECENT}-${id}`;
+  }
+
+  private bookOf = '';
+
   /** 最近的目的地（不含家） */
   private recent(): Place[] {
     try {
-      const v = JSON.parse(localStorage.getItem(RECENT) ?? '[]') as Place[];
+      const v = JSON.parse(localStorage.getItem(this.recentKey()) ?? '[]') as Place[];
       return Array.isArray(v) ? v.filter((p) => typeof p?.name === 'string' && Array.isArray(p.at) && p.at.every(Number.isFinite)).slice(0, 5) : [];
     } catch {
       return [];
@@ -858,7 +868,7 @@ export class Game {
 
   private remember(p: Place): void {
     try {
-      localStorage.setItem(RECENT, JSON.stringify([p, ...this.recent().filter((r) => r.name !== p.name)].slice(0, 5)));
+      localStorage.setItem(this.recentKey(), JSON.stringify([p, ...this.recent().filter((r) => r.name !== p.name)].slice(0, 5)));
     } catch {
       /* 存不了就算了 */
     }
@@ -1325,7 +1335,7 @@ export class Game {
       },
     });
     const { home: h, city } = level.world;
-    const spots: MenuItem[] = [go('最近的國道', null), go('家', [h.x, h.z]), ...LANDMARKS.map((l) => go(l.name, l.at)), ...(city.info.places ?? []).map((p) => go(p.name, p.at))];
+    const spots: MenuItem[] = [go('最近的國道', null), go(level.world.label, [h.x, h.z]), ...citySetup(city.info.id).landmarks.map((l) => go(l.name, l.at)), ...(city.info.places ?? []).map((p) => go(p.name, p.at))];
     items.push({ label: '導航目的地', hint: `目前：${level.goal?.name ?? '最近的國道'}`, confirm: () => this.menu.push(() => ({ title: '導航目的地', items: [{ label: '輸入地址或地點…', hint: '打開車機的導航頁', confirm: () => { this.menu.close(); this.openUnit(); this.unit.show('nav'); } }, ...spots] })) });
     return items;
   }

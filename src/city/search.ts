@@ -9,6 +9,8 @@ export interface Place {
 }
 
 interface Street {
+  /** 縣市；新竹的資料沒寫 */
+  city: string;
   town: string;
   name: string;
   at: [number, number];
@@ -29,7 +31,8 @@ export function normal(s: string): string {
 }
 
 /** 只有「區」分不出是哪個城市 */
-const label = (s: Street) => `${s.town.endsWith('區') ? '新竹市' : ''}${s.town}${s.name}`;
+const label = (s: Street) => `${s.city || (s.town.endsWith('區') ? '新竹市' : '')}${s.town}${s.name}`;
+const COUNTY = /^(新竹[縣市]|苗栗縣|台北市|新北市|基隆市|桃園[縣市]|台中[縣市]|彰化縣|南投縣|台南[縣市]|高雄[縣市]|屏東縣)/;
 
 /** 「100」「1之12」→ 比較用的主號 */
 const main = (n: string) => Number(n.split(/[-之]/)[0]);
@@ -41,13 +44,19 @@ export class AddressBook {
 
   /** extra：地標與地區，排在一般地點前面 */
   constructor(address: string, places: string, extra: Place[] = []) {
-    let town = '';
+    let [city, town] = ['', ''];
     for (const line of address.split('\n')) {
-      if (line[0] === '#') this.towns.push((town = line.slice(1)));
+      if (line[0] === '#') {
+        // 「#縣市 區」或「#區」
+        const p = line.slice(1).split(' ');
+        town = p.pop()!;
+        city = p[0] ?? '';
+        if (!this.towns.includes(town)) this.towns.push(town);
+      }
       else if (line) {
         const [name, at, raw] = line.split('\t');
         const [x, z] = at.split(',').map((v) => parseInt(v, 36));
-        this.streets.push({ town, name, at: [x, z], raw });
+        this.streets.push({ city, town, name, at: [x, z], raw });
       }
     }
     this.places = extra.map((p) => ({ key: normal(p.name), name: p.name, at: p.at, main: true }));
@@ -79,7 +88,9 @@ export class AddressBook {
 
   private address(q: string, far: (at: [number, number]) => number, limit: number): Place[] {
     // 縣市可寫可不寫；「新竹市東區」「竹北市」「竹北」都可以
-    let rest = q.replace(/^\d{3,6}(?=\D)/, '').replace(/^(新竹[縣市]|苗栗縣)/, '');
+    let rest = q.replace(/^\d{3,6}(?=\D)/, '');
+    const county = COUNTY.exec(rest)?.[1] ?? '';
+    rest = rest.slice(county.length);
     const town = this.towns.find((t) => rest.startsWith(t)) ?? this.towns.find((t) => t.length > 2 && rest.startsWith(t.slice(0, 2)) && !this.streets.some((s) => s.name.startsWith(rest.slice(0, 3))));
     if (town) rest = rest.slice(rest.startsWith(town) ? town.length : 2);
     const inner = rest.replace(/^[^\d路街段]{1,3}[里村](\d+鄰)?/, '');
@@ -91,7 +102,7 @@ export class AddressBook {
       if (!street) return [];
       const found = this.streets
         .map((s) => ({ s, rank: s.name === street ? 0 : s.name.startsWith(street) ? 1 : s.name.includes(street) ? 2 : 9 }))
-        .filter((v) => v.rank < 9 && (!town || v.s.town === town))
+        .filter((v) => v.rank < 9 && (!town || v.s.town === town) && (!county || !v.s.city || v.s.city === county))
         .sort((a, b) => a.rank - b.rank || a.s.name.length - b.s.name.length || far(a.s.at) - far(b.s.at));
       if (!found.length) continue;
       if (!number) return found.slice(0, limit).map(({ s }) => ({ name: label(s), at: this.middle(s) }));
@@ -101,7 +112,7 @@ export class AddressBook {
     }
     // 沒有這條巷子：到巷口附近（巷號就是門牌號）
     const lane = /^(.*?[路街段道])(\d+)巷/.exec(rest);
-    if (lane) return this.address(`${town ?? ''}${lane[1]}${lane[2]}號`, far, limit).map((p) => ({ ...p, note: `沒有 ${lane[2]} 巷，帶你到附近` }));
+    if (lane) return this.address(`${county}${town ?? ''}${lane[1]}${lane[2]}號`, far, limit).map((p) => ({ ...p, note: `沒有 ${lane[2]} 巷，帶你到附近` }));
     return [];
   }
 

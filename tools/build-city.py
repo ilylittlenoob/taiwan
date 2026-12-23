@@ -1,13 +1,13 @@
 """
-產生真實新竹（竹東、竹科、新竹市、竹北）的城市關卡資料 public/levels/hsinchu/。
+產生城市關卡資料 public/levels/<城市>/。用法：python3 tools/build-city.py [城市，預設 hsinchu；設定在 src/city/cities.json] [預覽圖.png]
 
-來源：data/overture/hsinchu/（Overture Maps，由 OpenStreetMap 整理；tools/fetch-overture.py 下載）、
-data/hsinchu-dtm.bin.gz（內政部 20 m DTM 與 DSM，tools/crop-dtm.mjs 裁出）、data/srtm/（SRTM 30 m，只補 DTM 沒有的遠處與海面）、data/osm/highway-points.json（交流道名稱）、public/levels/highway/（國道關卡，算交接里程）。
+來源：data/overture/<城市>/（Overture Maps，由 OpenStreetMap 整理；tools/fetch-overture.py 下載）、
+data/<城市>-dtm.bin.gz（內政部 20 m DTM 與 DSM，tools/crop-dtm.mjs 裁出）、data/srtm/（SRTM 30 m，只有新竹用，補 DTM 沒有的遠處與海面）、data/osm/highway-points.json（交流道名稱）、public/levels/highway/（國道關卡，算交接里程）。
 需要 pip install pyarrow shapely pyproj numpy pillow
 
 輸出（座標公尺，x 向東、z 向南；高度是相對 base 的公分）：
 - city.json   範圍、交流道、公開版起點、地名
-- data/overture/city-roads.json  整理前的路網；接著要跑 node tools/bake-city.mjs 解出高低關係，才會產生 roads.json
+- data/overture/<城市>/city-roads.json  整理前的路網；接著要跑 node tools/bake-city.mjs 解出高低關係，才會產生 roads.json
 - heights.bin 20 m 地形、far.bin 200 m 遠景（uint16）
 - skyline.bin 高樓的方塊（還沒載入的格子用）
 - t/x_z.json  500 m 一格：4 m 的土地使用格子（RLE）與建築物輪廓、樓層、種類
@@ -18,6 +18,7 @@ import base64, gzip, heapq, json, math, os, random, re, shutil, sys, time
 import numpy as np
 import pyarrow.parquet as pq
 import shapely
+import shapely.ops
 from shapely import wkb, STRtree
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import unary_union
@@ -25,13 +26,15 @@ from PIL import Image, ImageDraw
 from pyproj import Transformer
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-SRC = os.path.join(ROOT, 'data/overture/hsinchu')
-OUT = os.path.join(ROOT, 'public/levels/hsinchu')
-RAW = 'data/overture/city-roads.json'   # 整理前的路網，tools/bake-city.mjs 讀它
+CITY = sys.argv[1] if len(sys.argv) > 1 else 'hsinchu'
+CFG = json.load(open(f'{ROOT}/src/city/cities.json'))[CITY]
+SRC = os.path.join(ROOT, 'data/overture', CITY)
+OUT = os.path.join(ROOT, 'public/levels', CITY)
+RAW = f'{SRC}/city-roads.json'   # 整理前的路網，tools/bake-city.mjs 讀它
 TILE, CLS, CELL = 500, 4, 20
 tm2 = Transformer.from_crs('EPSG:4326', '+proj=tmerc +lat_0=0 +lon_0=121 +k=0.9999 +x_0=250000 +y_0=0 +ellps=GRS80 +units=m +no_defs', always_xy=True)
-ORIGIN = (253000.0, 2741500.0)  # TWD97 TM2：這個點是關卡的 (0, 0)
-X0, Z0, X1, Z1 = -11000, -9500, 11000, 9500
+ORIGIN = tuple(map(float, CFG['origin']))  # TWD97 TM2：這個點是關卡的 (0, 0)
+X0, Z0, X1, Z1 = CFG['bounds']
 t0 = time.time()
 log = lambda *a: print(f'[{time.time() - t0:5.1f}s]', *a, flush=True)
 rows = lambda n: pq.read_table(f'{SRC}/{n}.parquet').to_pylist()
@@ -46,9 +49,10 @@ name = lambda r: ((r.get('names') or {}).get('primary')) or ''
 def srtm(lat, lon):
     n = f'N{lat}E{lon}'
     return np.frombuffer(gzip.open(f'{ROOT}/data/srtm/{n}.hgt.gz').read(), '>i2').reshape(3601, 3601).astype(np.float32)
-dem = np.concatenate([srtm(24, 120)[:, :-1], srtm(24, 121)], axis=1)
+dem = np.concatenate([srtm(24, 120)[:, :-1], srtm(24, 121)], axis=1) if CITY == 'hsinchu' else None
 inv = Transformer.from_crs(tm2.target_crs, 'EPSG:4326', always_xy=True)
 def sample_dem(x, z):
+    if dem is None: return np.zeros(np.shape(x))   # DTM 涵蓋全島，缺的只有海面
     lon, lat = inv.transform(x + ORIGIN[0], ORIGIN[1] - z)
     u, v = np.clip((lon - 120) * 3600, 0, 7199), np.clip((25 - lat) * 3600, 0, 3599)
     i, j = u.astype(int), v.astype(int)
@@ -64,7 +68,7 @@ def blur(h, sigma):
         h = np.apply_along_axis(lambda m: np.convolve(m, k, 'valid'), ax, p)
     return h
 def load_dtm():
-    raw = gzip.open(f'{ROOT}/data/hsinchu-dtm.bin.gz').read()
+    raw = gzip.open(f'{ROOT}/data/{CITY}-dtm.bin.gz').read()
     k = raw.index(b'\n'); head = json.loads(raw[:k]); o = k + 1; out = {}
     for g in head['grids']:
         n = g['nx'] * g['nz']
@@ -194,9 +198,58 @@ for g in seg:
         bridge = on(g['bridge'])
         # 橋的起訖不一定在節點上：涵蓋一半以上就算橋
         cover = sum(max(0, min(v, b) - max(u, a)) for u, v in g['bridge']) / (b - a)
-        e = dict(a=node(ca, at(a)), b=node(cb, at(b)), pts=pts, c=g['c'], one=g['one'], name=g['name'], bridge=bridge and cover > 0.5, route=g['route'])
+        e = dict(a=node(ca, at(a)), b=node(cb, at(b)), pts=pts, c=g['c'], one=g['one'], name=g['name'], bridge=bridge and cover > 0.5, route=g['route'], tun=on(g['tunnel']))
         if g['rev']: e['a'], e['b'], e['pts'] = e['b'], e['a'], pts[::-1]
         if e['a'] != e['b'] or len(pts) > 2: edges.append(e)
+# 穿山隧道：相連的隧道路段整組看，中間的地面比洞口高 9 m 以上才是；平地的地下道照平面道路處理。海底隧道不做
+touch = {}
+for k, e in enumerate(edges):
+    for n in (e['a'], e['b']): touch.setdefault(n, []).append(k)
+done, hills, holes = set(), [], set()
+for k0, e0 in enumerate(edges):
+    if not e0['tun'] or k0 in done: continue
+    group, stack, mouth, top = [], [k0], set(), -1e9
+    done.add(k0)
+    while stack:
+        k = stack.pop(); group.append(k); e = edges[k]
+        q = shapely.segmentize(LineString(e['pts']), 10)
+        top = max(top, float(ground(*np.asarray(q.coords).T).max()))
+        for n in (e['a'], e['b']):
+            for m in touch[n]:
+                if not edges[m]['tun']: mouth.add(n)
+                elif m not in done: done.add(m); stack.append(m)
+    ends = [float(ground(*nodes[n])) for n in mouth]
+    if top <= max(ends, default=-1e9) + 9 and not any('過港' in edges[k]['name'] for k in group): continue
+    if len(mouth) < 2 or any('過港' in edges[k]['name'] for k in group): holes |= set(group)
+    else: hills.append([edges[k] for k in group])
+log('穿山隧道', len(hills), sorted({e['name'] for g in hills for e in g}), '拿掉', sorted({edges[k]['name'] for k in holes}))
+for e in edges: e['tun'] = False
+edges = [e for k, e in enumerate(edges) if k not in holes]
+# 同一個路口在資料裡斷成兩點（差不到 0.6 m），或設定檔指定的兩點：接起來，高度才會一致
+if CITY != 'hsinchu':
+    P = np.array(nodes)
+    flat = {n for e in edges if not e['bridge'] for n in (e['a'], e['b'])}
+    near = shapely.points(P)
+    pairs = [(int(a), int(b)) for a, b in STRtree(near).query(near, predicate='dwithin', distance=0.6).T if a < b and a in flat and b in flat]
+    for x1, z1, x2, z2 in CFG.get('merge', []):
+        gap = [np.hypot(*(P - q).T) for q in ([x1, z1], [x2, z2])]
+        k, d = [int(g.argmin()) for g in gap], [g.min() for g in gap]
+        if max(d) > 3 or k[0] == k[1]: raise SystemExit(f'merge 找不到節點（{x1}, {z1}）')
+        pairs.append(tuple(k))
+    alias = {}
+    def root(n):
+        while n in alias: n = alias[n]
+        return n
+    for a, b in pairs:
+        a, b = root(a), root(b)
+        if a != b: alias[b] = a
+    for e in edges:
+        for key, i in (('a', 0), ('b', -1)):
+            n = root(e[key])
+            if n != e[key]:
+                e[key] = n; e['pts'] = np.array(e['pts'], float); e['pts'][i] = P[n]
+    edges = [e for e in edges if e['a'] != e['b'] or LineString(e['pts']).length > 8]
+    log('接起來的節點', len(alias))
 P = np.array(nodes)
 log('節點', len(nodes), '路段', len(edges))
 
@@ -239,6 +292,28 @@ for e in edges:
 V = np.array(V)
 G = ground(V[:, 0], V[:, 1])
 links = [[] for _ in V]
+# 隧道裡的高度：洞口之間依距離內插（圖上的調和函數，等坡、岔路也平順）
+wild = G.copy()   # 沒動過的山
+bore = np.zeros(len(V), bool)
+for g in hills:
+    g = [e for e in g if 'v' in e and e['a'] in keep]
+    if not g: continue
+    inner = {i for e in g for i in e['v']}
+    other = {i for e in edges if not any(e is q for q in g) for i in (e['v'][0], e['v'][-1])}
+    pin = inner & other
+    if len(pin) < 1: continue
+    idx = {i: n for n, i in enumerate(sorted(inner))}
+    A = np.zeros((len(idx), len(idx))); B = np.zeros(len(idx))
+    for e in g:
+        for i, j in zip(e['v'], e['v'][1:]):
+            w = 1 / max(0.1, float(math.hypot(*(V[i] - V[j]))))
+            a, b = idx[i], idx[j]
+            A[a, a] += w; A[b, b] += w; A[a, b] -= w; A[b, a] -= w
+    for i in pin: A[idx[i]] = 0; A[idx[i], idx[i]] = 1; B[idx[i]] = G[i]
+    y = np.linalg.solve(A, B)
+    for i, n in idx.items():
+        if i not in pin: G[i] = min(G[i], y[n]); bore[i] = True
+    for e in g: e['tun'] = True
 onb, plain = np.zeros(len(V), bool), np.zeros(len(V), bool)
 for e in edges:
     for i, j in zip(e['v'], e['v'][1:]):
@@ -353,6 +428,34 @@ for _ in range(300):
         if kink > 0.025: Y[i] += (kink - 0.025) / w * 0.8
 log('橋頭填平超過 0.3 m 的頂點', int((Y - before > 0.3).sum()), '最多', round(float((Y - before).max()), 1), 'm')
 log('橋上頂點', int(free.sum()), '墊高', int(up.sum()), '最高離地', round(float((Y - G).max()), 1), 'm')
+# 覆土 8 m 以上的部分才是隧道，兩頭是路塹；在交界處切開
+parts = []
+for e in edges:
+    if not e['tun']: parts.append(e); continue
+    v = e['v']
+    deep_ = [wild[i] - Y[i] >= 8 for i in v]
+    seg_ = [a and b for a, b in zip(deep_, deep_[1:])]
+    runs = []
+    for q, d in enumerate(seg_):
+        if runs and runs[-1][0] == d: runs[-1][2] = q + 1
+        else: runs.append([d, q, q + 1])
+    # 太短的隧道段、隧道中間太短的路塹不分開
+    for q in runs:
+        l = sum(math.hypot(*(V[v[k]] - V[v[k + 1]])) for k in range(q[1], q[2]))
+        if q[0] and l < 24 and max(wild[v[k]] - Y[v[k]] for k in range(q[1], q[2] + 1)) < 13: q[0] = False
+    merged = []
+    for q in runs:
+        if merged and merged[-1][0] == q[0]: merged[-1][2] = q[2]
+        else: merged.append(q)
+    at = [e['a']]
+    for d, a, b in merged[:-1]:
+        nodes.append([float(c) for c in V[v[b]]]); at.append(len(nodes) - 1); keep.add(len(nodes) - 1)
+    at.append(e['b'])
+    for q, (d, a, b) in enumerate(merged):
+        parts.append({**e, 'a': at[q], 'b': at[q + 1], 'v': v[a:b + 1], 'pts': np.array([V[i] for i in v[a:b + 1]]), 'tun': d})
+edges = parts
+P = np.array(nodes)
+log('隧道', round(sum(LineString(e['pts']).length for e in edges if e['tun'])), 'm，路塹最深', round(max([wild[i] - Y[i] for e in edges if not e['tun'] and not e['bridge'] for i in e['v'] if bore[i]], default=0), 1), 'm')
 grade = np.array([abs(Y[i] - Y[j]) / max(d, 3) for i in range(len(V)) for j, d in links[i]])
 log('坡度 > 15%：', int((grade > 0.15).sum()), '/', len(grade))
 
@@ -374,7 +477,9 @@ for k, e in enumerate(edges):
         j = min(i + 5, len(q) - 1)
         t = q[j] - q[max(0, j - 10)]
         if np.hypot(*(q[i] - p)) < 25 and (t @ d) > 0.7 * np.hypot(*t) * np.hypot(*d):
-            near = min(ex, key=lambda x: abs(x['s'] - s[i]) if x.get('name') else 1e9)
+            # 路線快到終點的地方不交接，一上國道就結束了
+            if s[-1] - s[i] < 6000: continue
+            near = min(ex, key=lambda x: abs(x['s'] - s[i]) if '交流道' in (x.get('name') or '') else 1e9)
             e['gate'] = [r, round(float(s[i])), near['name']]
 log('國道交接路段', sum('gate' in e for e in edges), {e['gate'][2] for e in edges if 'gate' in e})
 
@@ -453,14 +558,22 @@ for area, c, g in sorted(polys, key=lambda p: -p[0]):
 for r in rows('water'):
     g = geom(r)
     if g.geom_type in ('Polygon', 'MultiPolygon'):
-        if r['class'] == 'ocean': continue
+        if r['class'] == 'ocean' and CITY == 'hsinchu': continue
         # 頭前溪、鳳山溪平時水面只佔河床一部分，其餘是礫石灘
-        if r['class'] == 'river' and g.area > 2e4: fill(g, GRAVEL); fill(g.buffer(-28), WATER)
+        if r['class'] == 'river' and g.area > 2e4 and CFG.get('gravel'): fill(g, GRAVEL); fill(g.buffer(-28), WATER)
         else: fill(g, WATER)
     elif g.geom_type == 'LineString' and r['class'] in ('river', 'stream', 'canal', 'ditch', 'drain'):
         w = {'river': 9, 'stream': 1, 'canal': 2}.get(r['class'], 1)
         draw.line(px(g.coords), fill=WATER, width=w)
-rails = [geom(r) for r in rows('segment') if r['subtype'] == 'rail' and r['class'] in ('standard_gauge', 'narrow_gauge')]
+def surface(r):
+    """鐵路在地面以上的部分：地下化的路段（臺北、桃園高鐵、高雄）不畫"""
+    g, out = geom(r), [(0.0, 1.0)]
+    for f in r['rail_flags'] or []:
+        if 'is_tunnel' not in f['values']: continue
+        u, v = f.get('between') or (0, 1)
+        out = [q for a, b in out for q in ((a, min(b, u)), (max(a, v), b)) if q[1] - q[0] > 1e-3]
+    return [shapely.ops.substring(g, a, b, normalized=True) for a, b in out]
+rails = [g for r in rows('segment') if r['subtype'] == 'rail' and r['class'] in ('standard_gauge', 'narrow_gauge') for g in surface(r) if g.geom_type == 'LineString']
 for g in rails: draw.line(px(g.coords), fill=RAIL, width=2)
 cls = np.asarray(img).copy()
 # 沒有標示土地使用、但房子密集的地方是街區
@@ -479,6 +592,7 @@ class_at = lambda x, z: int(cls[min(NZ - 1, max(0, int((z - Z0) / CLS))), min(NX
 # ── 建築 ──
 def region(x, z):
     """依地區推估樓層用"""
+    if CITY != 'hsinchu': return ''
     d = lambda lat, lon: math.hypot(x - (tm2.transform(lon, lat)[0] - ORIGIN[0]), z - (ORIGIN[1] - tm2.transform(lon, lat)[1]))
     if d(24.8080, 121.0400) < 1500: return 'hsr'
     if d(24.8270, 121.0130) < 1800: return 'zhubei'
@@ -544,11 +658,11 @@ def refit(kind, levels, known, m, around, a):
     return kind, int(min(60, max(1, round(h / FLOOR[kind]))))
 
 half = lambda e: HALF[e['c']][1 if e['one'] else 0]
-rt = STRtree([LineString(e['pts']) for e in edges])
+rt = STRtree([LineString(e['pts']) if not e['tun'] else LineString([[1e6, 1e6], [1e6 + 1, 1e6]]) for e in edges])   # 隧道上面的房子不動
 tiles = {}
 found, skyline = [], []
-# 地標的位置不放一般建築（src/city/landmarks.ts）
-MARKS = [tuple(map(float, q)) for q in re.findall(r'at: \[(-?[\d.]+), (-?[\d.]+)\].*?skip: ([\d.]+)', open(f'{ROOT}/src/city/landmarks.ts').read(), re.S)]
+# 地標的位置不放一般建築（cities.json）
+MARKS = [(*l['at'], l['skip']) for l in CFG['landmarks']]
 lost = lambda x, z: any(math.hypot(x - a, z - b) < s for a, b, s in MARKS)
 dropped = cut = 0
 for r in brow:
@@ -588,7 +702,7 @@ for g, c, kind, levels, known, m in found:
     ring = np.asarray(shapely.geometry.polygon.orient(g).exterior.coords)[:-1]
     if len(ring) < 3: continue
     ox, oz = X0 + i * TILE, Z0 + j * TILE
-    if levels * FLOOR[kind] >= 16 and kind != TEMPLE and not lost(c.x, c.y):
+    if levels * FLOOR[kind] >= (16 if CITY == 'hsinchu' else 23) and kind != TEMPLE and not lost(c.x, c.y):
         mr = np.asarray(g.minimum_rotated_rectangle.exterior.coords)
         a, b = mr[1] - mr[0], mr[2] - mr[1]
         k = math.sqrt(g.area / max(1, np.hypot(*a) * np.hypot(*b)))   # L 形的樓：方塊縮成相同面積
@@ -648,7 +762,7 @@ for e in edges:
             m -= 1
         keepi.append(m); k = m
     p = V[e['v']][keepi]; y = Y[e['v']][keepi]
-    f = (1 if e['one'] else 0) | (2 if e['bridge'] else 0)
+    f = (1 if e['one'] else 0) | (2 if e['bridge'] else 0) | (4 if e['tun'] else 0)
     rec = [remap[e['a']], remap[e['b']], CLASSES.index(e['c']), f, nidx.get(e['name'], -1), np.round(np.column_stack([p * 10, (y - BASE) * 100])).astype(int).ravel().tolist()]
     if 'gate' in e: rec.append(e['gate'])
     el.append(rec)
@@ -662,11 +776,11 @@ K = 100 // CLS
 blk = cls[:NZ // K * K, :NX // K * K].reshape(NZ // K, K, NX // K, K).swapaxes(1, 2).reshape(NZ // K, NX // K, K * K)
 np.stack([(blk == c).sum(-1) for c in range(16)], -1).argmax(-1).astype(np.uint8).tofile(f'{OUT}/cover.bin')
 json.dump([[round(v, 1) for v in np.asarray(g.simplify(1).coords).ravel().tolist()] for g in rails if g.intersects(box(X0, Z0, X1, Z1))], open(f'{OUT}/rails.json', 'w'), separators=(',', ':'))
-PLACES = [('竹東市區', 24.7365, 121.0905), ('新竹科學園區', 24.7790, 121.0090), ('新竹市區', 24.8040, 120.9690), ('竹北高鐵特區', 24.8080, 121.0400), ('竹北市區', 24.8390, 121.0040), ('頭前溪', 24.8130, 121.0100), ('芎林', 24.7750, 121.0790), ('寶山', 24.7560, 120.9990), ('香山', 24.7790, 120.9330), ('南寮', 24.8450, 120.9370)]
+PLACES = CFG['places']
 loc = lambda la, lo: [round(tm2.transform(lo, la)[0] - ORIGIN[0]), round(ORIGIN[1] - tm2.transform(lo, la)[1])]
-json.dump({'source': ['Overture Maps Foundation（OpenStreetMap 貢獻者，ODbL；建築輪廓含 Zenodo 8174931，CC BY 4.0）', '內政部 20 公尺網格數值地形模型 DTM、DSM（2026 年版，政府資料開放授權）', 'SRTM（NASA）'], 'origin': {'x': ORIGIN[0], 'y': ORIGIN[1]}, 'base': BASE, 'bounds': [X0, Z0, X1, Z1], 'tile': TILE, 'classCell': CLS,
+json.dump({'source': ['Overture Maps Foundation（OpenStreetMap 貢獻者，ODbL；建築輪廓含 Zenodo 8174931，CC BY 4.0）', '內政部 20 公尺網格數值地形模型 DTM、DSM（2026 年版，政府資料開放授權）', *(['SRTM（NASA）'] if dem is not None else [])], 'id': CITY, 'origin': {'x': ORIGIN[0], 'y': ORIGIN[1]}, 'base': BASE, 'bounds': [X0, Z0, X1, Z1], 'tile': TILE, 'classCell': CLS,
            'heights': {'x': int(gx[0]), 'z': int(gz[0]), 'cell': CELL, 'nx': len(gx), 'nz': len(gz), 'unit': UNIT}, 'far': {'x': int(fx[0]), 'z': int(fz[0]), 'cell': 200, 'nx': len(fx), 'nz': len(fz)},
-           'home': loc(24.7352, 121.0862), 'places': [{'name': n_, 'at': loc(a, b)} for n_, a, b in PLACES]}, open(f'{OUT}/city.json', 'w'), ensure_ascii=False, indent=1)
+           'home': loc(*CFG['start']), 'places': [{'name': n_, 'at': loc(a, b)} for n_, a, b in PLACES]}, open(f'{OUT}/city.json', 'w'), ensure_ascii=False, indent=1)
 size = sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(OUT) for f in fs)
-log(f'輸出 {size / 1e6:.1f} MB；路網 {RAW}，接著執行 node tools/bake-city.mjs')
-Image.fromarray((cls * 16).astype(np.uint8)).resize((NX // 5, NZ // 5)).save(sys.argv[1]) if len(sys.argv) > 1 else None
+log(f'輸出 {size / 1e6:.1f} MB；路網 {RAW}，接著執行 node tools/bake-city.mjs {CITY}')
+Image.fromarray((cls * 16).astype(np.uint8)).resize((NX // 5, NZ // 5)).save(sys.argv[2]) if len(sys.argv) > 2 else None

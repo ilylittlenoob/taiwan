@@ -1,7 +1,8 @@
 import { Corridor } from './Corridor';
 import { motorway, RoadPath } from './RoadPath';
 import { HIGHWAY_MODES, legId, loadLeg } from './highway';
-import { HSINCHU_MODES, loadHsinchu } from './hsinchu';
+import { cityTitle, type CityId } from '../city/landmarks';
+import { CITY_MODES, loadTown } from './cities';
 import { planEdges, planMotorwayEdges, type EdgePlan, type Side } from './roadside';
 import { TerrainField } from './TerrainField';
 import { TEST_LEVEL } from './testTrack';
@@ -20,6 +21,8 @@ export interface LevelEntry {
   /** 國道路線（n1s、n3n）：選單改成國道的出發頁 */
   route?: string;
   load(): Promise<LevelDefinition>;
+  /** 城市關卡（選單用） */
+  city?: boolean;
 }
 
 /** 讀取關卡定義，並套用掃描工具產生的修正（沒有修正檔就略過） */
@@ -71,9 +74,17 @@ export const LEVELS: LevelEntry[] = [
     id: 'hsinchu',
     name: '新竹：從家裡出發',
     description: '從竹東的家開出巷子，新竹縣市的每條街都能開：竹科、新竹市區、竹北高鐵、頭前溪。導航會帶你上國道，接到國1 或國3。',
-    modes: HSINCHU_MODES,
-    load: loadHsinchu,
+    modes: CITY_MODES,
+    city: true,
+    load: () => loadTown('hsinchu'),
   },
+  ...(Object.entries({
+    taipei: '臺北市與新北市區（板橋、三重、中和、永和、新莊、新店）。信義區高樓群、環河與建國高架、跨過淡水河的大橋。',
+    taoyuan: '桃園、中壢、青埔、南崁、大園與桃園機場。',
+    taichung: '臺中市區、七期、逢甲、高鐵臺中站、大里、太平與潭子。',
+    tainan: '府城巷弄、安平、永康、仁德與高鐵臺南站。',
+    kaohsiung: '高雄市區、愛河、港邊、左營、鳳山、小港與楠梓。',
+  }) as [CityId, string][]).map(([id, text]) => ({ id, name: cityTitle(id), description: `${text}每條街都能開，導航可以帶你上國道。`, modes: CITY_MODES, city: true, load: () => loadTown(id) })),
   {
     id: 'test',
     name: '測試環道',

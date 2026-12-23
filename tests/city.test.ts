@@ -3,7 +3,7 @@ import { gunzipSync } from 'node:zlib';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { City, guide, signal, type CityInfo, type CityRoads, type CityTileData, type Near } from '../src/city/CityData';
 import { layoutHome, tm2 } from '../src/city/home';
-import { planRoute } from '../src/levels/hsinchu';
+import { planRoute } from '../src/levels/cities';
 import { baseMeshes, detailMeshes, owned, type Mesh } from '../src/city/tile';
 
 const dir = 'public/levels/hsinchu/';

@@ -61,7 +61,7 @@ export class ScanOverlay {
         const [x, z] = [this.here().x, this.here().z];
         const [ci, cj] = [Math.floor((x - b[0]) / tile), Math.floor((z - b[1]) / tile)];
         const near = [-1, 0, 1].flatMap((j) => [-1, 0, 1].map((i) => ({ i: ci + i, j: cj + j })));
-        this.result = await scanCity({ city }, (i, j) => loadTile(`${import.meta.env.BASE_URL}levels/hsinchu/`, i, j).catch(() => null), near);
+        this.result = await scanCity({ city }, (i, j) => loadTile(`${import.meta.env.BASE_URL}levels/${city.info.id}/`, i, j).catch(() => null), near);
       } else this.result = scanLevel(level.def, { road: level.road, terrain: level.terrain, edges: level.edges, corridor: level.corridor });
       this.level = level;
     }

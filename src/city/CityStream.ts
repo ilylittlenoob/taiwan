@@ -267,6 +267,7 @@ export class CityStream {
     add(m.road, kit.road, true, '道路');
     add(m.marks, kit.marks, false, '道路');
     add(m.rails, kit.detail, true, '道路');
+    add(m.glow, kit.lampGlow, false, '道路');
     add(m.walls, kit.walls, true, '建築');
     const far = this.spots(m.spots.tree, kit.geo.far, kit.plants);
     if (far) g.add(far);

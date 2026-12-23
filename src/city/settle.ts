@@ -1,4 +1,5 @@
 import { clamp } from '../core/math';
+import { citySetup } from './landmarks';
 import type { City, CityRoads, Edge } from './CityData';
 
 /**
@@ -9,7 +10,8 @@ import type { City, CityRoads, Edge } from './CityData';
  */
 export function settleRoads(city: City, log: (s: string) => void = () => {}): void {
   city.index();
-  for (const [x, z, dx, dz] of SHIFT) shift(city, x, z, dx, dz);
+  for (const [x, z, dx, dz] of citySetup(city.info.id).shift) shift(city, x, z, dx, dz);
+  for (const [x, z, dy] of citySetup(city.info.id).lift ?? []) lift(city, x, z, dy);
   smoothMotorways(city);
   levelShort(city);
   squeeze(city);
@@ -92,16 +94,6 @@ function levelShort(city: City): void {
     }
 }
 
-/** 自動解不開、手動挪開的節點：[x, z, 往東, 往南]（公尺） */
-const SHIFT: [number, number, number, number][] = [
-  // 東大路匝道的交會點壓在武陵路高架橋的車道上
-  [-6333, -4264, -4.2, -1.3],
-  // 經國大橋：主線尾端壓到夾在中間的下橋匝道
-  [-1633.9, -2154.5, -2.4, 0],
-  // 竹北陸橋落地處：旁邊的迴轉車道壓到橋面
-  [-1982, -6128, -1.7, 2.5],
-];
-
 function shift(city: City, x: number, z: number, dx: number, dz: number): void {
   let node = 0;
   let best = Infinity;
@@ -109,7 +101,7 @@ function shift(city: City, x: number, z: number, dx: number, dz: number): void {
     const d = Math.hypot(city.node[k * 3] - x, city.node[k * 3 + 1] - z);
     if (d < best) [best, node] = [d, k];
   }
-  if (best > 8) throw new Error(`SHIFT 找不到節點（${x}, ${z}）`);
+  if (best > 5) return bend(city, x, z, dx, dz);
   city.node[node * 3] += dx;
   city.node[node * 3 + 1] += dz;
   for (const id of new Set(city.links[node])) {
@@ -127,6 +119,35 @@ function shift(city: City, x: number, z: number, dx: number, dz: number): void {
     for (let i = 1; i < n; i++) e.s[i] = e.s[i - 1] + Math.hypot(e.p[i * 3] - e.p[i * 3 - 3], e.p[i * 3 + 1] - e.p[i * 3 - 2]);
     e.length = e.s[n - 1];
   }
+  city.index();
+}
+
+/** 資料把立體交叉的兩層畫成一樣高：把最近的路段在這一點抬高（負的是降低），前後 60 m 內漸變 */
+function lift(city: City, x: number, z: number, dy: number): void {
+  const q = city.nearest(x, z, null, 8);
+  if (!q) throw new Error(`lift 找不到路段（${x}, ${z}）`);
+  const e = q.edge;
+  city.refine(e, 5, 0, e.length);
+  for (let i = 1; i < e.s.length - 1; i++) e.p[i * 3 + 2] += dy * clamp(1.25 - Math.abs(e.s[i] - q.s) / 48, 0, 1);
+  city.index();
+}
+
+/** 附近沒有節點：把最近的路段在這一點往旁邊推，前後 40 m 內漸變，兩端的節點不動 */
+function bend(city: City, x: number, z: number, dx: number, dz: number): void {
+  const q = city.nearest(x, z, null, 8);
+  if (!q) throw new Error(`shift 找不到路段（${x}, ${z}）`);
+  const e = q.edge;
+  city.refine(e, 5, 0, e.length);
+  const n = e.s.length;
+  for (let i = 1; i < n - 1; i++) {
+    const end = Math.min(e.s[i], e.length - e.s[i]) / Math.min(20, q.s, e.length - q.s);
+    const t = clamp(Math.min(1.3 - Math.abs(e.s[i] - q.s) / 32, end), 0, 1);
+    const k = t * t * (3 - 2 * t);
+    e.p[i * 3] += dx * k;
+    e.p[i * 3 + 1] += dz * k;
+  }
+  for (let i = 1; i < n; i++) e.s[i] = e.s[i - 1] + Math.hypot(e.p[i * 3] - e.p[i * 3 - 3], e.p[i * 3 + 1] - e.p[i * 3 - 2]);
+  e.length = e.s[n - 1];
   city.index();
 }
 

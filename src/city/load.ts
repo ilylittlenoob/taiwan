@@ -1,6 +1,6 @@
 import { City, type CityInfo, type CityRoads, type CityTileData } from './CityData';
 
-/** 城市資料的下載。主執行緒與 cityWorker 共用；base 是 public/levels/hsinchu/ 的網址。 */
+/** 城市資料的下載。主執行緒與 cityWorker 共用；base 是 public/levels/<城市>/ 的網址。 */
 async function get(url: string): Promise<Response> {
   const r = await fetch(url);
   if (!r.ok) throw new Error(`城市資料下載失敗（${r.status}）：${url.split('/').at(-1)}`);

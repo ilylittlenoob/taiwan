@@ -1,6 +1,13 @@
-/** 新竹的地標：取代該處的一般建築。位置取自 Overture 的建築輪廓；yaw 是模型 +Z 的朝向。外型在 LandmarkModels.ts。 */
+import CITIES from './cities.json';
+
+/** 各城市的設定（範圍、起點、地區、地標、手動挪開的節點）都在 cities.json，tools/ 的建置程式讀同一份 */
+export type CityId = keyof typeof CITIES;
+export const CITY_IDS = Object.keys(CITIES) as CityId[];
+export const cityTitle = (id: CityId): string => (id === 'hsinchu' ? '新竹：從家裡出發' : `${CITIES[id].name}市區`);
+
+/** 地標：取代該處的一般建築。位置取自 Overture 的建築輪廓；yaw 是模型 +Z 的朝向。外型在 LandmarkModels.ts。 */
 export interface Landmark {
-  id: 'gate' | 'station' | 'market';
+  id: 'gate' | 'station' | 'market' | 'tower101' | 'tower85' | 'memorial';
   name: string;
   at: [number, number];
   yaw: number;
@@ -8,11 +15,21 @@ export interface Landmark {
   skip: number;
 }
 
-export const LANDMARKS: Landmark[] = [
-  { id: 'gate', name: '東門城（迎曦門）', at: [-6007, -2592], yaw: Math.PI / 2, skip: 9 },
-  // 月台與高架軌道的方向
-  { id: 'station', name: '高鐵新竹站', at: [1064, -3044], yaw: Math.atan2(-87, 383), skip: 14 },
-  { id: 'market', name: '竹東市場', at: [6256, 4794], yaw: 0, skip: 0 },
-];
+export interface CitySetup {
+  name: string;
+  city?: string;
+  landmarks: Landmark[];
+  /** 自動掃描的路線：起點、終點（null 是車庫、國道）、時速 */
+  drives: [string | null, string | null, number][];
+  /** 自動解不開、手動挪開的節點或路段中間：[x, z, 往東, 往南]（公尺） */
+  shift: [number, number, number, number][];
+  /** 拿掉中點在 [x, z] 的多餘小路（卡在兩條高低不同的路中間、不影響通行） */
+  drop?: [number, number][];
+  /** 立體交叉被畫成一樣高的地方：[x, z, 抬高幾公尺] */
+  lift?: [number, number, number][];
+  /** 要接成同一點的兩個節點（build-city.py 用） */
+  merge?: [number, number, number, number][];
+}
+export const citySetup = (id: string): CitySetup => CITIES[id as CityId] as unknown as CitySetup;
 
-export const replaced = (x: number, z: number): boolean => LANDMARKS.some((l) => Math.hypot(x - l.at[0], z - l.at[1]) < l.skip);
+export const replaced = (id: string, x: number, z: number): boolean => citySetup(id).landmarks.some((l) => Math.hypot(x - l.at[0], z - l.at[1]) < l.skip);

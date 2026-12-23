@@ -2,7 +2,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { Vector3 } from 'three';
 import { clamp } from '../core/math';
 import { neutralInput, type DriveInput } from '../input/bindings';
-import { planRoute, type CityWorld } from '../levels/hsinchu';
+import { planRoute, type CityWorld } from '../levels/cities';
 import { BARRIER_GROUP, CAR_GROUP, groups, ROAD_GROUP } from '../levels/RoadCollision';
 import { RoadPath } from '../levels/RoadPath';
 import type { DriveRun } from '../levels/scan/drive';
@@ -10,6 +10,7 @@ import type { Issue, ScanResult } from '../levels/scan/scan';
 import { SurfaceIndex } from '../levels/scan/SurfaceIndex';
 import { carById, DEFAULT_CAR } from '../vehicle/cars';
 import { VehicleSim } from '../vehicle/VehicleSim';
+import { cityTitle, type CityId } from './landmarks';
 import type { City, CityTileData, Edge } from './CityData';
 import { HOUSE } from './home';
 import { buildTile, CHUNK, lanesOf, owned, type Chunk } from './tile';
@@ -133,7 +134,7 @@ export async function scanCity(world: Pick<CityWorld, 'city'>, load: TileLoader,
       }
   }
   issues.sort((p, q) => p.s - q.s);
-  return { level: 'hsinchu', name: '新竹：從家裡出發', length: starts.at(-1)!, issues, path: [], stats: { samples, triangles, props: 0, ms: Date.now() - t0 } };
+  return { level: city.info.id, name: cityTitle(city.info.id as CityId), length: starts.at(-1)!, issues, path: [], stats: { samples, triangles, props: 0, ms: Date.now() - t0 } };
 }
 
 export function allTiles(city: City): { i: number; j: number }[] {
@@ -147,7 +148,7 @@ export function allTiles(city: City): { i: number; j: number }[] {
 export async function driveCity(w: CityWorld, load: TileLoader, from: [number, number] | null, to: [number, number] | null, speedKmh: number, name: string): Promise<{ run: DriveRun; issues: Issue[]; gate: boolean }> {
   await RAPIER.init();
   const { city, home } = w;
-  const start = from && city.nearest(from[0], from[1], null, 600, (e) => e.cls >= 2 && !e.bridge);
+  const start = from && city.nearest(from[0], from[1], null, 600, (e) => e.cls >= 2 && !e.bridge && !e.tunnel);
   const plan = planRoute(city, home, start || null, to);
   const road = new RoadPath(plan.points, false);
   const starts = networkStarts(city);
@@ -210,6 +211,7 @@ export async function driveCity(w: CityWorld, load: TileLoader, from: [number, n
     return [p.x - p.fz * d, p.y, p.z + p.fx * d];
   };
   let gate = false;
+  let alley = false;
   let hint = from ? 4 : 0;
   const place = async (i: number) => {
     const [x, y, z] = lane(i);
@@ -249,7 +251,9 @@ export async function driveCity(w: CityWorld, load: TileLoader, from: [number, n
     const f = new Vector3(0, 0, 1).applyQuaternion(car.rotation);
     const [dx, dz] = [ax - car.position.x, az - car.position.z];
     const err = Math.atan2(dx * -f.z + dz * f.x, dx * f.x + dz * f.z);
-    let want = speedKmh / 3.6;
+    // 巷弄照速限 30 km/h 開
+    if (step % 12 === 0) alley = [0, 6, 12, 18].some((k) => (city.nearest(road.at(Math.min(n - 1, hint + k)).x, road.at(Math.min(n - 1, hint + k)).z, road.at(Math.min(n - 1, hint + k)).y, 6)?.edge.cls ?? 0) === 6);
+    let want = (alley ? Math.min(30, speedKmh) : speedKmh) / 3.6;
     for (let k = 0; k < 40 && hint + k < n; k++) want = Math.min(want, Math.sqrt(3.2 / Math.max(Math.abs(road.at(hint + k).k), 1e-4) + 5 * Math.max(0, k * (road.length / road.segments) - 5)));
     want = Math.max(want, 2.4);
     const e = want - car.speed;

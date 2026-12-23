@@ -1,20 +1,21 @@
 """
-導航用的門牌與地點索引：public/levels/hsinchu/address.txt、places.txt。
+導航用的門牌與地點索引：public/levels/<城市>/address.txt、places.txt。用法：python3 tools/build-address.py [城市，預設 hsinchu]
 先執行 python3 tools/fetch-overture.py hsinchu 120.90,24.68,121.13,24.87 addresses/address places/place
 （門牌：新竹市、新竹縣政府，由 OpenAddresses／Overture 整理，CC BY 4.0；地點：Overture，CDLA-Permissive-2.0）。需要 pyarrow shapely pyproj numpy
 
-address.txt：「#鄉鎮」之後每行一條路「路名<Tab>x,z<Tab>號,dx,dz;號,dx,dz…」，數字是 36 進位的公尺，座標同 city.json；「1-12」是 1 之 12。
+address.txt：「#縣市 鄉鎮」（新竹只有「#鄉鎮」）之後每行一條路「路名<Tab>x,z<Tab>號,dx,dz;號,dx,dz…」，數字是 36 進位的公尺，座標同 city.json；「1-12」是 1 之 12。
 places.txt：每行「名稱<Tab>x,z」，十進位公尺。
 build-city.py 會重建整個資料夾，之後要再跑這支。
 """
-import json, os, re, unicodedata
+import json, os, re, sys, unicodedata
 import numpy as np
 import pyarrow.parquet as pq
 import shapely
 from pyproj import Transformer
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-SRC, OUT = f'{ROOT}/data/overture/hsinchu', f'{ROOT}/public/levels/hsinchu'
+CITY = sys.argv[1] if len(sys.argv) > 1 else 'hsinchu'
+SRC, OUT = f'{ROOT}/data/overture/{CITY}', f'{ROOT}/public/levels/{CITY}'
 info = json.load(open(f'{OUT}/city.json'))
 X0, Z0, X1, Z1 = info['bounds']
 tm2 = Transformer.from_crs(4326, 3826, always_xy=True)
@@ -43,6 +44,8 @@ for street, number, levels, x, z in zip(t['street'].to_pylist(), t['number'].to_
     m = re.match(r'^(.+?)(\d+(?:之\d+)*)(?:號|$)', clean(street) + clean(number))
     if not m or len(levels) < 2: bad += 1; continue
     town = clean(levels[1]['value']).replace('頭份鎮', '頭份市')
+    # 新竹以外寫成「縣市 區」：一張地圖裡有好幾個縣市
+    if CITY != 'hsinchu': town = f"{clean(levels[0]['value'])} {town}"
     towns.setdefault(town, {}).setdefault(m[1], {}).setdefault(m[2].replace('之', '-'), (x, z))
 lines, total = [], 0
 key = lambda n: [int(v) for v in n.split('-')]

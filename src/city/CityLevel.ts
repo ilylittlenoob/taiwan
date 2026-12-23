@@ -3,7 +3,7 @@ import { Vector3, type WebGLRenderer } from 'three';
 import type { Quality } from '../core/quality';
 import { Level } from '../levels/Level';
 import { HOUSE } from './home';
-import { planRoute, type CityWorld, type RouteGoal } from '../levels/hsinchu';
+import { planRoute, type CityWorld, type RouteGoal } from '../levels/cities';
 import { BARRIER_GROUP, CAR_GROUP, groups, ROAD_GROUP } from '../levels/RoadCollision';
 import { RoadPath, type RoadQuery } from '../levels/RoadPath';
 import type { LevelDefinition } from '../levels/types';
@@ -85,13 +85,28 @@ export class CityLevel extends Level {
     return (this.stream as CityStream | null)?.kit ?? null;
   }
 
+  /** 穿山隧道裡是 1，洞口漸變 */
+  private inTunnel(x: number, y: number, z: number): number {
+    const q = this.world.city.nearest(x, z, y, 16, (e) => e.tunnel, 9);
+    if (!q || q.distance > q.edge.half + 1) return 0;
+    const { edge: e, s } = q;
+    const out = (n: number) => this.world.city.links[n].some((id) => !this.world.city.edges[id].tunnel);
+    return Math.min(1, 0.4 + Math.min(out(e.a) ? s : 99, out(e.b) ? e.length - s : 99) / 12);
+  }
+
+  override tunnelAt(s: number): number {
+    const { road } = this;
+    const p = road.at(Math.max(0, Math.min(road.samples.length - 1, Math.round((s / road.length) * road.segments))));
+    return this.inTunnel(p.x, p.y, p.z);
+  }
+
   /** 家裡的車庫。雨是畫在鏡頭四周的，靠近門口時也先收小 */
   override sheltered(_s: number, camera: Vector3): number {
     const { center, yaw, y } = this.world.home;
     const [dx, dz] = [camera.x - center[0], camera.z - center[1]];
     const along = Math.abs(dx * Math.sin(yaw) + dz * Math.cos(yaw));
     const across = Math.abs(dx * Math.cos(yaw) - dz * Math.sin(yaw));
-    return along < HOUSE.depth / 2 && across < HOUSE.width / 2 && camera.y < y + HOUSE.ground ? 1 : 0;
+    return along < HOUSE.depth / 2 && across < HOUSE.width / 2 && camera.y < y + HOUSE.ground ? 1 : this.inTunnel(camera.x, camera.y - 2, camera.z);
   }
 
   /** 號誌的時間 */
@@ -160,7 +175,7 @@ export class CityLevel extends Level {
   /** 路名；家附近只顯示「家」 */
   street(x: number, y: number, z: number): string {
     const { home, city } = this.world;
-    if (Math.hypot(x - home.x, z - home.z) < PRIVATE) return '家';
+    if (Math.hypot(x - home.x, z - home.z) < PRIVATE) return this.world.label;
     const q = city.nearest(x, z, y, 40);
     if (!q) return '';
     if (q.edge.name) return q.edge.name;

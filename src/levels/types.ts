@@ -1,6 +1,6 @@
 import type { EnvironmentPreset } from '../env/presets';
 import type { MotorwayInfo } from './highway';
-import type { CityWorld } from './hsinchu';
+import type { CityWorld } from './cities';
 import type { Scenery } from './scenery/data';
 
 export interface LevelMode {

@@ -1,8 +1,8 @@
 /**
- * 從 data/dtm/ 的內政部 20 m DTM 與 data/dsm/ 的 DSM（全島或分幅皆可）裁出新竹需要的範圍，存成 data/hsinchu-dtm.bin.gz。
- * 檔案只有幾 MB，會提交到專案：換一台電腦或在雲端都能重建新竹，不需要全島原始檔。
+ * 從 data/dtm/ 的內政部 20 m DTM 與 data/dsm/ 的 DSM（全島或分幅皆可）裁出一個城市需要的範圍，存成 data/<城市>-dtm.bin.gz。
+ * 檔案只有幾 MB，會提交到專案：換一台電腦或在雲端都能重建，不需要全島原始檔。
  *
- * 用法：node tools/crop-dtm.mjs [--dtm <資料夾>] [--dsm <資料夾>] [--out <檔案>]
+ * 用法：node tools/crop-dtm.mjs [城市，預設 hsinchu；見 src/city/cities.json] [--dtm <資料夾>] [--dsm <資料夾>] [--out <檔案>]
  * 格式（gzip）：第一行 JSON 標頭，之後依序是各網格的 int16 小端（公寸；-32768 是無資料，海面多半如此），由北往南、由西往東。
  */
 import fs from 'node:fs';
@@ -10,20 +10,19 @@ import { parseArgs } from 'node:util';
 import { gzipSync } from 'node:zlib';
 import { loadDtm, sampleDtm } from './dtm.mjs';
 
-const { values: opt } = parseArgs({ options: { dtm: { type: 'string', default: 'data/dtm' }, dsm: { type: 'string', default: 'data/dsm' }, out: { type: 'string', default: 'data/hsinchu-dtm.bin.gz' } } });
+const { values: opt, positionals } = parseArgs({ allowPositionals: true, options: { dtm: { type: 'string', default: 'data/dtm' }, dsm: { type: 'string', default: 'data/dsm' }, out: { type: 'string' } } });
+const id = positionals[0] ?? 'hsinchu';
+opt.out ??= `data/${id}-dtm.bin.gz`;
 
-// 和 tools/build-city.py 的 ORIGIN、範圍一致（TWD97 TM2）
-const [OX, OY] = [253000, 2741500];
-const grids = [
-  { name: 'near', x: OX - 11600, y: OY + 10100, cell: 20, nx: 1161, nz: 1011 },
-  { name: 'surface', x: OX - 11600, y: OY + 10100, cell: 20, nx: 1161, nz: 1011 }, // DSM：含建築與樹的表面高度
-  { name: 'far', x: OX - 31200, y: OY + 29800, cell: 100, nx: 625, nz: 597 },
-];
+// 範圍（TWD97 TM2）：近處多 600 m，遠景多 20.2 km
+const { origin: [OX, OY], bounds: [X0, Z0, X1, Z1] } = JSON.parse(fs.readFileSync(new URL('../src/city/cities.json', import.meta.url), 'utf8'))[id];
+const grid = (name, cell, pad, more = 0) => ({ name, x: OX + X0 - pad, y: OY - Z0 + pad + more, cell, nx: (X1 - X0 + 2 * pad) / cell + 1, nz: (Z1 - Z0 + 2 * (pad + more)) / cell + 1 });
+const grids = [grid('near', 20, 600), grid('surface', 20, 600), grid('far', 100, 20200, 100)]; // surface 是 DSM：含建築與樹的表面高度
 const [far] = grids.slice(-1);
 const box = { x0: far.x - 100, x1: far.x + far.nx * far.cell + 100, y0: far.y - far.nz * far.cell - 100, y1: far.y + 100 };
 const tiles = await loadDtm(opt.dtm, box);
 if (!tiles.length) {
-  console.error(`${opt.dtm}/ 裡沒有涵蓋新竹的 DTM（.tif .asc .grd .xyz .csv，TWD97 TM2）。`);
+  console.error(`${opt.dtm}/ 裡沒有涵蓋這個城市的 DTM（.tif .asc .grd .xyz .csv，TWD97 TM2）。`);
   process.exit(1);
 }
 const surface = await loadDtm(opt.dsm, box);
