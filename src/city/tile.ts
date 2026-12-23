@@ -259,6 +259,8 @@ function offsets(e: Edge): Float32Array {
 }
 
 export const LIFT = 0.02;
+/** 路邊水溝蓋的寬度 */
+const GUTTER = 0.45;
 
 /** 街道：每個路段一條帶子（含路緣側面），路口補圓盤；橋有護欄、側面與橋墩 */
 function streets(city: City, edges: Edge[], road: MeshBuilder, marks: MeshBuilder, rails: MeshBuilder): void {
@@ -293,12 +295,24 @@ function streets(city: City, edges: Edge[], road: MeshBuilder, marks: MeshBuilde
         // 兩端只要有一端懸在別條路上，整節都不往下蓋
         const [u, v] = d0 === -0.6 || d1 === -0.6 ? [-0.6, -0.6] : [d0, d1];
         // 和路面差不多高的地面：路緣做成斜面，車輪壓出去再回來不會被彈起
-        const out = (t: number, d: number) => {
+        const out = (t: number, d: number, o = 1.1) => {
           const a = p(t, d);
-          return d === -0.5 ? [a[0] + ox * 1.1, a[1], a[2] + oz * 1.1] : a;
+          return [a[0] + ox * o, a[1], a[2] + oz * o];
         };
-        if (k > 0) road.quad(p(t1, 0), p(t0, 0), out(t0, u), out(t1, v), paint);
-        else road.quad(p(t0, 0), p(t1, 0), out(t1, v), out(t0, u), paint);
+        const face = (a: number[], b: number[], c: number[], d: number[], col: readonly [number, number, number]) => (k > 0 ? road.quad(b, a, d, c, col) : road.quad(a, b, c, d, col));
+        // 平的水溝蓋加斜坡：地面是 5 m 一格，只有斜坡的話露出來的寬度忽大忽小，路邊像鋸齒
+        const flat = !e.bridge && !e.tunnel && u !== -0.6 && [t0, (t0 + t1) / 2, t1].every((t) => {
+          const g = out(t, 0, GUTTER);
+          if (city.covered(g[0], g[2], g[1], e, -0.25)) return false;
+          if (u > -1.7 && v > -1.7) return true;
+          // 擋土牆：下面緊鄰另一條路就不往外伸
+          const q = city.nearest(g[0], g[2], null, 12, (o) => o !== e && !o.bridge && !o.tunnel);
+          return !q || q.distance > q.edge.half + 0.5;
+        });
+        if (flat) {
+          face(p(t0, 0), p(t1, 0), out(t1, -0.02, GUTTER), out(t0, -0.02, GUTTER), [150, 149, 143]);
+          face(out(t0, -0.02, GUTTER), out(t1, -0.02, GUTTER), out(t1, v, v > -1.7 ? 1.1 : GUTTER), out(t0, u, u > -1.7 ? 1.1 : GUTTER), paint);
+        } else face(p(t0, 0), p(t1, 0), v === -0.5 ? out(t1, v) : p(t1, v), u === -0.5 ? out(t0, u) : p(t0, u), paint);
         d0 = d1;
       }
     };
@@ -912,6 +926,11 @@ function furniture(city: City, edges: Edge[]): { poles: Spots; lamps: Spots; wir
   const lamps: number[] = [];
   const wires: number[] = [];
   const cars: number[] = [];
+  /** 這一側是彎道內側 */
+  const inner = (e: Edge, s: number, side: number) => {
+    const [a, b] = [city.at(e, Math.max(0, s - 7)), city.at(e, Math.min(e.length, s + 7))];
+    return (a.dx * b.dz - a.dz * b.dx) * side > 0.12;
+  };
   for (const e of edges) {
     if (e.bridge || e.tunnel || e.cls <= 1) continue;
     const r = rng(e.id * 31 + 7);
@@ -927,8 +946,10 @@ function furniture(city: City, edges: Edge[]): { poles: Spots; lamps: Spots; wir
       const count = Math.max(1, Math.round((e.length - ca - cb) / 38));
       let last: number[] | null = null;
       for (let k = 0; k <= count; k++) {
-        const q = put(ca + ((e.length - ca - cb) * k) / count, side, 0.55);
-        if (!q.clear) {
+        // 避開彎道內側與路口轉角：桿子會擋在車子前面
+        const s0 = ca + 4 + (Math.max(0, e.length - ca - cb - 8) * k) / count;
+        const q = [0, 5, -5, 10, -10].map((d) => s0 + d).filter((s) => s >= ca && s <= e.length - cb && !inner(e, s, side)).map((s) => put(s, side, 0.85)).find((v) => v.clear);
+        if (!q) {
           last = null;
           continue;
         }

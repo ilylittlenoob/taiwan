@@ -11,7 +11,8 @@ const server = await createServer({ server: { middlewareMode: true, hmr: false, 
 const { City } = await server.ssrLoadModule('/src/city/CityData.ts');
 const { settleRoads, packRoads } = await server.ssrLoadModule('/src/city/settle.ts');
 const raw = JSON.parse(fs.readFileSync(`data/overture/${id}/city-roads.json`, 'utf8'));
-const { drop = [] } = JSON.parse(fs.readFileSync('src/city/cities.json', 'utf8'))[id];
+const { smoothStreets } = await server.ssrLoadModule('/src/city/smooth.ts');
+const { drop = [], smooth } = JSON.parse(fs.readFileSync('src/city/cities.json', 'utf8'))[id];
 for (const [x, z] of drop) {
   // 中點：頭尾頂點的平均
   const off = (e) => Math.hypot((e[5][0] + e[5].at(-3)) / 20 - x, (e[5][1] + e[5].at(-2)) / 20 - z);
@@ -19,6 +20,7 @@ for (const [x, z] of drop) {
   if (off(raw.edges[k]) > 3) throw new Error(`drop 找不到路段（${x}, ${z}）`);
   raw.edges.splice(k, 1);
 }
+if (smooth) console.log(`轉折換成圓弧 ${smoothStreets(raw)} 處`);
 const bin = fs.readFileSync(dir + 'heights.bin');
 const city = new City(JSON.parse(fs.readFileSync(dir + 'city.json', 'utf8')), raw, new Uint16Array(bin.buffer, bin.byteOffset, bin.length / 2));
 const t0 = Date.now();

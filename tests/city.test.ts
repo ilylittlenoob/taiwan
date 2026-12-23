@@ -1,3 +1,4 @@
+import CITIES from '../src/city/cities.json';
 import fs from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -19,7 +20,7 @@ beforeAll(() => {
 describe('新竹城市資料', () => {
   it('經緯度換算成 TM2 再減掉原點，誤差在幾公尺內', () => {
     // 用虛構的竹東起點核對
-    const [x, y] = tm2(24.7352, 121.0862);
+    const [x, y] = tm2(...(CITIES.hsinchu.start as [number, number]));
     const [hx, hz] = city.info.home;
     const { origin } = city.info;
     expect(Math.hypot(x - origin.x - hx, origin.y - y - hz)).toBeLessThan(30);

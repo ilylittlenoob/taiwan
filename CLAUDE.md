@@ -122,6 +122,7 @@ src/
     cities.json landmarks.ts  各城市的設定；citySetup、CITY_IDS
     CityData.ts        路網、地面高度、找路、轉彎提示、號誌時相（純計算）
     settle.ts          只給 tools/bake-city.mjs 用：國道縱坡、上下層淨空、路口接平
+    smooth.ts          只給 tools/bake-city.mjs 用：街道的轉折換成圓弧（cities.json 的 smooth: true，目前只有新竹）
     search.ts          地址與地點搜尋（純計算，全在本機比對）
     tile.ts cityWorker.ts CityStream.ts  500 m 一格的街道與建築網格（worker 產生）、依距離載入
     CityLevel.ts CityTraffic.ts navMap.ts cityScan.ts  關卡、市區車流、導航地圖、掃描
@@ -144,6 +145,7 @@ tests/
 - **新增或修改車輛（玩家的車與 AI 車）之後，必須執行 npm run scan-cars，紅色必須為 0。**
 - **隱私**：家的住址與座標只能放在 `config/home.local.json`（已在 .gitignore），不可提交，也不可出現在畫面、存檔、報告、測試或註解；畫面只顯示「家」。
 - **城市路網**：不要手改 `roads.json`；高低不對就改 `settle.ts` 再重跑 `bake-city.mjs`（六個城市都要重跑、重掃），只有一處解不開就加進 `cities.json` 的 `shift`、`drop`、`lift`、`merge`。改 `tile.ts` 後六個城市都要重掃。
+- **公開版的起點**（`cities.json` 的 `start`）是虛構的，和任何人的住址無關，也不可以暗示；要選平坦、兩側有房子、不在學校裡、離大路近的巷子。只改 `start` 時，`public/levels/<城市>/city.json` 的 `home` 要一起改。
 - **城市的穿山隧道**（`Edge.tunnel`）：地面不為它整平（`City.ground` 會略過），洞口的地面三角形由 `tile.ts` 拿掉；路面、內壁、洞口在 `tunnel()`。覆土不到 8 m 的部分做成路塹。平地的「地下道」不是隧道，是挖深的平面道路。路邊落差 2 m 以上會自動加護欄。
 - **導航**：目的地離家 60 m 內一律當作「家」，不可顯示地址，也不可存進最近的目的地。輸入的文字不可送到任何網站。目的地在路的中間：`planRoute` 算到那裡為止（`tests/city.test.ts`）。
 - **天氣**：場景一律讀 `env.preset`（每幀會變），不要讀 `mode.env`（關卡原本的設定）。天氣服務只能送 `stations.ts` 的固定座標。加法混色的 ShaderMaterial 不可寫入 alpha，畫面會出現暗斑。

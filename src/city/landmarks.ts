@@ -27,6 +27,8 @@ export interface CitySetup {
   drop?: [number, number][];
   /** 立體交叉被畫成一樣高的地方：[x, z, 抬高幾公尺] */
   lift?: [number, number, number][];
+  /** 街道的轉折換成圓弧（smooth.ts） */
+  smooth?: boolean;
   /** 要接成同一點的兩個節點（build-city.py 用） */
   merge?: [number, number, number, number][];
 }
