@@ -38,6 +38,11 @@ export interface PlantRule {
   accept(x: number, z: number, altitude: number, slope: number, roll: number): boolean;
 }
 
+/** 大小 1 時枝葉往外伸多遠（公尺），要和下面的模型一致；種的時候枝葉不可伸進路面 */
+const REACH: Record<PlantRule['model'], number> = {
+  bambooGrass: 0.8, fir: 2.6, farFir: 2.6, rhododendron: 1.2, rock: 1, broadleaf: 4, pine: 2.9, betel: 2.8, bamboo: 5, tea: 0.8, orchard: 1.8, banana: 2.3, cane: 1.2,
+};
+
 type PlantQuality = Pick<Quality, 'grass' | 'props' | 'detailedTrees'>;
 
 /** 冷杉、箭竹、杜鵑與岩石，低海拔還有闊葉林、檳榔、竹林、松林、茶園與果園，依海拔、坡度與雜訊散布。 */
@@ -186,7 +191,7 @@ export function placePlants(rules: PlantRule[], road: RoadPath, field: TerrainFi
         }
         const g = field.sample(x, z);
         // 內側急彎會把點推到另一段路上；停車場也不種
-        if (g.distance < k.from - 0.5 || g.flat > 0.02) continue;
+        if (g.distance < Math.max(k.from - 0.5, road.w.rail + REACH[k.model] * size) || g.flat > 0.02) continue;
         const altitude = g.height + base;
         if (k.alt) {
           const wobble = (fbm(x * 0.004 + kindIndex, z * 0.004, 2) - 0.5) * 160;

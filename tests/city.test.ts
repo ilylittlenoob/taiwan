@@ -8,7 +8,7 @@ import { layoutHome, tm2 } from '../src/city/home';
 import { CityLevel } from '../src/city/CityLevel';
 import { Level } from '../src/levels/Level';
 import { planRoute } from '../src/levels/cities';
-import { baseMeshes, detailMeshes, owned, type Mesh } from '../src/city/tile';
+import { baseMeshes, CROWNS, detailMeshes, hitsRoad, owned, parkable, parkingSlots, type Mesh } from '../src/city/tile';
 
 const dir = 'public/levels/hsinchu/';
 let city: City;
@@ -220,5 +220,25 @@ describe('重新規劃路線', () => {
     const at = (level: object, i: number) => [Level.prototype.iceAt.call(level, i), Level.prototype.echoAt.call(level, i)];
     expect(at({ ice: new Float32Array(3), echo: new Float32Array(3) }, 5000)).toEqual([0, 0]);
     expect([CityLevel.prototype.iceAt(), CityLevel.prototype.echoAt()]).toEqual([0, 0]);
+  });
+});
+
+describe('路邊的樹與停車格', () => {
+  it('橋、隧道與橋頭沒有停車格，平面的寬路有', () => {
+    const wide = city.edges.filter((e) => e.cls >= 3 && e.cls <= 4 && !e.oneway && e.half > 4.4);
+    expect(wide.some((e) => e.bridge)).toBe(true);
+    for (const e of wide.filter((q) => q.bridge || q.tunnel)) expect([parkable(e), parkingSlots(city, e).length]).toEqual([false, 0]);
+    const slots = wide.flatMap((e) => parkingSlots(city, e).map((s) => ({ e, s })));
+    expect(slots.length).toBeGreaterThan(200);
+    for (const { e, s } of slots) for (const [node, d] of [[e.a, s], [e.b, e.length - s]] as const) if (city.links[node].some((id) => city.edges[id].bridge)) expect(d).toBeGreaterThan(40);
+  });
+
+  it('樹不長在路上，也不從橋面穿出來；高架橋下的矮樹可以', () => {
+    const road = city.edges.find((e) => !e.bridge && !e.tunnel && e.length > 60)!;
+    const p = city.at(road, 30);
+    expect(hitsRoad(city, p.x, p.y, p.z, CROWNS.tree, 1)).toBe(true);
+    const deck = city.edges.filter((e) => e.bridge && e.length > 60).map((e) => city.at(e, e.length / 2)).find((q) => q.y - city.ground(q.x, q.z).y > 9 && !(city.ground(q.x, q.z).road < 8))!;
+    expect(hitsRoad(city, deck.x, deck.y - 8, deck.z, CROWNS.tree, 1)).toBe(false);
+    expect(hitsRoad(city, deck.x, deck.y - 4, deck.z, CROWNS.tree, 1)).toBe(true);
   });
 });

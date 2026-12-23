@@ -583,6 +583,49 @@ export function clearance(city: City, e: Edge, node: number): number {
   return Math.max(...others.map((id) => city.edges[id].half)) + 0.8;
 }
 
+/** 可以路邊停車的幹道：夠寬的雙向市區道路。橋與隧道沒有停車格 */
+export const parkable = (e: Edge) => e.cls >= 3 && e.cls <= 4 && !e.oneway && !e.bridge && !e.tunnel && e.half > 4.4;
+/** 橋頭這麼遠以內也不畫停車格 */
+const BRIDGE_CLEAR = 45;
+
+/** 停車格的起點里程，每格 6 m（標線與停著的車共用）。引道（高出原地面）與橋頭不停車 */
+export function parkingSlots(city: City, e: Edge): number[] {
+  if (!parkable(e)) return [];
+  const from = clearance(city, e, e.a);
+  const to = e.length - clearance(city, e, e.b);
+  if (to - from <= 60) return [];
+  const near = (node: number) => city.links[node].some((id) => city.edges[id].bridge || city.edges[id].tunnel);
+  const [lo, hi] = [near(e.a) ? BRIDGE_CLEAR : 0, e.length - (near(e.b) ? BRIDGE_CLEAR : 0)];
+  const out: number[] = [];
+  for (let s = from + 16; s < to - 20; s += 6) {
+    if ((Math.floor(s / 36) + e.id) % 3 || s < lo || s + 6 > hi) continue;
+    const p = city.at(e, s + 3);
+    if (p.y - city.terrain(p.x, p.z) < 1.5) out.push(s);
+  }
+  return out;
+}
+
+/** 植物的樹冠：半徑與頂端高度（大小為 1 時），要和 CityKit 的模型一致 */
+export const CROWNS = { far: { r: 2.4, top: 5.4 }, tree: { r: 2.1, top: 5.9 }, palm: { r: 2.4, top: 9 }, bamboo: { r: 3, top: 9 } } as const;
+
+/** 樹冠會伸進車道，或從橋面、匝道穿出來 */
+export function hitsRoad(city: City, x: number, y: number, z: number, crown: { r: number; top: number }, size: number): boolean {
+  const list = city.around(x, z);
+  for (let q = 0; q < list.length; q += 2) {
+    const e = city.edges[list[q]];
+    if (e.tunnel) continue;
+    const { p } = e;
+    const k = list[q + 1] * 3;
+    const [dx, dz] = [p[k + 3] - p[k], p[k + 4] - p[k + 1]];
+    const t = clamp(((x - p[k]) * dx + (z - p[k + 1]) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+    if (Math.hypot(x - p[k] - dx * t, z - p[k + 1] - dz * t) > e.half + crown.r * size + 0.3) continue;
+    // 高架橋下可以種樹，只要樹頂碰不到橋底
+    if (e.bridge && y + crown.top * size < p[k + 2] + (p[k + 5] - p[k + 2]) * t - 1.2) continue;
+    return true;
+  }
+  return false;
+}
+
 /** 單行道的車道數 */
 export const lanesOf = (e: Edge) => (e.oneway ? Math.max(1, Math.round((e.half * 2 - 1) / 3.3)) : Math.max(1, Math.round((e.half - 0.4) / 3.3)));
 
@@ -642,16 +685,13 @@ function markings(city: City, e: Edge, off: Float32Array, m: MeshBuilder): void 
     }
   }
   // 路邊停車格：較寬的市區幹道
-  if (e.cls >= 3 && e.cls <= 4 && !e.oneway && e.half > 4.4 && to - from > 60) {
-    for (const k of [-1, 1])
-      for (let s = from + 16; s < to - 20; s += 6) {
-        if ((Math.floor(s / 36) + e.id) % 3) continue;
-        const d = k * (e.half - 0.45);
-        const inner = d - k * 1.9;
-        strip(s, s + 0.1, (d + inner) / 2, 1.9, WHITE);
-        strip(s, s + 6, inner, 0.1, WHITE);
-      }
-  }
+  for (const s of parkingSlots(city, e))
+    for (const k of [-1, 1]) {
+      const d = k * (e.half - 0.45);
+      const inner = d - k * 1.9;
+      strip(s, s + 0.1, (d + inner) / 2, 1.9, WHITE);
+      strip(s, s + 6, inner, 0.1, WHITE);
+    }
 }
 
 function signals(city: City, edges: Edge[]): Spots {
@@ -997,16 +1037,24 @@ function furniture(city: City, edges: Edge[]): { poles: Spots; lamps: Spots; wir
         }
     }
     // 停車格裡的車（和 markings 的格子相同）
-    if (e.cls >= 3 && e.cls <= 4 && !e.oneway && e.half > 4.4 && e.length - ca - cb > 60)
-      for (const side of [-1, 1])
-        for (let s = ca + 16; s < e.length - cb - 20; s += 6) {
-          if ((Math.floor(s / 36) + e.id) % 3 || r() < 0.45) continue;
-          const p = city.at(e, s + 3);
-          const d = side * (e.half - 1.4);
-          cars.push(p.x - p.dz * d, p.y, p.z + p.dx * d, Math.atan2(p.dx * side, p.dz * side), Math.floor(r() * 60));
-        }
+    for (const s of parkingSlots(city, e))
+      for (const side of [-1, 1]) {
+        if (r() < 0.45) continue;
+        const p = city.at(e, s + 3);
+        const d = side * (e.half - 1.4);
+        cars.push(p.x - p.dz * d, p.y, p.z + p.dx * d, Math.atan2(p.dx * side, p.dz * side), Math.floor(r() * 60));
+      }
   }
   return { poles: new Float32Array(poles), lamps: new Float32Array(lamps), wires: new Float32Array(wires), scooters: [], cars: new Float32Array(cars) };
+}
+
+/** 一格裡的樹（遠處與近處各一批），掃描用 */
+export function plants(city: City, tile: TileInput): { crown: { r: number; top: number }; at: Spots }[] {
+  const T = city.info.tile;
+  const [x0, z0] = [city.info.bounds[0] + tile.i * T, city.info.bounds[1] + tile.j * T];
+  const cls = classes(tile.data.c, T / city.info.classCell);
+  return [false, true].flatMap((detail) =>
+    Object.entries(trees(city, x0, z0, cls, detail)).map(([k, at]) => ({ crown: CROWNS[k === 'tree' && !detail ? 'far' : (k as 'tree' | 'palm' | 'bamboo')], at })));
 }
 
 /** 樹：依土地使用的密度；近處（detail）再補上比較密的一批 */
@@ -1035,7 +1083,9 @@ function trees(city: City, x0: number, z0: number, cls: Uint8Array, detail: bool
     // 建築佔到的地方：只檢查街區
     const w = noise2(x * 0.012, z * 0.012);
     const kind = c === C.Orchard ? 'tree' : c === C.Forest && w > 0.62 ? 'bamboo' : (c === C.Grass || c === C.Scrub) && w > 0.6 ? 'palm' : 'tree';
-    out[kind].push(x, g.y - 0.15, z, turn, (c === C.Orchard ? 0.5 : c === C.Town ? 0.6 : 0.75) + size * 0.6 + (detail ? 0 : 0.35));
+    const scale = (c === C.Orchard ? 0.5 : c === C.Town ? 0.6 : 0.75) + size * 0.6 + (detail ? 0 : 0.35);
+    if (hitsRoad(city, x, g.y - 0.15, z, CROWNS[kind === 'tree' && !detail ? 'far' : kind], scale)) continue;
+    out[kind].push(x, g.y - 0.15, z, turn, scale);
   }
   return { tree: new Float32Array(out.tree), palm: new Float32Array(out.palm), bamboo: new Float32Array(out.bamboo) };
 }

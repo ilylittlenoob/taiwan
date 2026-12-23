@@ -13,7 +13,7 @@ import { VehicleSim } from '../vehicle/VehicleSim';
 import { cityTitle, type CityId } from './landmarks';
 import type { City, CityTileData, Edge } from './CityData';
 import { HOUSE } from './home';
-import { buildTile, CHUNK, lanesOf, owned, type Chunk } from './tile';
+import { buildTile, CHUNK, lanesOf, owned, plants, type Chunk } from './tile';
 
 /**
  * 城市的品質掃描（純計算，Node 與遊戲裡都能跑）。
@@ -50,7 +50,7 @@ export async function scanCity(world: Pick<CityWorld, 'city'>, load: TileLoader,
   const issues: Issue[] = [];
   let samples = 0;
   let triangles = 0;
-  const cache = new Map<string, { index: SurfaceIndex; walls: Chunk[] }>();
+  const cache = new Map<string, { index: SurfaceIndex; walls: Chunk[]; trees: ReturnType<typeof plants> }>();
   const tile = async (i: number, j: number) => {
     const key = `${i}_${j}`;
     let t = cache.get(key);
@@ -58,14 +58,16 @@ export async function scanCity(world: Pick<CityWorld, 'city'>, load: TileLoader,
     const data = await load(i, j);
     const index = new SurfaceIndex();
     const walls: Chunk[] = [];
+    let trees: ReturnType<typeof plants> = [];
     if (data)
       {
         const { meshes, chunks } = buildTile(city, i, j, data, owned(city, i, j), 'base');
         if (meshes.ground) index.addMesh(meshes.ground.position, meshes.ground.index, '地面');
         if (meshes.road) index.addMesh(meshes.road.position, meshes.road.index, '其他車道');
         walls.push(...chunks.filter((c) => c.kind === 'wall'));
+        trees = plants(city, { i, j, data });
       }
-    cache.set(key, (t = { index, walls }));
+    cache.set(key, (t = { index, walls, trees }));
     triangles += index.triangles;
     return t;
   };
@@ -86,7 +88,7 @@ export async function scanCity(world: Pick<CityWorld, 'city'>, load: TileLoader,
       if (c < j - 1 || c > j + 1 || a < left - 1 || a > left + STRIP) cache.delete(k);
     }
     const own = owned(city, i, j);
-    const { walls } = await tile(i, j);
+    const { walls, trees } = await tile(i, j);
     if (own.length) {
       const near: SurfaceIndex[] = [];
       for (let y = j - 1; y <= j + 1; y++) for (let x = i - 1; x <= i + 1; x++) near.push((await tile(x, y)).index);
@@ -117,6 +119,16 @@ export async function scanCity(world: Pick<CityWorld, 'city'>, load: TileLoader,
         }
       }
     }
+    // 樹冠不可以伸進車道，也不可以從橋面穿出來
+    for (const { crown, at } of trees)
+      for (let o = 0; o < at.length; o += 5) {
+        const [x, y, z, , size] = at.subarray(o, o + 5);
+        const q = city.nearest(x, z, null, 16, (e) => !e.tunnel);
+        samples++;
+        if (!q || (q.edge.bridge && y + crown.top * size < q.y - 1)) continue;
+        const into = q.edge.half + crown.r * size - q.distance;
+        if (into > 0) add('intrude', 'red', q.edge, q.s, { x, y: q.y, z }, into, 'm', `樹${q.edge.bridge ? '從橋面穿出' : '伸進路面'} ${into.toFixed(1)} m`);
+      }
     // 外牆與護欄不可以在路面裡
     for (const c of walls)
       for (let t = 0; t < c.idx.length; t += 3) {

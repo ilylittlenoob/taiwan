@@ -8,7 +8,7 @@ import { density, idm } from '../traffic/Traffic';
 import { signal, dirAt, type City, type Edge } from './CityData';
 import { SCOOTER_PAINT } from './CityStream';
 import type { CityKit } from './kit';
-import { clearance, lanesOf } from './tile';
+import { clearance, lanesOf, parkable } from './tile';
 
 /**
  * 市區車流：汽車與大量機車沿著真實路網開，看紅綠燈、跟車、在路口打方向燈轉彎。
@@ -234,7 +234,7 @@ export class CityTraffic {
       return v.scooter ? e.half - 1.1 - (v.lane % 2) * 0.7 : -e.half + 0.5 + (Math.min(v.lane, lanes - 1) + 0.5) * w;
     }
     // 有停車格的路，靠中間一點
-    const parked = e.cls >= 3 && e.cls <= 4 && e.half > 4.4;
+    const parked = parkable(e);
     const w = (e.half - (parked ? 2.5 : 0.4)) / Math.max(1, parked ? lanes - 1 : lanes);
     if (v.scooter) return parked ? e.half - 2.95 : e.half - 0.95 - (e.half > 5 ? (v.lane % 2) * 0.8 : 0);
     return Math.max(e.half < 3.4 ? e.half * 0.42 : 1.25, (Math.min(v.lane, Math.max(1, parked ? lanes - 1 : lanes) - 1) + 0.5) * w);
