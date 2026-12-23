@@ -17,7 +17,7 @@
 - `python3 tools/fetch-overture.py` 下載新竹縣市的道路、建築、土地使用（Overture Maps，由 OSM 整理）；`python3 tools/build-city.py` 產生 `public/levels/hsinchu/` 的街區與地形，再跑 `node tools/bake-city.mjs` 解出路網的高低關係並寫出 `roads.json`。**兩步都要跑**；`build-city.py` 會刪掉整個資料夾重建，之後開發伺服器要重開
 - `node tools/crop-dtm.mjs`：由 `data/dtm/`、`data/dsm/`（內政部 20 m，新竹縣、市的分幅 zip 解壓到子資料夾）裁出 `data/hsinchu-dtm.bin.gz`（3.7 MB，已提交）。`build-city.py` 只讀這個檔，平常不用重跑。樓高＝DSM − DTM，量不到的小房子跟鄰屋，再不行才依地區推估
 - `python3 tools/fetch-overture.py hsinchu 120.90,24.68,121.13,24.87 addresses/address places/place` 後跑 `python3 tools/build-address.py`：導航搜尋用的門牌（18.7 萬個）與地點 `public/levels/hsinchu/address.txt`、`places.txt`（`build-city.py` 會保留這兩個檔）
-- `node tools/crop-dsm.mjs`：由 `data/dsm/`（全島一個 tif 或各縣市分幅）算出國道兩側建築的實測高度 `data/highway-dsm.bin.gz`（已提交）。可以分批：這次沒涵蓋的格子保留原有內容。目前只有新竹段 45／419 格；拿到其他縣市的 DSM 後重跑，再跑 `build-scenery.py`
+- `node tools/crop-dsm.mjs`：由 `data/dsm/`（全島一個 tif 或各縣市分幅）算出國道兩側建築的實測高度 `data/highway-dsm.bin.gz`（已提交）。可以分批：這次沒涵蓋的格子保留原有內容。目前有新竹、桃園、臺北、臺南 178／419 格；拿到其他縣市的 DSM 後重跑，再跑 `build-scenery.py`
 - `python3 tools/fetch-scenery.py` 下載國道兩側的建築與土地使用，`python3 tools/build-scenery.py` 產生 `public/levels/highway/scenery/`（4 km 一格，約 3 分鐘；重建後開發伺服器要重開）。檢視時可用 `/?level=highway&month=6` 指定水田的月份
 
 - `npm run scan-cars`：車輛模型穿模檢查（Node）：輪胎壓縮 3 cm（紅）／8 cm（黃）含前輪打滿、排氣管露出與噴火節點、內裝穿出車身、後照鏡貼合。改 `cars/` 的外型或 `buildCar.ts` 後要紅 0（`tests/carCheck.test.ts` 也會檢查）。AI 車款一起檢查（`src/traffic/modelCheck.ts`）：網格封口、面朝外（反了會看穿）、z-fighting、車尾牌照、車燈懸空
@@ -54,7 +54,7 @@
 | 國道第二批：對向車道、高架橋墩、雙孔隧道、國3 北上（18 段）與南北環線、服務區（停車場、餐廳、加油站；加油、存檔、換車、快速移動）、AI 車流（小客車、休旅、貨車、聯結車、客運；方向燈換道、超車、下匝道、尖峰與湖口塞車）、油量與拖吊、守法模式安全分數、全島地圖、行程統計、換段不卡頓 | 完成，待試玩 |
 | 車輛外觀：各車依真實車款的燈組、格柵、進氣口、尾燈（`shape.graphics`）、輪拱外擴、後照鏡、依年代的內裝（`shape.interior`）；AI 車改成台灣常見車款（掀背、房車、計程車、跨界休旅、休旅）；穿模檢查 `npm run scan-cars` 紅 0 | 完成，待試玩 |
 | 「從家裡出發」：真實新竹縣市（竹東、竹科、新竹市、竹北）的街道、建築、招牌、電線、地標；家與車庫的開場；市區車流、機車、紅綠燈；導航與轉彎提示；從交流道接上國道 | 完成，待試玩（紅 0、黃 8：地下道引道與陡坡路口）。地形是內政部 20 m DTM（路堤、堤防、溪谷都是實測），樓高由 DSM 量出，遠方有天際線。改裝還沒做 |
-| 國道兩旁真實景觀：兩側 2 km 的土地使用（水田、魚塭、甘蔗、香蕉、果園、街區、工業區、次生林、河川）、200 m 內完整建築、2 km 內方塊建築與天際線、遠方夜燈、水田依月份變化 | 完成，待試玩。新竹段（45／419 格）的樓高是 DSM 實測，其他路段是 OSM 標示或依地區推估，等使用者提供 DSM |
+| 國道兩旁真實景觀：兩側 2 km 的土地使用（水田、魚塭、甘蔗、香蕉、果園、街區、工業區、次生林、河川）、200 m 內完整建築、2 km 內方塊建築與天際線、遠方夜燈、水田依月份變化 | 完成，待試玩。新竹、桃園、臺北、臺南（178／419 格）的樓高是 DSM 實測，其他路段是 OSM 標示或依地區推估，等使用者提供 DSM |
 | 導航：車機導航頁輸入地址、路名、地點（新竹縣市門牌 18.7 萬個，國道與山路選前方的交流道、服務區、景點）；駕駛畫面的小地圖、中控台螢幕、車機都有轉彎箭頭、距離、預估時間；抵達、結束導航、偏離重新規劃 | 完成，待試玩 |
 | 服務區建築內部（加油車道、換車車庫） | 進行中（`levels/serviceArea.ts` 配置寫好，還沒接上） |
 | 改車與賺錢 | 未開始 |
