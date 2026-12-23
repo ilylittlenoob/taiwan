@@ -277,7 +277,7 @@ function streets(city: City, edges: Edge[], road: MeshBuilder, marks: MeshBuilde
       const under = city.nearest(x, z, null, 12, (o) => o !== e && !o.bridge && !o.tunnel);
       if (under && y - under.y > 1.6 && under.distance < under.edge.half + 0.4) return -0.6;
       const low = Math.min(city.ground(x, z).y, city.ground(x + dx * 3, z + dz * 3).y);
-      return y - low > 0.35 ? -Math.min(9, y - low + 0.8) : -0.5;
+      return y - low > 0.45 ? -Math.min(9, y - low + 0.8) : -0.5;
     };
     /** 側面每 4 m 一節，下緣跟著地面 */
     const side = (a: number[], b: number[], k: number) => {
@@ -533,6 +533,11 @@ function corners(city: City, node: number, links: Edge[], m: MeshBuilder): void 
     const [c, a, mid, b] = [at(-0.15, -0.15), at(cut, -0.12), at(cut * 0.44, cut * 0.44), at(-0.12, cut)];
     if (Math.max(c[1], a[1], mid[1], b[1]) - Math.min(c[1], a[1], mid[1], b[1]) > 0.6) continue;
     m.quad(c, b, mid, a, ASPHALT[Math.max(p.e.cls, q.e.cls)]);
+    // 外緣的斜坡：地面網格比路面低，直接切斷會有 40 cm 的落差
+    const l = Math.hypot(mid[0] - c[0], mid[2] - c[2]) || 1;
+    const low = ([px, py, pz]: number[]) => [px + ((mid[0] - c[0]) / l) * 1.1, py - 0.5, pz + ((mid[2] - c[2]) / l) * 1.1];
+    m.quad(mid, b, low(b), low(mid), [128, 127, 123]);
+    m.quad(a, mid, low(mid), low(a), [128, 127, 123]);
   }
 }
 
