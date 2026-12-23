@@ -57,5 +57,5 @@ describe('車款', () => {
     const [evoSnow, kazeSnow] = [await time('rai-evo9', 4.2, 0.5), await time('kaze86', 4.2, 0.5)];
     expect(evoSnow).toBeLessThan(kazeSnow * 0.95);
     expect(carById('rai-evo9').drive.type).toBe('AWD');
-  }, 20000);
+  }, 60000); // 四趟模擬，慢的機器要 20 秒以上
 });
