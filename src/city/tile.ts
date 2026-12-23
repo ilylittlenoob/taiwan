@@ -304,6 +304,9 @@ function streets(city: City, edges: Edge[], road: MeshBuilder, marks: MeshBuilde
         const flat = !e.bridge && !e.tunnel && u !== -0.6 && [t0, (t0 + t1) / 2, t1].every((t) => {
           const g = out(t, 0, GUTTER);
           if (city.covered(g[0], g[2], g[1], e, -0.25)) return false;
+          // 髮夾彎：同一條路折回來、比較低的車道
+          const self = city.nearest(g[0], g[2], g[1] - 2, e.half + 0.2, (o) => o === e, 3.8);
+          if (self && self.distance < e.half + 0.1 && self.y < g[1] - 0.15) return false;
           if (u > -1.7 && v > -1.7) return true;
           // 擋土牆：下面緊鄰另一條路就不往外伸
           const q = city.nearest(g[0], g[2], null, 12, (o) => o !== e && !o.bridge && !o.tunnel);
