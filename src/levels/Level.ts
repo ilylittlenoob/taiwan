@@ -49,7 +49,7 @@ export class Level {
   readonly terrain: TerrainField | null;
   readonly ice: Float32Array;
   /** 沿路的山壁包圍程度 0~1（回聲）與溪溝位置，聲音用 */
-  readonly echo: Float32Array;
+  protected readonly echo: Float32Array;
   readonly streams: [number, number, number][];
   readonly edges: Record<Side, EdgePlan>;
   /** 道路廊帶的整地高度；沒有地形的關卡為 null */
@@ -73,6 +73,15 @@ export class Level {
     this.ice = shadedIce(this.road, this.terrain);
     this.echo = enclosure(this.road, this.terrain);
     this.streams = streams(this.road, this.terrain);
+  }
+
+  /** 取樣點的結冰程度與回聲。導航會換路線，索引可能超出原本的長度，不可直接讀陣列（讀到空值，車子的位置會變成 NaN） */
+  iceAt(i: number): number {
+    return this.ice[i] ?? 0;
+  }
+
+  echoAt(i: number): number {
+    return this.echo[i] ?? 0;
   }
 
   /** 路面以外、車子碰得到的地面（路緣坡面或路堤），和畫面上的網格相同 */

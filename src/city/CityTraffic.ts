@@ -34,6 +34,8 @@ export interface CityVehicle {
   wait: number;
   braking: boolean;
   stunned: number;
+  /** 被撞之後，到這個時間以前再碰到也不停 */
+  calm: number;
   signal: -1 | 0 | 1;
   body: RAPIER.RigidBody;
   pose: Pose;
@@ -87,7 +89,10 @@ export class CityTraffic {
 
   hit(handle: number): void {
     const v = this.handles.get(handle);
-    if (v) v.stunned = 5;
+    // 停一下就繼續開：玩家油門踩著頂住它時，不可一直停在原地擋路
+    if (!v || this.time < v.calm) return;
+    v.stunned = 4;
+    v.calm = this.time + 16;
   }
 
   /** clock：號誌的時間（和畫面上的燈號相同） */
@@ -372,7 +377,7 @@ export class CityTraffic {
     const v: CityVehicle = {
       scooter, model, length: l, color: new THREE.Color((!scooter && look.paint) || paints[Math.floor(this.r() * paints.length)]), edge, forward, s, next: this.choose(edge, forward), last: null,
       lane: scooter ? Math.floor(this.r() * 2) : Math.floor(this.r() * lanesOf(edge)), v: (SPEED[edge.cls] / 3.6) * 0.7, v0: (SPEED[edge.cls] / 3.6) * (0.85 + this.r() * 0.35),
-      rate: 1, wait: 0, braking: false, stunned: 0, signal: 0, body, pose: { x: 0, y: 0, z: 0, yaw: 0 },
+      rate: 1, wait: 0, braking: false, stunned: 0, calm: 0, signal: 0, body, pose: { x: 0, y: 0, z: 0, yaw: 0 },
     };
     v.v0 = Math.max(v.v0, 9 + this.r() * 5);
     this.handles.set(c.handle, v);

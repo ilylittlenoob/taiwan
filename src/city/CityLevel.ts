@@ -109,6 +109,15 @@ export class CityLevel extends Level {
     return along < HOUSE.depth / 2 && across < HOUSE.width / 2 && camera.y < y + HOUSE.ground ? 1 : this.inTunnel(camera.x, camera.y - 2, camera.z);
   }
 
+  // 路線隨導航改變，建關卡時沿路算好的結冰與回聲都對不上
+  override iceAt(): number {
+    return 0;
+  }
+
+  override echoAt(): number {
+    return 0;
+  }
+
   /** 號誌的時間 */
   get clock(): number {
     return (this.stream as CityStream | null)?.clock ?? 0;

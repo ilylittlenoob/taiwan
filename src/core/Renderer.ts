@@ -198,6 +198,12 @@ export class Renderer {
     return this.timers?.results ?? [];
   }
 
+  /** 顯示卡重設後：量測用的查詢與反射貼圖都失效了 */
+  revive(): void {
+    this.dropReflections();
+    this.frame = new FrameTimer(this.gl);
+  }
+
   /** 車身的即時環境反射：每幀更新 cube 的一面。 */
   updateReflections(q: Quality, car: Object3D): void {
     if (!q.carReflection) return;

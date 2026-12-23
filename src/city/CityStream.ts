@@ -27,6 +27,8 @@ interface Tile {
   detail: THREE.Group | null;
   /** 等待 worker 的部分 */
   wait: { base: boolean; detail: boolean };
+  /** 上次失敗後，到這個時間才再要一次（performance.now） */
+  retry: number;
   chunks: Chunk[];
   signals: { data: Spots; bulbs: THREE.InstancedMesh; state: string } | null;
 }
@@ -41,6 +43,8 @@ export class CityStream {
   private worker: Worker | null = null;
   private ready = false;
   private inflight = 0;
+  private origin: { base: string; home: [number, number] } | null = null;
+  private later: ReturnType<typeof setTimeout> | undefined;
   private readonly nx: number;
   private readonly nz: number;
   private readonly near: number;
@@ -136,6 +140,7 @@ export class CityStream {
   }
 
   dispose(): void {
+    clearTimeout(this.later);
     this.worker?.terminate();
     this.worker = null;
     if (this.physics) for (const key of [...this.bodies.keys()]) this.drop(key);
@@ -153,7 +158,7 @@ export class CityStream {
     if (i < 0 || j < 0 || i >= this.nx || j >= this.nz) return null;
     const key = `${i}_${j}`;
     let t = this.tiles.get(key);
-    if (!t) this.tiles.set(key, (t = { i, j, base: null, detail: null, wait: { base: false, detail: false }, chunks: [], signals: null }));
+    if (!t) this.tiles.set(key, (t = { i, j, base: null, detail: null, wait: { base: false, detail: false }, retry: 0, chunks: [], signals: null }));
     return t;
   }
 
@@ -180,7 +185,9 @@ export class CityStream {
     if (!this.ready || !this.worker) return;
     const list: { t: Tile; part: 'base' | 'detail'; d: number }[] = [];
     if (this.inflight >= INFLIGHT) return;
+    const now = performance.now();
     for (const t of this.around(x, z, this.q.stream)) {
+      if (t.retry > now) continue;
       const d = this.distance(t, x, z);
       if (!t.base && !t.wait.base) list.push({ t, part: 'base', d });
       else if (t.base && !t.detail && !t.wait.detail && d < this.near) list.push({ t, part: 'detail', d: d + 150 });
@@ -229,13 +236,22 @@ export class CityStream {
 
   private start(base: string, home: [number, number]): void {
     if (typeof Worker === 'undefined') return;
+    this.origin = { base, home };
     this.worker = new Worker(new URL('./cityWorker.ts', import.meta.url), { type: 'module' });
     this.worker.onmessage = (e: MessageEvent<CityReply>) => {
       const m = e.data;
       if (m.type === 'ready') this.ready = true;
       else if (m.type === 'error') {
-        console.error('城市 worker：', m.message);
-        this.inflight = Math.max(0, this.inflight - 1);
+        console.warn('城市 worker：', m.message);
+        // 一定要放開等待中的格子並再試，否則這一格永遠不會載入，車子開到就停住
+        if (m.tile) {
+          this.inflight = Math.max(0, this.inflight - 1);
+          const t = this.tiles.get(`${m.tile.i}_${m.tile.j}`);
+          if (t) {
+            t.wait[m.tile.part] = false;
+            t.retry = performance.now() + 1500;
+          }
+        } else this.later = setTimeout(() => this.restart(), 2000);
       } else {
         this.inflight--;
         const t = this.tiles.get(`${m.i}_${m.j}`);
@@ -246,7 +262,22 @@ export class CityStream {
         } else if (t.base && !t.detail) this.setDetail(t, m.meshes);
       }
     };
+    // worker 被瀏覽器結束（記憶體不足）：換一個新的，等待中的格子重新要
+    this.worker.onerror = (e) => {
+      console.warn('城市 worker 停止：', e.message);
+      this.worker?.terminate();
+      this.later = setTimeout(() => this.restart(), 1000);
+    };
     this.send({ type: 'init', base, home });
+  }
+
+  private restart(): void {
+    if (!this.origin || !this.worker) return;
+    this.worker.terminate();
+    this.ready = false;
+    this.inflight = 0;
+    for (const t of this.tiles.values()) t.wait = { base: false, detail: false };
+    this.start(this.origin.base, this.origin.home);
   }
 
   // ── 畫面 ─────────────────────────────────────

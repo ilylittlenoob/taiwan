@@ -5,6 +5,8 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { City, guide, signal, type CityInfo, type CityRoads, type CityTileData, type Near } from '../src/city/CityData';
 import { loadCityForTest } from './cityData';
 import { layoutHome, tm2 } from '../src/city/home';
+import { CityLevel } from '../src/city/CityLevel';
+import { Level } from '../src/levels/Level';
 import { planRoute } from '../src/levels/cities';
 import { baseMeshes, detailMeshes, owned, type Mesh } from '../src/city/tile';
 
@@ -210,5 +212,13 @@ describe('城市網格', () => {
     };
     expect(towers(1044, -3012)).toBeGreaterThan(20);
     expect(towers(-3101, 5500)).toBeLessThan(5);
+  });
+});
+
+describe('重新規劃路線', () => {
+  it('路線比出發時長，沿路的結冰與回聲仍是有效的數字', () => {
+    const at = (level: object, i: number) => [Level.prototype.iceAt.call(level, i), Level.prototype.echoAt.call(level, i)];
+    expect(at({ ice: new Float32Array(3), echo: new Float32Array(3) }, 5000)).toEqual([0, 0]);
+    expect([CityLevel.prototype.iceAt(), CityLevel.prototype.echoAt()]).toEqual([0, 0]);
   });
 });

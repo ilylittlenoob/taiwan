@@ -149,6 +149,11 @@ export class Game {
   private lastImpact = false;
   private fuelWarned = { low: false, empty: false };
   private stuckTime = 0;
+  /** 等前方路面載入的時間 */
+  private roadWait = 0;
+  /** 上次顯示卡被重設的時間；null 為沒有發生過 */
+  private gpuLost: number | null = null;
+  private gpuTimer: ReturnType<typeof setTimeout> | undefined;
   private hitCooldown = 0;
   private lights = false;
   /** 車窗：目標與目前開度 0~1 */
@@ -171,6 +176,9 @@ export class Game {
     this.quality = resolveQuality(this.settings.quality, this.settings.graphics);
     this.governor = new ResolutionGovernor(this.quality);
     this.renderer = new Renderer(canvas, this.scene, this.chase.camera);
+    // 手機記憶體不足或顯示卡逾時，系統會收回畫布：畫面全黑。等它還回來後重建場景（three 自己的處理先執行）
+    canvas.addEventListener('webglcontextlost', (e) => this.gpuGone(e));
+    canvas.addEventListener('webglcontextrestored', () => setTimeout(() => this.gpuBack(), 0));
 
     ui.replaceChildren();
     this.hud = new Hud(ui);
@@ -284,7 +292,8 @@ export class Game {
 
   // ── 關卡與狀態 ───────────────────────────────
 
-  private async play(entry: LevelEntry, mode: LevelMode, run?: RunPlan): Promise<void> {
+  private async play(entry: LevelEntry, mode: LevelMode, run?: RunPlan): Promise<boolean> {
+    const driving = this.state === 'driving';
     try {
       if (this.session?.entry !== entry || this.session.mode !== mode) await this.load(entry, mode);
       const cps = this.session!.level.def.checkpoints;
@@ -297,11 +306,15 @@ export class Game {
       this.weather.start();
       this.hud.toast(this.music.pending ? '上次的音樂資料夾需要重新授權，請打開車機（M）' : `${entry.name}　${mode.name}`);
       if (!this.audio.ready && (this.input.device === 'xbox' || this.input.device === 'ps')) this.hud.toast('瀏覽器尚未允許聲音，請按一下鍵盤或滑鼠');
+      return true;
     } catch (err) {
       console.error(err);
       this.loading.hidden = true;
-      this.state = 'title';
-      this.hud.toast(err instanceof Error ? err.message : '關卡載入失敗');
+      // 換關卡時斷線：還在原本的關卡就繼續開，否則回主選單，不可停在沒有選單的畫面
+      if (this.session && driving) this.resume();
+      else if (this.session) this.showTitle();
+      this.hud.toast(`載入失敗，請檢查網路後再試${err instanceof Error ? `（${err.message}）` : ''}`);
+      return false;
     }
   }
 
@@ -500,7 +513,34 @@ export class Game {
     if (this.session) this.session.car.options = { transmission, clutch, lsd, esc, counter };
   }
 
-  private applyQuality(next: Quality): void {
+  private gpuGone(e: Event): void {
+    e.preventDefault();
+    this.pause();
+    this.loading.textContent = '顯示卡被系統重設，正在恢復畫面…';
+    this.loading.hidden = false;
+    clearTimeout(this.gpuTimer);
+    this.gpuTimer = setTimeout(() => (this.loading.textContent = '畫面無法恢復，請重新整理網頁。設定都已經存好。'), 12000);
+  }
+
+  private gpuBack(): void {
+    clearTimeout(this.gpuTimer);
+    this.loading.hidden = true;
+    const again = this.gpuLost !== null && performance.now() - this.gpuLost < 600000;
+    this.gpuLost = performance.now();
+    this.renderer.revive();
+    const i = QUALITY_ORDER.indexOf(this.settings.quality);
+    // 十分鐘內又發生一次：這個等級超過裝置的負荷
+    if (again && i > 0) {
+      this.settings.quality = QUALITY_ORDER[i - 1];
+      this.settings.graphics = {};
+      saveSettings(this.settings);
+    }
+    this.applyQuality(resolveQuality(this.settings.quality, this.settings.graphics), true);
+    this.hud.toast(again && i > 0 ? `顯示卡又被重設，畫質已改為「${this.quality.label}」` : '畫面已恢復');
+  }
+
+  /** force：顯示卡重設後，烘焙出來的貼圖都不見了，整個場景要重建 */
+  private applyQuality(next: Quality, force = false): void {
     const old = this.quality;
     this.quality = next;
     this.applyAudio();
@@ -515,7 +555,7 @@ export class Game {
     if (old.cheapMaterials !== next.cheapMaterials || old.carDetail !== next.carDetail) void this.loadCar();
     s.lamps = new Headlights(next, lampPosition(s.car.car));
     this.visual.root.add(s.lamps.root);
-    if (needsScene(old, next)) {
+    if (force || needsScene(old, next)) {
       s.level.build(next, this.renderer.gl);
       if (s.level instanceof CityLevel) {
         this.traffic?.dispose();
@@ -643,7 +683,15 @@ export class Game {
     const s = this.session!;
     const { car, level } = s;
     // 開得比載入快：等路面建好再繼續
-    if (!level.ready(car.position.x, car.position.z)) return;
+    if (!level.ready(car.position.x, car.position.z)) {
+      this.roadWait += dt;
+      if (this.roadWait > 1.5) {
+        this.roadWait = -3;
+        this.hud.toast('正在下載前方的道路…');
+      }
+      return;
+    }
+    this.roadWait = 0;
     this.prevPos.copy(car.position);
     this.prevRot.copy(car.rotation);
     car.gripScale = this.grip();
@@ -739,7 +787,7 @@ export class Game {
         const gap = (m: LevelMode) => Math.min(Math.abs(m.env.hour - hour), 24 - Math.abs(m.env.hour - hour));
         const mode = [...HIGHWAY_MODES].sort((a, b) => gap(a) - gap(b))[0];
         const goal = level.guiding && level.goal?.to && !Array.isArray(level.goal.to) && level.goal.to.route === gate.route ? { name: level.goal.name, ...level.goal.to } : null;
-        void this.startHighway(gate.route, mode, null, { s: gate.s + 60, keep: false }).then(() => (this.target = goal)).finally(() => (this.leaving = false));
+        void this.startHighway(gate.route, mode, null, { s: gate.s + 60, keep: false }).then(() => (this.target = goal)).finally(() => setTimeout(() => (this.leaving = false), this.session?.level === level ? 20000 : 0)); // 沒換成就過一會兒再試
       }
     }
     const lost = car.uprightness < 0.3 || (y < level.world.city.ground(x, z).y - 5 && level.shoulder(x, y, z) > 1);
@@ -916,7 +964,7 @@ export class Game {
   private grip(): number {
     const { level, env } = this.session!;
     const e = env.preset;
-    const ice = e.snow * level.ice[this.roadIndex];
+    const ice = e.snow * level.iceAt(this.roadIndex);
     return lerp((1 - 0.24 * Math.max(e.wet, e.rain)) * (1 - 0.25 * e.snow), 0.5, ice);
   }
 
@@ -1293,8 +1341,7 @@ export class Game {
       this.settings.car = save.car;
       this.applySettings();
     }
-    await this.play(entry, mode);
-    if (!this.trip) return;
+    if (!(await this.play(entry, mode)) || !this.trip) return;
     const restore = save ? { trip: save.trip, fuel: save.fuel } : keep;
     if (restore?.trip) this.trip.restore(restore.trip);
     if (restore) this.status.fuel = restore.fuel;
@@ -1497,7 +1544,7 @@ export class Game {
     const cam = this.chase.camera;
     this.audio.update(dt, {
       view: cam.matrixWorldInverse, body: this.visual.root.matrixWorld,
-      place: { tunnel, canyon: level.echo[this.roadIndex] * (1 - tunnel) },
+      place: { tunnel, canyon: level.echoAt(this.roadIndex) * (1 - tunnel) },
       cabin, window: this.windowAt, playing: this.music.playing || this.unit.web.inCabin,
       car: running ? this.sense.read(car, level.road, this.roadIndex, { tunnel, cabin, wet: env.preset.rain > 0.3 ? 0.4 : 1, shoulder: this.shoulder }) : null,
       ambience: running

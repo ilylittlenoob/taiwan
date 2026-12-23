@@ -5,7 +5,7 @@ import { buildTile, owned, type Chunk, type Mesh, type TileMeshes } from './tile
 
 /** 城市的網格在這裡算：主執行緒只負責上傳。 */
 export type CityRequest = { type: 'init'; base: string; home: [number, number] } | { type: 'tile'; i: number; j: number; part: 'base' | 'detail' };
-export type CityReply = { type: 'ready' } | { type: 'error'; message: string } | { type: 'tile'; i: number; j: number; part: 'base' | 'detail'; meshes: TileMeshes; chunks: Chunk[] };
+export type CityReply = { type: 'ready' } | { type: 'error'; message: string; tile?: { i: number; j: number; part: 'base' | 'detail' } } | { type: 'tile'; i: number; j: number; part: 'base' | 'detail'; meshes: TileMeshes; chunks: Chunk[] };
 
 let state: { base: string; city: City } | null = null;
 const cache = new Map<string, { data: CityTileData; edges: Edge[] }>();
@@ -46,6 +46,6 @@ self.onmessage = async (e: MessageEvent<CityRequest>) => {
     const { meshes, chunks } = buildTile(city, m.i, m.j, t.data, t.edges, m.part);
     post({ type: 'tile', i: m.i, j: m.j, part: m.part, meshes, chunks }, transfers(meshes, chunks));
   } catch (err) {
-    post({ type: 'error', message: String((err as Error)?.message ?? err) });
+    post({ type: 'error', message: String((err as Error)?.message ?? err), tile: m.type === 'tile' ? { i: m.i, j: m.j, part: m.part } : undefined });
   }
 };

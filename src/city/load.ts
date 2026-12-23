@@ -1,19 +1,33 @@
 import { City, type CityInfo, type CityRoads, type CityTileData } from './CityData';
 
 /** 城市資料的下載。主執行緒與 cityWorker 共用；base 是 public/levels/<城市>/ 的網址。 */
-async function get(url: string): Promise<Response> {
-  const r = await fetch(url);
-  if (!r.ok) throw new Error(`城市資料下載失敗（${r.status}）：${url.split('/').at(-1)}`);
-  return r;
+const TRIES = 4;
+/** 手機網路常會斷一下：逾時或失敗就重試，內容也要完整收到才算成功 */
+async function get<T>(url: string, read: (r: Response) => Promise<T>): Promise<T> {
+  for (let n = 1; ; n++) {
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), 20000);
+    try {
+      const r = await fetch(url, { signal: stop.signal });
+      if (!r.ok) throw new Error(`城市資料下載失敗（${r.status}）：${url.split('/').at(-1)}`);
+      return await read(r);
+    } catch (err) {
+      if (n >= TRIES) throw err;
+      await new Promise((done) => setTimeout(done, 400 * n));
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 }
-const u16 = async (url: string) => new Uint16Array(await (await get(url)).arrayBuffer());
+const json = <T>(url: string): Promise<T> => get(url, (r) => r.json() as Promise<T>);
+const u16 = (url: string): Promise<Uint16Array> => get(url, async (r) => new Uint16Array(await r.arrayBuffer()));
 
 export async function loadCity(base: string): Promise<City> {
-  const [info, roads, heights] = await Promise.all([get(`${base}city.json`).then((r) => r.json()) as Promise<CityInfo>, get(`${base}roads.json`).then((r) => r.json()) as Promise<CityRoads>, u16(`${base}heights.bin`)]);
+  const [info, roads, heights] = await Promise.all([json<CityInfo>(`${base}city.json`), json<CityRoads>(`${base}roads.json`), u16(`${base}heights.bin`)]);
   return new City(info, roads, heights);
 }
 
-export const loadTile = async (base: string, i: number, j: number): Promise<CityTileData> => (await get(`${base}t/${i}_${j}.json`)).json() as Promise<CityTileData>;
+export const loadTile = (base: string, i: number, j: number): Promise<CityTileData> => json(`${base}t/${i}_${j}.json`);
 
 /** 遠景：200 m 的大地形、100 m 的土地使用、鐵路 */
 export interface CityFar {
@@ -24,6 +38,6 @@ export interface CityFar {
   skyline: Int16Array;
 }
 export async function loadFar(base: string): Promise<CityFar> {
-  const [far, cover, rails, skyline] = await Promise.all([u16(`${base}far.bin`), get(`${base}cover.bin`).then(async (r) => new Uint8Array(await r.arrayBuffer())), get(`${base}rails.json`).then((r) => r.json()) as Promise<number[][]>, u16(`${base}skyline.bin`)]);
+  const [far, cover, rails, skyline] = await Promise.all([u16(`${base}far.bin`), get(`${base}cover.bin`, async (r) => new Uint8Array(await r.arrayBuffer())), json<number[][]>(`${base}rails.json`), u16(`${base}skyline.bin`)]);
   return { far, cover, rails, skyline: new Int16Array(skyline.buffer) };
 }

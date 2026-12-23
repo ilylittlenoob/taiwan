@@ -260,6 +260,8 @@ export class VehicleSim {
   /** world.step() 之前呼叫，施加這一步的力。 */
   step(input: DriveInput, dt: number): void {
     this.sync();
+    // 無效的數字一旦進到物理引擎，車子和鏡頭都救不回來
+    if (!Number.isFinite(this.gripScale)) this.gripScale = 1;
     this.handbrake = approach(this.handbrake, input.handbrake ? 1 : 0, dt * (input.handbrake ? 5 : 10));
     const axle = this.drivetrain(input, dt);
     this.steer(input.steer, dt);
@@ -272,6 +274,10 @@ export class VehicleSim {
     this.spinWheels(contacts, axle, dt);
     const parked = axle.accel < 0.02 && this.velocity.length() < 0.4;
     const forces = this.wheels.map((w, i) => this.tireForce(w, contacts[i], parked, dt));
+    for (const [i, f] of forces.entries()) if (!Number.isFinite(f.x + f.y + f.z + this.wheels[i].angularVelocity)) {
+      f.set(0, 0, 0);
+      this.wheels[i].angularVelocity = 0;
+    }
     const right = new Vector3().crossVectors(this.fwd, this.up);
     this.lateral = forces.reduce((s, f) => s + f.dot(right), 0) / this.car.mass;
     this.wheels.forEach((w, i) => {

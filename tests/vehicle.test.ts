@@ -93,6 +93,15 @@ describe('車輛物理', () => {
     expect(await stop(0.55)).toBeGreaterThan((await stop(1)) * 1.3);
   });
 
+  it('抓地倍率不是數字時，車子的位置與速度仍然有效', async () => {
+    const { car, run } = await rig();
+    run(1, { throttle: 1 });
+    car.gripScale = NaN;
+    run(1, { throttle: 1, steer: 0.3 });
+    expect([car.position.x, car.position.z, car.speed, car.rpm, ...car.wheels.map((w) => w.angularVelocity)].every(Number.isFinite)).toBe(true);
+    expect(car.speed).toBeGreaterThan(3);
+  });
+
   it('前後配重約 53:47', async () => {
     const { car, run } = await rig();
     run(3);

@@ -258,7 +258,7 @@ function station(): { parts: THREE.BufferGeometry[]; glass: THREE.BufferGeometry
   glass.push(tint(g, 0x6f8a96));
   // 樓板
   for (const y of [4.6, 9]) parts.push(boxAt(W * 1.55, 0.4, L * 1.5, 0, y, 0, 0xd9d8d3));
-  boxes.push([W * 1.7, 12, L * 1.35, 0, 6, 0], [W * 1.2, 12, L * 1.86, 0, 6, 0]);
+  boxes.push([W * 1.7, 12, L * 1.02, 0, 6, 0], [W * 1.55, 12, L * 1.3, 0, 6, 0], [W * 1.2, 12, L * 1.86, 0, 6, 0]);
   return { parts, glass, boxes };
 }
 

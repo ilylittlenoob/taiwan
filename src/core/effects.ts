@@ -113,7 +113,9 @@ export class ExposureFlare extends Effect {
           f += uTint * pow(abs(cos(ray * 4.0 + 0.4)), 60.0) * 0.02 / (length(q) * 6.0 + 0.12) * smoothstep(0.55, 0.0, length(q));
           col += f * k;
         }
-        outputColor = vec4(col * uExposure, inputColor.a);
+        // 只要有一個像素不是數字，光暈就會把它擴散成整片黑畫面
+        if (!(dot(col, vec3(1.0)) < 1e7)) col = vec3(0.0);
+        outputColor = vec4(max(col, 0.0) * uExposure, inputColor.a);
       }`,
       {
         blendFunction: BlendFunction.SRC,
