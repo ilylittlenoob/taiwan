@@ -27,6 +27,7 @@ export function glyph(device: DeviceKind, action: KeyAction & PadAction, s: Inpu
 }
 
 export function promptsHtml(device: DeviceKind, s: InputSettings, manual: boolean, awd = false): string {
+  if (device === 'touch') return ''; // 按鈕就在畫面上
   const steer = device === 'keyboard' ? keyGlyph(s.keys.steerLeft[0]) + keyGlyph(s.keys.steerRight[0]) : face('stick', 'L');
   const rows: [string, string][] = [
     [steer, '轉向'],
@@ -46,6 +47,7 @@ export function promptsHtml(device: DeviceKind, s: InputSettings, manual: boolea
 }
 
 export function menuPromptsHtml(device: DeviceKind, canBack: boolean): string {
+  if (device === 'touch') return canBack ? '<span class="menu-back" role="button">‹ 返回</span>' : '';
   const kb = device === 'keyboard';
   const rows: [string, string][] = [
     [kb ? keyGlyph('ArrowUp') + keyGlyph('ArrowDown') : pill('十字鍵'), '選擇'],

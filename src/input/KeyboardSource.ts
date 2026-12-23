@@ -1,6 +1,15 @@
 import { approach } from '../core/math';
 import { neutralInput, type DriveInput, type InputSettings, type KeyAction, type PressAction } from './bindings';
 
+/** 開關式的轉向（鍵盤、觸控按鈕）轉成平滑的方向盤。slide：甩尾時反打的方向與程度 */
+export function steerToward(steer: number, target: number, dt: number, slide: number, sens: number): number {
+  // 回正或反打要比打方向快，車子才跟手
+  const returning = target === 0 || target * steer < 0;
+  // 真人反打是用甩的，不會慢慢轉
+  const counter = target * slide > 0.3;
+  return approach(steer, target, dt * (counter ? (returning ? 16 : 7) : returning ? 6 : 2.8 * sens));
+}
+
 /** 鍵盤只有開與關，這裡把它轉成平滑的類比值。 */
 export class KeyboardSource {
   readonly drive: DriveInput = neutralInput();
@@ -60,11 +69,7 @@ export class KeyboardSource {
     d.clutch = approach(d.clutch, this.held('clutch') ? 1 : 0, dt * (this.held('clutch') ? 12 : 3.5));
 
     const target = (this.held('steerRight') ? 1 : 0) - (this.held('steerLeft') ? 1 : 0);
-    // 回正或反打要比打方向快，車子才跟手
-    const returning = target === 0 || target * d.steer < 0;
-    // 真人反打是用甩的，不會慢慢轉
-    const counter = target * this.slide > 0.3;
-    d.steer = approach(d.steer, target, dt * (counter ? (returning ? 16 : 7) : returning ? 6 : 2.8 * sens));
+    d.steer = steerToward(d.steer, target, dt, this.slide, sens);
     d.handbrake = this.held('handbrake');
   }
 

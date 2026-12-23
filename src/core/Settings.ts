@@ -1,5 +1,5 @@
 import { defaultSky, SPEEDS, WEATHER_KINDS, type SkySettings } from '../env/SkyControl';
-import { defaultInputSettings, restorePad, type InputSettings } from '../input/bindings';
+import { defaultInputSettings, restorePad, TOUCH_MODES, type InputSettings } from '../input/bindings';
 import { GROUPS, type GroupVolumes } from '../audio/groups';
 import { OUTPUT_MODES, type OutputMode } from '../audio/spatial';
 import { CARS, DEFAULT_CAR } from '../vehicle/cars';
@@ -110,6 +110,7 @@ export function mergeSettings(saved: unknown): GameSettings {
   if (typeof look.invertY === 'boolean') l.invertY = look.invertY;
   if (typeof look.apex === 'boolean') l.apex = look.apex;
   if (typeof i.vibration === 'boolean') out.input.vibration = i.vibration;
+  if ((TOUCH_MODES as readonly unknown[]).includes(i.touch)) out.input.touch = i.touch as InputSettings['touch'];
   const keys = (i.keys ?? {}) as Record<string, unknown>;
   for (const a of Object.keys(out.input.keys) as (keyof InputSettings['keys'])[]) {
     const v = keys[a];

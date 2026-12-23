@@ -4,7 +4,7 @@ import { airDensity, airFactor } from '../vehicle/Powertrain';
 import type { VehicleSim } from '../vehicle/VehicleSim';
 import type { InputManager } from '../input/InputManager';
 
-const DEVICE = { keyboard: '鍵盤', xbox: 'Xbox 搖桿', ps: 'PlayStation 搖桿' } as const;
+const DEVICE = { keyboard: '鍵盤', xbox: 'Xbox 搖桿', ps: 'PlayStation 搖桿', touch: '觸控' } as const;
 const AXES = ['左 X', '左 Y', '右 X', '右 Y'];
 const BUTTONS = [
   'A/✕', 'B/○', 'X/□', 'Y/△', 'LB/L1', 'RB/R1', 'LT/L2', 'RT/R2', 'View', 'Menu', 'L3', 'R3', '上', '下', '左', '右', 'Home',

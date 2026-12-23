@@ -49,9 +49,9 @@ export class GameAudio {
   private streams: [number, number, number][] = [];
   private muted = true;
 
-  /** 瀏覽器要求使用者先按過鍵盤或滑鼠才能出聲。 */
+  /** 瀏覽器要求使用者先按過鍵盤或滑鼠才能出聲；手指則是放開的那一刻才算。 */
   attach(target: Window): void {
-    for (const e of ['pointerdown', 'keydown']) target.addEventListener(e, () => this.unlock());
+    for (const e of ['pointerdown', 'pointerup', 'touchend', 'keydown']) target.addEventListener(e, () => this.unlock());
   }
 
   get ready(): boolean {
@@ -61,7 +61,7 @@ export class GameAudio {
   unlock(): void {
     try {
       if (!this.mix) this.build();
-      if (this.mix!.ctx.state === 'suspended') void this.mix!.ctx.resume().catch(() => {});
+      if (this.mix!.ctx.state !== 'running') void this.mix!.ctx.resume().catch(() => {});
     } catch (err) {
       console.warn('無法啟用聲音', err);
     }

@@ -1,7 +1,7 @@
 import { activeOption, CUSTOM, customOptions, QUALITY, QUALITY_ORDER, type CustomKey } from '../core/quality';
 import type { GameSettings } from '../core/Settings';
 import { clamp } from '../core/math';
-import { bindKey, bindPad, defaultKeys, defaultPad, type KeyAction, type PadAction } from '../input/bindings';
+import { TOUCH_MODES, bindKey, bindPad, defaultKeys, defaultPad, type KeyAction, type PadAction } from '../input/bindings';
 import type { InputManager } from '../input/InputManager';
 import { steerCurve, applyDeadzone } from '../input/GamepadSource';
 import { lookCurve } from '../vehicle/lookMath';
@@ -155,6 +155,14 @@ function settingsPage(a: GameActions): MenuPage {
       go('車輛', () => carPage(a), '變速箱、輔助、尾翼'),
       go('視角', () => lookPage(a), '右類比靈敏度、反轉、自動回正'),
       go('搖桿', () => padPage(a), '死區、靈敏度、震動、按鈕配置'),
+      {
+        label: '觸控按鈕',
+        hint: a.input.touch.override
+          ? `網址的 ?touch=${a.input.touch.override === 'on' ? 1 : 0} 優先於這裡的設定`
+          : '自動：觸控裝置才顯示，改用搖桿或鍵盤後淡出，手指碰螢幕就回來',
+        value: () => ({ auto: '自動', on: '永遠顯示', off: '隱藏' })[a.settings.input.touch],
+        change: (d) => { a.settings.input.touch = cycle(TOUCH_MODES, a.settings.input.touch, d); a.apply(); },
+      },
       go('鍵盤', () => keyboardPage(a)),
       go('聲音', () => soundPage(a), '輸出方式、各類聲音的音量'),
     ],

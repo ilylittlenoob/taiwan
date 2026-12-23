@@ -1,0 +1,144 @@
+/* 觸控按鈕與手機版面。html.touch：這台裝置要用觸控；#ui.touching：駕駛中而且按鈕看得到 */
+html { touch-action: pan-x pan-y; overscroll-behavior: none; -webkit-text-size-adjust: 100%; }
+body { overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }
+#view { touch-action: none; -webkit-touch-callout: none; }
+
+:root {
+  --sl: env(safe-area-inset-left, 0px);
+  --sr: env(safe-area-inset-right, 0px);
+  --st: env(safe-area-inset-top, 0px);
+  --sb: env(safe-area-inset-bottom, 0px);
+  --big: clamp(72px, 21vmin, 104px);
+}
+
+.touch-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  pointer-events: none;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  transition: opacity 0.4s;
+}
+/* 淡出後仍收得到手指：第一下就有作用，不用先碰一次叫出來 */
+.touch-layer.faded { opacity: 0; }
+
+.tc {
+  display: grid;
+  place-items: center;
+  min-width: 50px;
+  height: 46px;
+  padding: 0 6px;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+  background: rgb(14 20 22 / 0.55);
+  border: 1.5px solid rgb(255 255 255 / 0.45);
+  border-radius: 12px;
+  pointer-events: auto;
+  touch-action: none;
+  transition: transform 0.08s, background 0.08s;
+}
+.tc svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.tc.big { width: var(--big); height: var(--big); font-size: 18px; border-radius: 22px; }
+.tc.big svg { width: 56%; height: 56%; }
+.tc.gas { background: rgb(28 110 58 / 0.6); }
+.tc.brake { background: rgb(150 40 28 / 0.6); }
+.tc.on { color: #14191b; background: var(--amber); border-color: #fff; transform: scale(0.9); }
+
+.tc-left, .tc-right, .tc-top, .tc-row { display: flex; gap: 10px; }
+.tc-left { position: absolute; left: calc(14px + var(--sl)); bottom: calc(16px + var(--sb)); }
+.tc-right { position: absolute; right: calc(14px + var(--sr)); bottom: calc(16px + var(--sb)); flex-direction: column; align-items: flex-end; }
+.tc-top { position: absolute; top: calc(10px + var(--st)); right: calc(14px + var(--sr)); gap: 6px; }
+.tc.manual, .tc.clutch, .tc.awd { display: none; }
+.is-manual .tc.manual, .is-clutch .tc.clutch, .is-awd .tc.awd { display: grid; }
+
+/* 駕駛畫面讓出兩側下方給按鈕：小地圖到左上，轉速表縮小放在右上按鈕下面 */
+.touching .prompts { display: none; }
+.touching .hud-left, .touching .cockpit .hud-left { top: calc(10px + var(--st)); bottom: auto; left: calc(12px + var(--sl)); }
+.touching .cockpit .navmap { position: static; }
+.touching .navmap, .touching .navmap canvas { width: 160px; }
+.touching .navmap canvas { height: 100px; object-fit: cover; }
+.touching .navmap figcaption { grid-template-columns: 28px 1fr; column-gap: 6px; padding: 4px 8px; }
+.touching .navmap svg { width: 28px; height: 28px; }
+.touching .navmap strong { font-size: 17px; }
+.touching .navmap span { font-size: 13px; }
+.touching .navmap p { padding: 3px 8px; font-size: 12px; }
+.touching .dial, .touching .cockpit .dial { top: calc(64px + var(--st)); right: calc(14px + var(--sr)); bottom: auto; width: 116px; height: 116px; background: none; }
+.touching .cockpit .dial { height: 58px; background: rgb(10 14 16 / 0.62); border-radius: 8px; }
+.touching .readout, .touching .cockpit .readout { right: auto; bottom: 10px; left: 50%; column-gap: 3px; justify-content: center; transform: translateX(-42%); }
+.touching .readout .speed { font-size: 25px; }
+.touching .readout .gear { font-size: 17px; }
+.touching .readout small { font-size: 9px; }
+.touching .info, .touching .cockpit .info { top: calc(66px + var(--st)); right: calc(140px + var(--sr)); bottom: auto; max-width: calc(100vw - 340px); font-size: 12px; white-space: pre-wrap; }
+.touching ~ * .toast, .touching .toast { top: calc(64px + var(--st)); max-width: 60vw; }
+.touching .web-player.mini { top: calc(10px + var(--st)); left: calc(180px + var(--sl)); }
+
+/* 直拿：上排放不下小地圖，往下移一排 */
+@media (orientation: portrait) {
+  .touching .hud-left, .touching .cockpit .hud-left { top: calc(66px + var(--st)); }
+  .touching .info, .touching .cockpit .info { top: calc(188px + var(--st)); right: calc(14px + var(--sr)); max-width: 50vw; }
+  .touching .web-player.mini { top: calc(250px + var(--st)); left: calc(12px + var(--sl)); }
+}
+
+/* 選單：手指點選與滑動捲動 */
+.touch .menu {
+  padding-left: calc(20px + var(--sl));
+  padding-top: calc(16px + var(--st));
+  padding-bottom: calc(12px + var(--sb));
+  padding-right: 24px;
+}
+.touch .menu, .touch .menu ul { touch-action: pan-y; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.touch .menu header { margin-bottom: 12px; }
+.touch .menu li { min-height: 48px; }
+.touch .menu output { gap: 2px; }
+.touch .menu output b { display: grid; place-items: center; width: 44px; height: 44px; margin: -4px 0; font-size: 26px; background: rgb(255 255 255 / 0.12); border-radius: 8px; }
+.touch .menu li:not(.on) output b { opacity: 0.8; }
+.touch .menu li.on output b { background: rgb(0 0 0 / 0.14); }
+/* 返回鍵放到最上面，捲動時也碰得到 */
+.touch .menu footer { position: sticky; top: 0; z-index: 1; order: -1; flex: none; margin: 0 0 8px; padding: 0; }
+.touch .menu footer:empty { display: none; }
+.touch .menu footer .menu-back { min-width: 88px; min-height: 44px; padding: 0 16px; font-size: 16px; font-weight: 700; background: #2c383d; border-radius: 10px; }
+.touch .menu.compact { inset: auto auto calc(10px + var(--sb)) calc(10px + var(--sl)); max-height: calc(100dvh - 20px); padding: 12px; }
+
+/* 橫拿手機高度很小：整頁一起捲動，選項排在圖表與說明前面 */
+@media (max-height: 520px) {
+  .touch .menu { overflow-y: auto; }
+  .touch .menu > * { flex: none; }
+  .touch .menu ul { overflow: visible; }
+  .touch .menu .menu-body, .touch .menu .menu-live { order: 1; margin-top: 12px; }
+  .touch .menu h1 { font-size: 34px; }
+  .touch .menu h2 { font-size: 24px; }
+  .touch .menu.hero li { min-height: 44px; font-size: 18px; }
+  .touch .menu-hint { min-height: 1.5em; margin-top: 8px; font-size: 13px; }
+}
+
+/* 車機：避開瀏海；字小於 16px 時 iOS 點輸入框會自動放大頁面 */
+.touch .unit { padding: calc(6px + var(--st)) calc(6px + var(--sr)) calc(6px + var(--sb)) calc(6px + var(--sl)); }
+.touch .unit input[type='text'] { font-size: 16px; }
+.touch .unit-pages > div, .touch .unit-list ol, .touch .unit-find ol { touch-action: pan-y; }
+@media (max-height: 520px) {
+  .touch .unit-face { grid-template: 46px minmax(0, 1fr) / 84px minmax(0, 1fr); border-width: 4px; }
+  .touch .unit-rail button { min-height: 0; font-size: 12px; }
+  .touch .unit-rail svg { width: 22px; height: 22px; }
+  .touch .unit-find { top: 8px; right: 8px; bottom: 8px; width: 290px; }
+  .touch .unit-card { top: 8px; left: 8px; max-width: calc(100% - 320px); padding: 8px 12px; }
+  .touch .unit-card svg { width: 36px; height: 36px; }
+  .touch .unit-zoom { right: auto; bottom: 8px; left: 8px; display: flex; }
+  .touch .unit-slot { min-width: 0; min-height: 200px; }
+}
+.touching .fps { right: auto; left: 50%; }
+/* 音樂頁：直拿上下排，橫拿左右排，封面縮小 */
+.touch .unit-music { grid-auto-rows: max-content; }
+.touch .unit-pages > div { padding: 6px 12px 12px; }
+.touch .unit-pages > .unit-nav { padding: 0; }
+@media (max-height: 520px) {
+  .touch .unit-music { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-auto-rows: minmax(0, 1fr); gap: 14px; overflow: hidden; }
+  .touch .unit-music .unit-now, .touch .unit-music .unit-list ol { overflow-y: auto; }
+  .touch .unit-cover { flex: none; width: 72px; min-height: 0; }
+  .touch .unit-keys { gap: 4px; }
+  .touch .unit-keys button { padding: 0 4px; font-size: 13px; }
+}

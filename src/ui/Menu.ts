@@ -46,6 +46,7 @@ export class Menu {
     this.el.hidden = true;
     root.append(this.el);
     this.el.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'touch') return; // 手指滑動是在捲動
       const i = this.indexOf(e.target);
       if (i !== null && i !== this.top.index) this.select(i);
     });
@@ -125,7 +126,7 @@ export class Menu {
   private adjust(dir: 1 | -1): void {
     const page = this.page;
     page!.items[this.top.index].change!(dir);
-    if (this.page === page) this.render(); // 其他項目的值可能跟著變
+    if (this.page === page) this.render(true); // 其他項目的值可能跟著變
   }
 
   private indexOf(target: EventTarget | null): number | null {
@@ -141,7 +142,9 @@ export class Menu {
     if (hint) hint.textContent = this.page!.items[i]?.hint ?? '';
   }
 
-  private render(): void {
+  /** keep：同一頁重畫，保留捲動位置 */
+  private render(keep = false): void {
+    const scroll = keep ? [this.el.scrollTop, this.el.querySelector('ul')?.scrollTop ?? 0] : [0, 0];
     const page = (this.page = this.top.build());
     this.el.hidden = false;
     this.el.classList.toggle('hero', !!page.hero);
@@ -161,6 +164,8 @@ export class Menu {
       <p class="menu-hint"></p>
       <footer></footer>`;
     this.renderPrompts();
+    this.el.scrollTop = scroll[0];
+    this.el.querySelector('ul')!.scrollTop = scroll[1];
     this.select(Math.min(this.top.index, Math.max(0, page.items.length - 1)));
   }
 

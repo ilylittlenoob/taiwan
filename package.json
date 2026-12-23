@@ -16,6 +16,7 @@
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",
     "detect-gpu": "^5.0.70",
+    "eruda": "^3.4.3",
     "n8ao": "^2.1.2",
     "postprocessing": "^6.39.6",
     "three": "^0.187.0"

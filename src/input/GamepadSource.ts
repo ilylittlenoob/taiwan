@@ -34,6 +34,16 @@ export function padKind(id: string): 'xbox' | 'ps' {
 export class GamepadSource {
   readonly drive: DriveInput = neutralInput();
   active = false;
+  /**
+   * 觸控裝置上：要看到按鈕或類比「有變化」才採用這支搖桿。
+   * 有些手機會回報不存在的搖桿，軸卡在固定值，直接採用會一直打方向盤。
+   */
+  guarded = false;
+  /** 有真的操作過 */
+  awake = false;
+  /** 這一幀和上次碰螢幕時相比有明顯變化 */
+  stirred = false;
+  private rest = new Map<number, number[]>();
   /** 目前使用的手把；每幀重新讀取，因為 Chrome 回傳的是快照 */
   pad: Gamepad | null = null;
   onConnect?: (pad: Gamepad) => void;
@@ -61,6 +71,7 @@ export class GamepadSource {
     target.addEventListener('gamepaddisconnected', (e) => {
       const inUse = e.gamepad.index === this.index;
       this.prevButtons.delete(e.gamepad.index);
+      this.rest.delete(e.gamepad.index);
       if (inUse) this.release();
       this.onDisconnect?.(e.gamepad, inUse);
     });
@@ -68,7 +79,7 @@ export class GamepadSource {
 
   update(dt = 1 / 60): void {
     this.pressed.clear();
-    this.active = false;
+    this.active = this.stirred = false;
 
     const pads = this.getPads().filter((p): p is Gamepad => !!p && p.connected);
     for (const p of pads) {
@@ -81,7 +92,11 @@ export class GamepadSource {
         now.some(Boolean) ||
         p.buttons.some((b) => buttonValue(b) > 0.15) ||
         p.axes.slice(0, 4).some((a) => Math.abs(a) > 0.35);
-      if (used) {
+      const values = [...p.axes, ...p.buttons.map(buttonValue)];
+      const rest = this.rest.get(p.index);
+      if (!rest) this.rest.set(p.index, values);
+      else if (values.some((v, i) => Math.abs(v - (rest[i] ?? 0)) > 0.3)) this.stirred = this.awake = true;
+      if (used && this.live) {
         this.index = p.index; // 多支手把時，以正在操作的為準
         this.active = true;
       }
@@ -94,6 +109,7 @@ export class GamepadSource {
       return;
     }
     this.index = this.pad.index;
+    if (!this.live) return void Object.assign(this.drive, neutralInput());
 
     const { pad: bind, deadzone, steerSensitivity } = this.settings;
     const b = this.pad.buttons;
@@ -103,6 +119,21 @@ export class GamepadSource {
     this.drive.steer = steerCurve(applyDeadzone(this.pad.axes[STEER_AXIS] ?? 0, deadzone), steerSensitivity);
     this.drive.handbrake = buttonValue(b[bind.handbrake]) > 0.5;
     this.updateHold(dt);
+  }
+
+  /** 可以採用這支搖桿的輸入 */
+  get live(): boolean {
+    return !this.guarded || this.awake;
+  }
+
+  /** 類比軸；還不能採用時是空的 */
+  get axes(): readonly number[] {
+    return this.live ? (this.pad?.axes ?? []) : [];
+  }
+
+  /** 手指碰了螢幕：以現在的位置當靜止位置，之後有變化才算操作搖桿 */
+  settle(): void {
+    this.rest.clear();
   }
 
   /** 「回到路上」沒有自己的按鈕時：短按車機鍵開車機，長按回到路上 */
@@ -122,7 +153,7 @@ export class GamepadSource {
   }
 
   held(action: PadAction): boolean {
-    return buttonValue(this.pad?.buttons[this.settings.pad[action]]) > 0.5;
+    return this.live && buttonValue(this.pad?.buttons[this.settings.pad[action]]) > 0.5;
   }
 
   wasPressed(action: PressAction): boolean {
@@ -144,7 +175,7 @@ export class GamepadSource {
   /** 選單方向：十字鍵或左類比 */
   menuAxis(axis: number, negative: number, positive: number): -1 | 0 | 1 {
     const b = this.pad?.buttons;
-    if (!b) return 0;
+    if (!b || !this.live) return 0;
     const v = this.pad?.axes[axis] ?? 0;
     if (buttonValue(b[negative]) > 0.5 || v < -0.6) return -1;
     if (buttonValue(b[positive]) > 0.5 || v > 0.6) return 1;

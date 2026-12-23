@@ -12,6 +12,7 @@ import {
 import { applyDeadzone, GamepadSource, padKind } from './GamepadSource';
 import { Haptics } from './Haptics';
 import { KeyboardSource } from './KeyboardSource';
+import { isTouchDevice, touchOverride, TouchSource } from './TouchSource';
 import { lookCurve } from '../vehicle/lookMath';
 
 const REPEAT_DELAY = 0.38;
@@ -51,6 +52,7 @@ export class InputManager {
   device: DeviceKind = 'keyboard';
   readonly keyboard: KeyboardSource;
   readonly gamepad: GamepadSource;
+  readonly touch: TouchSource;
   readonly haptics: Haptics;
 
   /** 照片模式：WASD 與類比搖桿改為移動鏡頭，選單只用方向鍵與十字鍵 */
@@ -60,6 +62,9 @@ export class InputManager {
   /** 駕駛時的視角操作：右類比，或按住滑鼠右鍵拖曳 */
   readonly view: LookInput = { x: 0, y: 0, by: null, back: false };
   private dragging = false;
+  /** 在畫面空白處滑動、用來轉視角的那根手指 */
+  private finger: { id: number; x: number; y: number } | null = null;
+  private touched = false;
 
   private mouse = { x: 0, y: 0 };
   private held = { x: 0, y: 0 };
@@ -74,20 +79,40 @@ export class InputManager {
   ) {
     this.keyboard = new KeyboardSource(settings);
     this.gamepad = new GamepadSource(settings, getPads);
+    this.touch = new TouchSource(settings);
     this.haptics = new Haptics(settings, () => this.gamepad.pad);
   }
 
   attach(target: Window): void {
     this.keyboard.attach(target);
     this.gamepad.attach(target);
+    this.touch.present = this.gamepad.guarded = isTouchDevice();
+    this.touch.override = touchOverride(target.location?.search ?? '');
+    if (this.touch.enabled) this.device = 'touch';
     target.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'touch') {
+        // 觸控的 movementX 各家瀏覽器不一致，自己算
+        const f = this.finger;
+        if (f?.id !== e.pointerId) return;
+        this.mouse.x += e.clientX - f.x;
+        this.mouse.y += e.clientY - f.y;
+        [f.x, f.y] = [e.clientX, e.clientY];
+        return;
+      }
       this.dragging = !this.freeCamera && (e.buttons & 2) > 0;
       if (!this.dragging && !(this.freeCamera && e.buttons & 1)) return;
       this.mouse.x += e.movementX;
       this.mouse.y += e.movementY;
     });
     const drop = () => (this.dragging = false);
-    target.addEventListener('pointerdown', (e) => (this.dragging = !this.freeCamera && e.button === 2));
+    target.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'touch') return void (this.dragging = !this.freeCamera && e.button === 2);
+      this.onTouch();
+      if ((e.target as Element | null)?.id === 'view') this.finger = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    });
+    const lift = (e: PointerEvent) => this.finger?.id === e.pointerId && (this.finger = null);
+    target.addEventListener('pointerup', lift);
+    target.addEventListener('pointercancel', lift);
     target.addEventListener('pointerup', (e) => e.button === 2 && drop());
     target.addEventListener('pointercancel', drop);
     target.addEventListener('blur', drop);
@@ -97,22 +122,38 @@ export class InputManager {
     });
   }
 
+  /** 手指碰到螢幕任何地方：觸控按鈕立刻回來 */
+  onTouch(): void {
+    this.touch.present = this.gamepad.guarded = true;
+    this.touch.faded = false;
+    this.touched = true;
+    this.gamepad.settle();
+  }
+
   /** 每個畫面幀呼叫一次，要在讀取任何輸入之前。 */
   update(dt: number): void {
     this.keyboard.update(dt);
     this.gamepad.update(dt);
 
-    if (this.gamepad.active && this.gamepad.pad) this.device = padKind(this.gamepad.pad.id);
-    else if (this.keyboard.active || !this.gamepad.pad) this.device = 'keyboard';
+    this.touch.update(dt, this.keyboard.slide);
+    // 只有真的操作了搖桿或鍵盤才淡出觸控按鈕，偵測到搖桿不算
+    if (this.gamepad.stirred || this.keyboard.active) this.touch.faded = true;
 
-    // 兩種裝置隨時都能用，取操作幅度較大的一方
+    if (this.touched) this.device = 'touch';
+    else if (this.gamepad.active && this.gamepad.pad && !(this.device === 'touch' && !this.gamepad.stirred)) this.device = padKind(this.gamepad.pad.id);
+    else if (this.keyboard.active) this.device = 'keyboard';
+    else if (!this.gamepad.pad && this.device !== 'touch') this.device = this.touch.enabled && !this.touch.faded ? 'touch' : 'keyboard';
+    this.touched = false;
+
+    // 各種裝置隨時都能用，取操作幅度較大的一方
     const k = this.keyboard.drive;
     const g = this.gamepad.drive;
-    this.drive.throttle = Math.max(k.throttle, g.throttle);
-    this.drive.brake = Math.max(k.brake, g.brake);
-    this.drive.clutch = Math.max(k.clutch, g.clutch);
-    this.drive.steer = Math.abs(k.steer) > Math.abs(g.steer) ? k.steer : g.steer;
-    this.drive.handbrake = k.handbrake || g.handbrake;
+    const t = this.touch.drive;
+    this.drive.throttle = Math.max(k.throttle, g.throttle, t.throttle);
+    this.drive.brake = Math.max(k.brake, g.brake, t.brake);
+    this.drive.clutch = Math.max(k.clutch, g.clutch, t.clutch);
+    this.drive.steer = [k.steer, t.steer].reduce((a, b) => (Math.abs(b) > Math.abs(a) ? b : a), g.steer);
+    this.drive.handbrake = k.handbrake || g.handbrake || t.handbrake;
     if (this.suppressHandbrake) {
       if (this.drive.handbrake) this.drive.handbrake = false;
       else this.suppressHandbrake = false;
@@ -126,7 +167,7 @@ export class InputManager {
   }
 
   wasPressed(action: PressAction): boolean {
-    return !this.swallowed && (this.keyboard.wasPressed(action) || this.gamepad.wasPressed(action));
+    return !this.swallowed && (this.keyboard.wasPressed(action) || this.gamepad.wasPressed(action) || this.touch.wasPressed(action));
   }
 
   /** 離開選單時呼叫：確認鍵同時是手煞車，放開之前先忽略。 */
@@ -149,7 +190,7 @@ export class InputManager {
     if (!this.freeCamera) return;
     const kb = this.keyboard;
     const pad = this.gamepad.pad;
-    const stick = (i: number) => applyDeadzone(pad?.axes[i] ?? 0, Math.max(0.1, this.settings.deadzone));
+    const stick = (i: number) => applyDeadzone(this.gamepad.axes[i] ?? 0, Math.max(0.1, this.settings.deadzone));
     const pull = (i: number) => pad?.buttons[i]?.value ?? 0;
     l.x = kb.axis(['KeyA'], ['KeyD']) || stick(0);
     l.z = kb.axis(['KeyS'], ['KeyW']) || -stick(1);
@@ -174,12 +215,12 @@ export class InputManager {
     if (this.freeCamera) return;
     v.back = this.keyboard.held('lookBack') || this.gamepad.held('lookBack');
     const { deadzone, invertY } = this.settings.look;
-    const axes = this.gamepad.pad?.axes;
-    const stick = lookCurve(axes?.[2] ?? 0, -(axes?.[3] ?? 0), deadzone);
+    const { axes } = this.gamepad;
+    const stick = lookCurve(axes[2] ?? 0, -(axes[3] ?? 0), deadzone);
     if (stick.x || stick.y) {
       Object.assign(v, stick, { by: 'stick' });
       this.mouse.x = this.mouse.y = 0;
-    } else if (this.dragging) {
+    } else if (this.dragging || this.finger) {
       // 拖得太快時，超過上限的部分留到下一幀，位移不會不見
       const take = (axis: 'x' | 'y') => {
         const full = DRAG_FULL * Math.max(dt, 0.001);

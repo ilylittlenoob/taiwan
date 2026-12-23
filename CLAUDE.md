@@ -67,7 +67,8 @@
 | 天氣與時間：十種天氣、Open-Meteo 即時同步（十四個固定觀測點）、台灣現在時間、自訂時刻、時間流速到 600 倍；真實的太陽、月亮（月相）、星空；路面逐漸濕、乾、積雪；雷雨 | 完成，待試玩 |
 | 玩法：限時、撞擊扣分、過彎加分；對向來車、機車、落石 | 未開始 |
 | 北宜九彎十八拐、阿里山、太魯閣、清水斷崖 | 未開始（光影設定在 presets.ts 的 PLANNED） |
-| 手機觸控、傾斜轉向、低階手機調校 | 延後 |
+| 手機觸控：轉向、油門、煞車、手煞車與功能按鈕（多指、滑動切換），選單與車機的手機版面，`?touch=1/0`、`?eruda=1` | 完成，待真機試玩 |
+| 傾斜轉向、低階手機調校 | 延後 |
 | WebGPU 版（全部 shader 要改寫成 TSL，含 GTAO、TAA） | 延後 |
 
 ## 架構
@@ -89,7 +90,7 @@ src/
     PassTimers.ts      GPU 計時；群組設 userData.timer 就會列成場景細項
     cheapen.ts         低畫質改用 Lambert 材質
     Settings.ts        設定存取（localStorage）
-  input/               InputManager 是唯一的輸入出口；bindings.ts 定義動作與預設按鍵
+  input/               InputManager 是唯一的輸入出口（KeyboardSource、GamepadSource、TouchSource）；bindings.ts 定義動作與預設按鍵
   audio/               GameAudio.ts 是唯一入口；Mixer.ts 定位、群組、殘響與聲源上限；spatial.ts 純計算
     CarAudio.ts CarSense.ts Ambience.ts CabinSpeakers.ts engineWave.ts  車輛、碰撞與路面、環境、車內喇叭、引擎波形
   media/               MusicPlayer.ts、Queue.ts、library.ts（選檔與記住資料夾）、tags.ts（標籤解析）、WebPlayer.ts（網址播放）、webUrl.ts（判斷網址種類）、youtube.ts
@@ -149,6 +150,7 @@ tests/
 - **DTM 保留路堤、不含橋面**：從路堤下穿過的路，`build-city.py` 用兩側地面的高度（箱涵）；橋頭凹陷會填平。改這些規則後要重跑 `bake-city.mjs` 與新竹掃描（靜態＋六條自動駕駛）。
 - **座標**：公尺、Y 向上。車頭朝本地 +Z，所以本地右方是 **-X**。`steer > 0` 是右轉；道路曲率 `k > 0` 是右彎；橫向偏移 `offset > 0` 是道路右側。台灣靠右行駛。
 - **輸入**：遊戲邏輯只能讀 `InputManager`，不可直接碰鍵盤事件或 `navigator.getGamepads()`。`throttle`/`brake` 0~1、`steer` -1~1。
+- **觸控**：狀態在 `input/TouchSource.ts`，按鈕圖層在 `ui/TouchControls.ts`、版面在 `ui/touch.css`（`html.touch` 是觸控裝置，`#ui.touching` 是駕駛中且按鈕看得到）。偵測到搖桿不可隱藏按鈕，要有真的輸入（`GamepadSource.stirred`）才淡出；觸控裝置上沒動過的搖桿一律不採用（假搖桿的軸會卡住），讀類比軸用 `gamepad.axes`。手機的聲音要在 `pointerup` 才能解鎖。`touchReport()` 印出診斷。
 - **扳機**：一律讀 `button.value`。Chrome 在扳機剛壓下時 `pressed` 就是 true，用它會失去半油門。
 - **物理**：`VehicleSim`、`RoadPath`、`RoadCollision`、`TerrainField`、`roadside` 不可依賴 DOM 或 WebGL，測試要能在 Node 執行。
 - **物理步長**固定 1/120 秒。所有力先由同一時刻的狀態算完，再一起施加。

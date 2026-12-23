@@ -36,7 +36,7 @@ export function photoPage(p: PhotoState, a: PhotoActions): MenuPage {
   return {
     title: '照片模式',
     compact: true,
-    body: '<p>移動：WASD／左類比　升降：Q E／扳機<br>轉動：滑鼠拖曳／右類比　加速：Shift</p>',
+    body: '<p>移動：WASD／左類比　升降：Q E／扳機<br>轉動：滑鼠拖曳／右類比　加速：Shift<br>觸控：在畫面上滑動轉動鏡頭</p>',
     leave: a.leave,
     items: [
       { label: '拍照', hint: '存成 PNG 圖檔，不含介面', confirm: a.shoot },
@@ -47,7 +47,7 @@ export function photoPage(p: PhotoState, a: PhotoActions): MenuPage {
       slider('曝光', () => p.exposure, (v) => (p.exposure = v), 0.25, -4, 4, (v) => `${v > 0 ? '+' : ''}${v.toFixed(2)} EV`),
       { label: '濾鏡', value: () => FILTERS[p.filter].name, change: (d) => { p.filter = (p.filter + d + FILTERS.length) % FILTERS.length; p.grade = FILTERS[p.filter].grade; } },
       slider('暗角', () => p.vignette, (v) => (p.vignette = v), 0.1, 0, 1, (v) => v.toFixed(1)),
-      { label: '隱藏介面', hint: '按任意鍵或滑鼠右鍵恢復', confirm: a.hide },
+      { label: '隱藏介面', hint: '按任意鍵、滑鼠右鍵，或用手指碰一下畫面恢復', confirm: a.hide },
     ],
   };
 }

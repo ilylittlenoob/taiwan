@@ -21,6 +21,7 @@ import { Traffic } from '../traffic/Traffic';
 import { CityTraffic } from '../city/CityTraffic';
 import { citySetup } from '../city/landmarks';
 import { garagePage } from '../ui/garage';
+import { TouchControls } from '../ui/TouchControls';
 import type { MenuItem, MenuPage } from '../ui/Menu';
 import { TANK } from '../vehicle/CarStatus';
 import type { Lot } from '../levels/types';
@@ -91,6 +92,7 @@ export class Game {
   readonly audio = new GameAudio();
   readonly renderer: Renderer;
   readonly menu: Menu;
+  private readonly touch: TouchControls;
   session: Session | null = null;
   state: 'loading' | 'title' | 'driving' | 'paused' | 'unit' = 'loading';
 
@@ -233,6 +235,7 @@ export class Game {
     };
 
     this.input.attach(window);
+    this.touch = new TouchControls(this.input, ui);
     this.audio.attach(window);
     this.audio.onReady = () => this.music.connect(this.audio.mix!.ctx, this.audio.cabin!.input);
     // 電腦裡的影片也走車內音響
@@ -293,7 +296,7 @@ export class Game {
       this.unit.restart();
       this.weather.start();
       this.hud.toast(this.music.pending ? '上次的音樂資料夾需要重新授權，請打開車機（M）' : `${entry.name}　${mode.name}`);
-      if (!this.audio.ready && this.input.device !== 'keyboard') this.hud.toast('瀏覽器尚未允許聲音，請按一下鍵盤或滑鼠');
+      if (!this.audio.ready && (this.input.device === 'xbox' || this.input.device === 'ps')) this.hud.toast('瀏覽器尚未允許聲音，請按一下鍵盤或滑鼠');
     } catch (err) {
       console.error(err);
       this.loading.hidden = true;
@@ -434,9 +437,10 @@ export class Game {
     this.input.freeCamera = true;
     this.unit.concealed = true;
     this.renderer.setPhoto(p);
+    const wake = ['keydown', 'contextmenu', 'touchstart'] as const;
     const reveal = () => {
       ui.classList.remove('bare');
-      for (const e of ['keydown', 'contextmenu'] as const) window.removeEventListener(e, reveal, true);
+      for (const e of wake) window.removeEventListener(e, reveal, true);
     };
     this.menu.push(() =>
       photoPage(p, {
@@ -444,7 +448,7 @@ export class Game {
         hide: () => {
           ui.classList.add('bare');
           // 等這次按鍵放開後才開始等下一個按鍵
-          setTimeout(() => { for (const e of ['keydown', 'contextmenu'] as const) window.addEventListener(e, reveal, true); }, 250);
+          setTimeout(() => { for (const e of wake) window.addEventListener(e, reveal, true); }, 250);
         },
         leave: () => {
           reveal();
@@ -1018,6 +1022,7 @@ export class Game {
       device: this.input.device, input: this.settings.input, manual: this.settings.transmission === 'manual',
       altitude, place: this.timerText(at) + km, hour: env.hour, lights: this.lights, song: this.unit.nowPlaying, cockpit: this.chase.cockpit,
     });
+    this.touch.update({ driving: running, manual: this.settings.transmission === 'manual', clutch: this.settings.clutch === 'manual', awd: !!car.car.drive.awd });
     this.scan.update(cam, innerWidth, innerHeight);
     this.debug.update(dt, this.input, this.renderer, car, this.quality.label + (Object.keys(this.settings.graphics).length ? '（自訂）' : ''));
     this.renderer.timing = this.debug.visible;

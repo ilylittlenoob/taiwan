@@ -4,10 +4,13 @@ import { Game } from './core/Game';
 import { hasSavedSettings } from './core/Settings';
 import './ui/styles.css';
 import './ui/headunit/headunit.css';
+import './ui/touch.css';
 
 const ui = document.querySelector<HTMLElement>('#ui')!;
 
 try {
+  // 手機沒有開發者工具：?eruda=1 在畫面上開一個主控台
+  if (new URLSearchParams(location.search).get('eruda') === '1') (await import('eruda')).default.init();
   await RAPIER.init();
   const first = !hasSavedSettings();
   const picked = first ? await detectQuality() : null;

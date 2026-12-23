@@ -1,4 +1,4 @@
-export type DeviceKind = 'keyboard' | 'xbox' | 'ps';
+export type DeviceKind = 'keyboard' | 'xbox' | 'ps' | 'touch';
 
 /** 按一下觸發一次的動作。 */
 export type PressAction = 'camera' | 'pause' | 'reset' | 'shiftUp' | 'shiftDown' | 'lights' | 'diff' | 'window' | 'unit' | 'volumeUp' | 'volumeDown' | 'trackNext' | 'trackPrev';
@@ -94,12 +94,17 @@ export interface LookSettings {
   apex: boolean;
 }
 
+export const TOUCH_MODES = ['auto', 'on', 'off'] as const;
+export type TouchMode = (typeof TOUCH_MODES)[number];
+
 export interface InputSettings {
   look: LookSettings;
   deadzone: number;
   /** 0.5~1.5；越高，小角度反應越大。打到底永遠是 1。 */
   steerSensitivity: number;
   vibration: boolean;
+  /** 觸控按鈕：自動（觸控裝置才有）、永遠顯示、隱藏 */
+  touch: TouchMode;
   keys: KeyBindings;
   pad: PadBindings;
 }
@@ -109,6 +114,7 @@ export const defaultInputSettings = (): InputSettings => ({
   deadzone: 0.12,
   steerSensitivity: 1,
   vibration: true,
+  touch: 'auto',
   keys: defaultKeys(),
   pad: defaultPad(),
 });
