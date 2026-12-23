@@ -236,6 +236,12 @@ const road = {
   chunk: { size: CHUNK, cell: NEAR_CELL, n: N, keys: [...allChunks].sort() },
   far: farMeta,
 };
+// 18.4K 的髮夾彎 OSM 畫得太急（半徑 6.6 m），內側路面會摺疊、把車子彈起來：彎頂往外推最多 2.6 m
+const HAIRPIN = [[-487.4, -3246.98], [-479.99, -3248.93], [-472.45, -3251.71], [-463.93, -3253.04], [-456.8, -3250.34], [-453.5, -3245.08], [-453.87, -3239.22], [-458.36, -3233.87], [-466.13, -3231.47], [-474.25, -3231.7], [-481.99, -3231.36], [-489.78, -3229.72]];
+const off = (p) => Math.hypot(p[0] - HAIRPIN[0][0], p[2] - HAIRPIN[0][1]);
+const first = road.points.reduce((k, p, i) => (off(p) < off(road.points[k]) ? i : k), 0);
+if (off(road.points[first]) > 3) throw new Error('找不到 18.4K 的髮夾彎');
+HAIRPIN.forEach(([x, z], i) => ([road.points[first + i][0], road.points[first + i][2]] = [x, z]));
 fs.writeFileSync(path.join(out, 'road.json'), JSON.stringify(road));
 console.log(`已輸出 ${out}/road.json（${road.points.length} 點、${(fs.statSync(path.join(out, 'road.json')).size / 1024).toFixed(0)} KB）`);
 for (const k of CHECKPOINTS) console.log(`  ${road.places[k].name}：${road.places[k].km}K，海拔 ${road.places[k].elevation} m，s = ${road.places[k].s}`);
