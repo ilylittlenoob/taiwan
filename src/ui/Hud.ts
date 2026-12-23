@@ -59,7 +59,7 @@ export class Hud {
   constructor(root: HTMLElement) {
     this.el.className = 'hud';
     this.el.innerHTML = `
-      <ul class="prompts"></ul>
+      <div class="hud-left"><ul class="prompts"></ul></div>
       <p class="info"></p>
       <div class="dial"><div class="gauge"></div>
         <div class="readout"><strong class="gear">1</strong><small class="mode">AT</small><span class="speed">0</span><small>km/h</small></div>
@@ -73,6 +73,11 @@ export class Hud {
     this.parts = { speed: $('.speed'), gear: $('.gear'), mode: $('.mode'), info: $('.info'), prompts: $('.prompts'), dial: $('.dial'), toast };
     this.setCar(carById(DEFAULT_CAR));
     this.visible = false;
+  }
+
+  /** 左下角，小地圖放在這裡 */
+  get corner(): HTMLElement {
+    return this.el.querySelector<HTMLElement>('.hud-left')!;
   }
 
   /** 換車時重畫轉速表 */

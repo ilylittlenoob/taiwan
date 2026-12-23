@@ -1,4 +1,5 @@
 import type { StreetPaths } from '../../city/navMap';
+import type { Guidance } from '../nav';
 import type { RoadPath } from '../../levels/RoadPath';
 import type { CarSpec } from '../../vehicle/cars';
 import type { CarStatus } from '../../vehicle/CarStatus';
@@ -24,6 +25,10 @@ export interface UnitFrame {
   streets?: StreetPaths;
   /** 沿途地點與里程（公尺） */
   stops: { name: string; s: number }[];
+  /** 導航指引；沒有在導航時為 null */
+  guide: Guidance | null;
+  /** 目的地的位置，在地圖上畫圖釘 */
+  goal: [number, number] | null;
   spec: CarSpec;
   sim: VehicleSim;
   status: CarStatus;

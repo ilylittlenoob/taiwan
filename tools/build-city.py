@@ -610,6 +610,8 @@ for r in rows('place'):
         marks.setdefault((i, j), []).append([k, round((p.x - X0 - i * TILE) * 10), round((p.y - Z0 - j * TILE) * 10)])
 
 # ── 輸出 ──
+# 門牌與地點索引由 tools/build-address.py 產生，留著不刪
+keep = {f: open(f'{OUT}/{f}', 'rb').read() for f in ('address.txt', 'places.txt') if os.path.exists(f'{OUT}/{f}')}
 shutil.rmtree(OUT, ignore_errors=True)
 os.makedirs(f'{OUT}/t')
 np.round(np.array(skyline)).astype('<i2').tofile(f'{OUT}/skyline.bin')

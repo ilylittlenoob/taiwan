@@ -14,6 +14,7 @@ import { COUNTER_LEVELS, ESC_MODES, type CounterLevel, type EscMode } from '../v
 import { GROUPS, type Group } from '../audio/groups';
 import { OUTPUT_MODES, type OutputMode } from '../audio/spatial';
 import { garagePage } from './garage';
+import { skyItems } from './sky';
 import { keyGlyph, padGlyph } from './glyphs';
 import type { Menu, MenuItem, MenuPage } from './Menu';
 
@@ -131,6 +132,7 @@ export function pausePage(a: GameActions): MenuPage {
     items: [
       { label: '繼續', confirm: a.resume },
       ...a.pauseExtra(),
+      { label: '天氣與時間', hint: '即時天氣、晴雨雪、日夜與縮時', confirm: () => a.menu.push(() => skyPage(a)) },
       { label: '回到路上', hint: '放回目前位置的車道上', confirm: a.backToRoad },
       { label: '照片模式', hint: '自由移動鏡頭，調整景深、曝光與濾鏡', confirm: a.photo },
       { label: '從頭開始', confirm: a.restart },
@@ -140,12 +142,15 @@ export function pausePage(a: GameActions): MenuPage {
   };
 }
 
+const skyPage = (a: GameActions): MenuPage => ({ title: '天氣與時間', items: skyItems(() => a.settings.sky, a.apply) });
+
 function settingsPage(a: GameActions): MenuPage {
   const go = (label: string, build: () => MenuPage, hint?: string): MenuItem => ({ label, hint, confirm: () => a.menu.push(build) });
   return {
     title: '設定',
     items: [
       go('畫面', () => graphicsPage(a), '畫質、解析度與 FPS'),
+      go('天氣與時間', () => skyPage(a), '即時天氣、晴雨雪、日夜與縮時'),
       go('車輛', () => carPage(a), '變速箱、輔助、尾翼'),
       go('視角', () => lookPage(a), '右類比靈敏度、反轉、自動回正'),
       go('搖桿', () => padPage(a), '死區、靈敏度、震動、按鈕配置'),
@@ -226,6 +231,7 @@ function graphicsPage(a: GameActions): MenuPage {
           },
         };
       }),
+      toggle(a, '導航小地圖', () => s.navMap, (v) => (s.navMap = v), '駕駛時左下角的地圖與轉彎指示'),
       toggle(a, '顯示 FPS', () => s.showFps, (v) => (s.showFps = v)),
     ],
   };
@@ -375,7 +381,8 @@ function aboutPage(): MenuPage {
       <p>地形高程：內政部地政司 20m DTM（政府資料開放授權條款第1版）</p>
       <p>新竹與國道兩旁的道路、建築與土地使用：Overture Maps Foundation、© OpenStreetMap contributors（ODbL）；部分建築輪廓與樓高來自 Zenodo 8174931（CC BY 4.0）；地表覆蓋來自 ESA WorldCover（CC BY 4.0）</p>
       <p>新竹地形與樓高：內政部 20 公尺網格數值地形模型 DTM、DSM（2026 年版，政府資料開放授權條款第 1 版）；範圍外：NASA SRTM（公有領域）</p>
-      <p>武嶺即時天氣：<a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Weather data by Open-Meteo.com</a>（CC BY 4.0）</p>
+      <p>新竹門牌：新竹市政府、新竹縣政府、苗栗縣政府門牌資料，由 OpenAddresses 與 Overture Maps 整理（CC BY 4.0）；地點名稱：Overture Maps（CDLA-Permissive-2.0）</p>
+      <p>即時天氣：<a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Weather data by Open-Meteo.com</a>（CC BY 4.0）</p>
       <h3>YouTube</h3>
       <p>車機的影片功能使用 YouTube API 服務，播放影片即表示你同意 <a href="https://www.youtube.com/t/terms" target="_blank" rel="noreferrer">YouTube 服務條款</a>，並適用 <a href="https://policies.google.com/privacy" target="_blank" rel="noreferrer">Google 隱私權政策</a>。第一次播放影片時才會連線到 YouTube。</p>
       <h3>其他網址</h3>

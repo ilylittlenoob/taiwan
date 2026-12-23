@@ -1,4 +1,6 @@
-/** 武嶺的即時天氣（Open-Meteo）。座標固定，不會送出玩家的任何資料。 */
+import { WULING, type Station } from './stations';
+
+/** 即時天氣（Open-Meteo）。只查固定的公開地點（stations.ts），不會送出玩家的任何資料。 */
 
 export type WeatherKind = '晴' | '多雲' | '陰' | '濃霧' | '小雨' | '中雨' | '大雨' | '小雪' | '大雪' | '雷雨';
 
@@ -26,8 +28,8 @@ export interface Weather {
   updated: number;
 }
 
-const URL_ =
-  'https://api.open-meteo.com/v1/forecast?latitude=24.137&longitude=121.276&elevation=3275&timezone=Asia%2FTaipei&forecast_days=1' +
+const query = (p: Station) =>
+  `https://api.open-meteo.com/v1/forecast?latitude=${p.lat}&longitude=${p.lng}${p.elevation ? `&elevation=${p.elevation}` : ''}&timezone=Asia%2FTaipei&forecast_days=1` +
   '&current=weather_code,temperature_2m,precipitation,rain,snowfall,cloud_cover,visibility,wind_speed_10m,wind_direction_10m,is_day&daily=sunrise,sunset';
 const KEY = 'taiwan-mountain-roads-weather';
 const INTERVAL = 15 * 60 * 1000;
@@ -63,43 +65,68 @@ export function parseWeather(json: unknown, now: number): Weather | null {
 const COMPASS = ['北', '東北', '東', '東南', '南', '西南', '西', '西北'];
 export const windName = (deg: number) => `${COMPASS[Math.round((((deg % 360) + 360) % 360) / 45) % 8]}風`;
 
-/** 每 15 分鐘更新，失敗時沿用上次的資料。 */
+const usable = (w: unknown): w is Weather => !!w && typeof (w as Weather).temperature === 'number' && typeof (w as Weather).updated === 'number' && typeof (w as Weather).kind === 'string';
+
+/** 每 15 分鐘更新，失敗時沿用上次的資料。每個觀測點各存一份。 */
 export class WeatherService {
-  current: Weather | null = null;
+  place: Station = WULING;
   /** 最近一次更新失敗 */
   failed = false;
+  private readonly known = new Map<string, Weather>();
+  private busy = '';
+  private retry = 0;
   private started = false;
 
   constructor() {
     try {
-      const w = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Weather | null;
-      if (w && typeof w.temperature === 'number' && typeof w.updated === 'number') this.current = w;
+      const saved = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Record<string, unknown> | null;
+      for (const [id, w] of Object.entries(saved ?? {})) if (usable(w)) this.known.set(id, w);
     } catch {
       /* 沒有快取就等第一次更新 */
     }
+  }
+
+  get current(): Weather | null {
+    return this.known.get(this.place.id) ?? null;
+  }
+
+  /** 換到別的觀測點 */
+  move(place: Station): void {
+    if (place.id === this.place.id) return;
+    this.place = place;
+    this.retry = 0;
+    if (this.started) this.check();
   }
 
   /** 第一次需要天氣時呼叫，之後自動更新 */
   start(): void {
     if (this.started) return;
     this.started = true;
-    const age = Date.now() - (this.current?.updated ?? 0);
-    if (age > INTERVAL) void this.refresh();
-    setInterval(() => void this.refresh(), INTERVAL);
+    this.check();
+    setInterval(() => this.check(), 60000);
   }
 
-  private async refresh(): Promise<void> {
+  private check(): void {
+    const now = Date.now();
+    if (now - (this.current?.updated ?? 0) > INTERVAL && now >= this.retry && this.busy !== this.place.id) void this.refresh(this.place);
+  }
+
+  private async refresh(place: Station): Promise<void> {
+    this.busy = place.id;
     try {
-      const res = await fetch(URL_, { signal: AbortSignal.timeout(10000), referrerPolicy: 'no-referrer' });
+      const res = await fetch(query(place), { signal: AbortSignal.timeout(10000), referrerPolicy: 'no-referrer' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const w = parseWeather(await res.json(), Date.now());
       if (!w) throw new Error('回應格式不符');
-      this.current = w;
+      this.known.set(place.id, w);
       this.failed = false;
-      localStorage.setItem(KEY, JSON.stringify(w));
+      localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(this.known)));
     } catch (err) {
       this.failed = true;
-      console.warn('無法更新武嶺天氣', err);
+      this.retry = Date.now() + 3 * 60000;
+      console.warn(`無法更新${place.name}天氣`, err);
+    } finally {
+      this.busy = '';
     }
   }
 }

@@ -6,7 +6,8 @@ import { CloudSea } from './CloudSea';
 import { lightAt, type LightState } from './lighting';
 import { Precipitation } from './Precipitation';
 import type { EnvironmentPreset } from './presets';
-import { makeMountains, makeSky } from './skyDome';
+import { makeMoon, makeMountains, makeSky } from './skyDome';
+import { lightHour, moonAt, starTime, sunAt, sunTimes } from './solar';
 import { makeStars, MIDNIGHT_LST, skyRotation } from './stars';
 import { SunShadows } from './SunShadows';
 
@@ -19,6 +20,8 @@ export interface FrameInfo {
   /** 車子沿道路的里程與距終點的公尺數 */
   s: number;
   remaining: number;
+  /** 在隧道裡 0~1：沒有雨雪 */
+  tunnel?: number;
 }
 
 /** 天空、太陽、陰影、霧、雲海與降水，全部由 EnvironmentPreset 與時刻決定。 */
@@ -34,6 +37,12 @@ export class Environment {
   sea: { bottom: number; top: number; time: number; haze: number; noise: THREE.Texture } | null = null;
   light: LightState;
   hour: number;
+  /** 真實的日期與地點；null 時用關卡固定的太陽軌道 */
+  solar: { ms: number; lat: number; lng: number } | null = null;
+  /** 閃電的亮度，自己會衰減 */
+  flash = 0;
+  /** 目前的天空設定：從 base 開始，由 SkyControl 依天氣調整 */
+  readonly preset: EnvironmentPreset;
   /** 空氣中水氣的濃度 0~1，影響車燈光束 */
   mist = 0;
 
@@ -49,6 +58,11 @@ export class Environment {
   private readonly pmrem: THREE.PMREMGenerator;
   private envMap: THREE.WebGLRenderTarget | null = null;
   private envHour = -99;
+  private envCast = 0;
+  private moonlight = 0;
+  private readonly moon = makeMoon();
+  private times: { day: number; rise: number; set: number } | null = null;
+  private readonly tint: [number, number, number];
   private readonly lightDir = new THREE.Vector3();
   private readonly sunColor = new THREE.Color();
   private time = 0;
@@ -64,9 +78,11 @@ export class Environment {
   constructor(
     private readonly scene: THREE.Scene,
     renderer: THREE.WebGLRenderer,
-    readonly preset: EnvironmentPreset,
+    /** 關卡原本的設定 */
+    readonly base: EnvironmentPreset,
     quality: Quality,
   ) {
+    const preset = (this.preset = { ...base });
     this.hour = preset.hour;
     this.light = lightAt(this.hour, preset.overcast);
     this.pmrem = new THREE.PMREMGenerator(renderer);
@@ -77,22 +93,24 @@ export class Environment {
     this.mountains = preset.silhouettes ? makeMountains() : [];
     this.clouds = preset.cloudSea ? new CloudSea(preset.cloudSea, quality.cloudSeaSteps ? 1 : quality.cloudSeaLayers) : null;
     scene.fog = this.fog;
-    this.root.add(this.sun.root, this.hemi, this.sky, this.stars, this.rain.mesh, this.snow.mesh, ...this.mountains);
+    this.flat = !quality.cloudSteps;
+    this.root.add(this.sun.root, this.hemi, this.sky, this.stars, this.moon, this.rain.mesh, this.snow.mesh, ...this.mountains);
     if (this.clouds) this.root.add(this.clouds.root);
     scene.add(this.root);
 
     const [yellow, bloom] = SEASON[preset.season];
-    ATMO.set([Math.max(preset.wet, preset.rain), preset.snow, preset.snow, yellow, bloom, quality.aerial ? (preset.cloudSea ? 2.4 : 1.6) : 0], 12);
+    this.tint = [yellow, bloom, quality.aerial ? (preset.cloudSea ? 2.4 : 1.6) : 0];
     this.applyLight();
   }
 
   update(dt: number, f: FrameInfo): void {
     const p = this.preset;
     this.time += dt;
-    this.hour = (this.hour + (dt * p.timeScale) / 60 + 24) % 24;
+    if (!this.solar) this.hour = (this.hour + (dt * p.timeScale) / 60 + 24) % 24;
+    this.flash *= Math.exp(-dt * 5);
     this.applyLight();
     ATMO[3] = this.time;
-    ATMO[11] = 1 + 0.35 * Math.sin(this.time * 0.21);
+    ATMO[11] = (1 + 0.35 * Math.sin(this.time * 0.21)) * (p.wind ?? 1);
 
     let density = p.fogDensity;
     let haze = 0;
@@ -125,21 +143,27 @@ export class Environment {
     ATMO[10] = p.cloudShadow * (1 - this.light.night) * (1 - haze);
 
     const u = this.sky.material.uniforms;
-    u.haze.value = Math.max(haze, p.rain * 0.7);
+    u.haze.value = Math.max(haze, p.rain * 0.7, smoothstep(0.002, 0.012, p.fogDensity) * 0.95);
+    if (this.flat) u.cloudCoverage.value = lerp(p.cloudCover, 0.85, p.rain);
     u.time.value = this.time * 14;
     const st = this.stars.material.uniforms;
     // 恆星時每小時前進一小時，星空隨時間繞著北極星轉
-    skyRotation(MIDNIGHT_LST[p.season] + this.hour, undefined, st.turn.value);
+    skyRotation(this.solar ? starTime(this.solar.ms, this.solar.lng) : MIDNIGHT_LST[p.season] + this.hour, undefined, st.turn.value);
     u.skyTurn.value.copy(st.turn.value);
-    st.night.value = this.light.night * (1 - p.overcast);
+    // 月光越亮，看得到的星星與銀河越少
+    st.night.value = this.light.night * (1 - p.overcast) * (1 - 0.6 * this.moonlight);
+    u.moonlit.value = this.moonlight;
     st.haze.value = u.haze.value;
     st.time.value = this.time;
     this.stars.visible = this.light.night > 0.05;
+    this.moon.visible = !!this.solar && this.moon.material.uniforms.dir.value.y > -0.02;
+    this.moon.material.uniforms.fade.value = (1 - u.haze.value) * (1 - p.overcast) * lerp(0.25, 1, this.light.night);
     this.sky.position.copy(f.camera.position);
     this.sunDisc.position.copy(f.camera.position).addScaledVector(this.sunDir, 5000);
     this.sunDisc.updateMatrixWorld();
-    this.rain.update(dt, p.rain, new THREE.Color(...this.light.horizon).addScalar(0.05), f.velocity);
-    this.snow.update(dt, p.snow * 0.35, new THREE.Color(...this.light.hemiSky).multiplyScalar(1.1), f.velocity);
+    const open = 1 - (f.tunnel ?? 0);
+    this.rain.update(dt, p.rain * open, new THREE.Color(...this.light.horizon).addScalar(0.05), f.velocity);
+    this.snow.update(dt, (p.snowfall ?? p.snow * 0.35) * open, new THREE.Color(...this.light.hemiSky).multiplyScalar(1.1), f.velocity);
     this.sun.update(f.camera, this.lightDir);
   }
 
@@ -158,7 +182,12 @@ export class Environment {
   }
 
   private applyLight(): void {
-    const l = (this.light = lightAt(this.hour, this.preset.overcast));
+    const p = this.preset;
+    if (!this.solar) this.moonlight = 0;
+    const l = (this.light = this.solar ? this.realLight(this.solar) : lightAt(this.hour, p.overcast));
+    // 閃電：整片天空瞬間變亮
+    const bolt = this.flash > 0.02 ? this.flash * (0.6 + 0.4 * Math.sin(this.time * 70)) : 0;
+    ATMO.set([Math.max(p.wet, p.rain), p.snow, p.snow, ...this.tint], 12);
     l.exposure *= 1 - this.preset.snow * 0.32; // 雪地反光強，光圈縮小
     this.lightDir.set(...l.dir);
     this.sunDir.set(...l.sunDir);
@@ -166,7 +195,7 @@ export class Environment {
     this.sun.setLight(this.sunColor, l.intensity);
     this.hemi.color.setRGB(...l.hemiSky);
     this.hemi.groundColor.setRGB(...l.hemiGround);
-    this.hemi.intensity = l.hemi * 0.9;
+    this.hemi.intensity = l.hemi * 0.9 + bolt * 2.2;
     this.fog.color.setRGB(...l.horizon);
     this.sunDisc.material.color.copy(this.sunColor).multiplyScalar(2);
     ATMO.set(l.dir, 0);
@@ -181,12 +210,32 @@ export class Environment {
     u.horizon.value.setRGB(...l.horizon);
     u.night.value = l.night;
     u.overcast.value = this.preset.overcast;
-    if (Math.abs(this.hour - this.envHour) > 0.12) this.bakeReflections();
+    if (Math.abs(this.hour - this.envHour) > 0.12 || Math.abs(p.overcast - this.envCast) > 0.12) this.bakeReflections();
   }
+
+  /** 依日期與地點算出的太陽、月亮 */
+  private realLight({ ms, lat, lng }: { ms: number; lat: number; lng: number }): LightState {
+    const day = Math.floor((ms + 8 * 3600000) / 86400000);
+    if (this.times?.day !== day) this.times = { day, ...sunTimes(ms, lat, lng) };
+    const moon = moonAt(ms, lat, lng);
+    const sun = sunAt(ms, lat, lng);
+    this.moonlight = moon.lit ** 2 * smoothstep(-0.05, 0.3, moon.dir[1]);
+    this.moon.material.uniforms.dir.value.set(...moon.dir);
+    this.moon.material.uniforms.sun.value.set(...sun);
+    return lightAt(lightHour(this.hour, this.times), this.preset.overcast, { sun, moon: moon.dir, lit: moon.lit });
+  }
+
+  /** 這一天的日出、日落；固定軌道時為 null */
+  get sunHours(): { rise: number; set: number } | null {
+    return this.solar ? this.times : null;
+  }
+
+  private readonly flat: boolean;
 
   /** 由目前的天空產生環境反射貼圖。太陽移動約 2 度才重做一次。 */
   private bakeReflections(): void {
     this.envHour = this.hour;
+    this.envCast = this.preset.overcast;
     const u = this.sky.material.uniforms;
     const at = this.sky.position.clone();
     const scene = new THREE.Scene();

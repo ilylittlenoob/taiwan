@@ -1,8 +1,11 @@
 import { windName, type WeatherService } from '../../env/WeatherService';
+import type { Place } from '../../city/search';
 import type { InputManager } from '../../input/InputManager';
 import { canPickFolder } from '../../media/library';
 import type { MusicPlayer } from '../../media/MusicPlayer';
 import { WebPlayer } from '../../media/WebPlayer';
+import type { MenuItem } from '../Menu';
+import { TURN_ICON } from '../nav';
 import { DASH_H, DASH_W, quadMatrix, clock, duration, Gps, metres, nextStop, type UnitFrame } from './frame';
 import { BOOT, DAY, drawBoot, drawMap, NIGHT, UnitScreen, type PageId } from './screen';
 
@@ -16,6 +19,17 @@ export interface UnitHost {
   toggleWindow(): void;
   close(): void;
   tick(confirm: boolean): void;
+  /** 導航：可以選的目的地、搜尋、出發、結束 */
+  nav: {
+    hint(): string;
+    suggest(): Place[];
+    search(text: string): Promise<Place[]>;
+    /** 回傳是否找得到路線 */
+    go(p: Place): boolean;
+    stop(): void;
+  };
+  /** 天氣與時間的選項 */
+  sky(): MenuItem[];
 }
 
 const icon = (d: string) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
@@ -89,7 +103,13 @@ export class HeadUnit {
           </div>
           <div data-view="nav" class="unit-nav">
             <canvas width="1400" height="900"></canvas>
-            <div class="unit-card"><h2></h2><p class="unit-alt"></p><p class="unit-next"></p></div>
+            <div class="unit-card"><svg viewBox="0 0 24 24" aria-hidden="true"><path/></svg><div><h2></h2><p class="unit-alt"></p><p class="unit-next"></p></div></div>
+            <aside class="unit-find">
+              <input type="text" data-do="find" aria-label="目的地" autocomplete="off" spellcheck="false">
+              <p class="unit-note" role="status"></p>
+              <ol></ol>
+              <button data-do="stopNav" hidden>結束導航</button>
+            </aside>
             <p class="unit-gps" hidden></p>
             <div class="unit-zoom"><button data-do="zoomIn" aria-label="放大">＋</button><button data-do="zoomOut" aria-label="縮小">－</button></div>
           </div>
@@ -98,7 +118,7 @@ export class HeadUnit {
             <figure><figcaption>胎溫</figcaption><div class="unit-tyres"><b></b><b></b><b></b><b></b></div></figure>
             <button data-do="window"></button>
           </div>
-          <div data-view="weather" class="unit-weather"></div>
+          <div data-view="weather" class="unit-weather"><div class="unit-now-weather"></div><ul class="unit-sky"></ul></div>
         </div>
         <canvas class="unit-boot" width="1024" height="600"></canvas>
       </div>`;
@@ -139,15 +159,32 @@ export class HeadUnit {
       this.host.tick(true);
       if (b.dataset.page) this.show(b.dataset.page as PageId);
       else if (b.dataset.track) music.play(Number(b.dataset.track));
+      else if (b.dataset.place) this.depart(Number(b.dataset.place));
+      else if (b.dataset.sky) {
+        const [i, d] = b.dataset.sky.split(':').map(Number);
+        this.host.sky()[i]?.change?.(d as 1 | -1);
+        this.wait = 0;
+        this.renderSky();
+        this.$(`[data-sky="${b.dataset.sky}"]`)?.focus();
+      }
       else this.act(b.dataset.do ?? '');
     });
     this.el.addEventListener('input', (e) => {
       const i = e.target as HTMLInputElement;
       if (i.dataset.do === 'seek') music.seek((Number(i.value) / 1000) * music.duration);
+      if (i.dataset.do === 'find') void this.lookUp();
       if (i.dataset.do === 'volume') this.host.changeVolume((Number(i.value) - this.host.volume()) / 5);
     });
     this.$('[data-do="url"]').addEventListener('keydown', (e) => {
       if (e.key === 'Escape') (e.target as HTMLElement).blur();
+    });
+    this.$('[data-do="find"]').addEventListener('keydown', (e) => {
+      if (e.isComposing) return; // 注音、拼音選字中
+      if (e.key === 'Escape') (e.target as HTMLElement).blur();
+      else if (e.key === 'ArrowDown') this.$('.unit-find li button')?.focus();
+      else if (e.key === 'Enter') void this.lookUp(true);
+      else return;
+      e.preventDefault();
     });
     this.$('form').addEventListener('submit', (e) => {
       e.preventDefault();
@@ -173,6 +210,8 @@ export class HeadUnit {
     this.weather.start();
     this.$(`[data-page="${this.page}"]`).focus({ preventScroll: true });
     this.renderMusic();
+    this.renderSky();
+    void this.lookUp();
   }
 
   /** 關閉面板；網路影音縮到角落繼續播 */
@@ -226,6 +265,7 @@ export class HeadUnit {
   }
 
   show(page: PageId): void {
+    if (page === 'weather') this.renderSky();
     this.page = page;
     this.wait = 0;
     this.el.querySelectorAll<HTMLElement>('[data-view]').forEach((v) => (v.hidden = v.dataset.view !== page));
@@ -239,7 +279,7 @@ export class HeadUnit {
     this.dash = dash;
     this.place();
     this.gps.update(dt, f);
-    if (cockpit) this.screen.update(dt, this.page, f, this.gps, this.music, this.weather.current, this.bootTime, this.host.volume(), this.web.media?.title ?? null);
+    if (cockpit) this.screen.update(dt, this.page, f, this.gps, this.music, this.weather.current, this.bootTime, this.host.volume(), this.web.media?.title ?? null, this.weather.place.name);
     if (!this.isOpen) return;
     const booting = this.bootTime < BOOT;
     this.boot.canvas.hidden = !booting;
@@ -267,6 +307,11 @@ export class HeadUnit {
       local: () => this.pickVideo(),
       zoomIn: () => (this.zoom = Math.min(3, this.zoom * 1.4)), zoomOut: () => (this.zoom = Math.max(0.12, this.zoom / 1.4)),
       window: () => this.host.toggleWindow(),
+      find: () => this.$('[data-do="find"]').focus(),
+      stopNav: () => {
+        this.host.nav.stop();
+        this.$('.unit-find [data-do="find"]').focus();
+      },
     };
     actions[what]?.();
     this.wait = 0;
@@ -283,6 +328,47 @@ export class HeadUnit {
       this.release();
     };
     el.click();
+  }
+
+  private found: Place[] = [];
+  private query = 0;
+
+  /** 依輸入的文字列出目的地；first：直接選第一個 */
+  private async lookUp(first = false): Promise<void> {
+    const { nav } = this.host;
+    const input = this.$<HTMLInputElement>('[data-do="find"]');
+    const note = this.$('.unit-find .unit-note');
+    const id = ++this.query;
+    input.placeholder = nav.hint();
+    const text = input.value.trim();
+    if (text && !this.found.length) note.textContent = '搜尋中…';
+    let list: Place[];
+    try {
+      list = text ? await nav.search(text) : nav.suggest();
+    } catch {
+      if (id === this.query) note.textContent = '地址資料下載失敗，請再試一次';
+      return;
+    }
+    if (id !== this.query) return; // 又打了新的字
+    this.found = list;
+    note.textContent = list.length ? (text ? '' : '常用與最近的目的地') : `找不到「${text}」`;
+    this.$('.unit-find ol').innerHTML = list.map((p, i) => `<li><button data-place="${i}"><span>${esc(p.name)}</span>${p.note ? `<small>${esc(p.note)}</small>` : ''}</button></li>`).join('');
+    if (first && list.length) this.depart(0);
+  }
+
+  private depart(i: number): void {
+    const p = this.found[i];
+    if (!p) return;
+    if (!this.host.nav.go(p)) return void (this.$('.unit-find .unit-note').textContent = `找不到開到「${p.name}」的路線`);
+    this.$<HTMLInputElement>('[data-do="find"]').value = '';
+    void this.lookUp();
+    this.wait = 0;
+    this.$('[data-page="nav"]').focus();
+  }
+
+  /** 天氣頁的選項 */
+  private renderSky(): void {
+    this.$('.unit-sky').innerHTML = this.host.sky().map((it, i) => `<li><span>${it.label}</span><button data-sky="${i}:-1" aria-label="${it.label}：上一個">‹</button><output>${it.value!()}</output><button data-sky="${i}:1" aria-label="${it.label}：下一個">›</button></li>`).join('');
   }
 
   /** 鍵盤與搖桿：在按鈕之間移動；左右鍵調整滑桿，肩鍵換頁 */
@@ -359,9 +445,13 @@ export class HeadUnit {
       drawMap(this.map, canvas.width, canvas.height, f, this.gps, dark ? NIGHT : DAY, this.zoom);
       const fix = this.gps.fix!;
       const next = nextStop(f, fix.index);
-      this.$('.unit-card h2').textContent = fix.place;
-      this.$('.unit-alt').textContent = fix.altitude === null ? f.level : `海拔 ${Math.round(fix.altitude)} m`;
-      this.$('.unit-next').textContent = next ? `${/[左右迴]轉|直行/.test(next.name) ? '接著' : '前往 '}${next.name}，${metres(next.distance)}` : '';
+      const a = this.gps.lost ? null : f.guide;
+      this.$('.unit-card').classList.toggle('guiding', !!a);
+      this.$('[data-do="stopNav"]').hidden = !f.guide;
+      if (a) this.$('.unit-card path').setAttribute('d', TURN_ICON[a.kind]);
+      this.$('.unit-card h2').textContent = a ? metres(a.distance) : fix.place;
+      this.$('.unit-alt').textContent = a ? a.text : fix.altitude === null ? f.level : `海拔 ${Math.round(fix.altitude)} m`;
+      this.$('.unit-next').textContent = a ? `${a.goal}　${metres(a.remain)}　約 ${a.minutes} 分鐘` : next ? `前往 ${next.name}，${metres(next.distance)}` : '';
       const gps = this.$('.unit-gps');
       gps.hidden = !this.gps.lost;
       gps.textContent = this.gps.searching ? '重新定位中…' : 'GPS 訊號中斷，顯示最後的位置';
@@ -445,9 +535,10 @@ export class HeadUnit {
 
   private renderWeather(): void {
     const w = this.weather.current;
-    const el = this.$('.unit-weather');
+    const el = this.$('.unit-now-weather');
+    const place = this.weather.place.name;
     if (!w) {
-      el.innerHTML = `<p>${this.weather.failed ? '無法連上天氣服務，稍後會自動重試。' : '正在取得武嶺天氣…'}</p>`;
+      el.innerHTML = `<p>${this.weather.failed ? '無法連上天氣服務，稍後會自動重試。' : `正在取得${place}天氣…`}</p>`;
       return;
     }
     const at = new Date(w.updated).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Taipei' });
@@ -455,7 +546,7 @@ export class HeadUnit {
       ['風', `${windName(w.windDirection)} ${Math.round(w.windSpeed)} km/h`], ['降水', `${w.precipitation} mm`], ['能見度', `${(w.visibility / 1000).toFixed(1)} km`],
       ['雲量', `${Math.round(w.cloudCover)}%`], ['日出', w.sunrise], ['日落', w.sunset],
     ];
-    el.innerHTML = `<h2>${Math.round(w.temperature)}°<span>${w.kind}</span></h2><p>武嶺天氣 ${at} 更新${this.weather.failed ? '（目前無法連線，顯示上次的資料）' : ''}</p>
+    el.innerHTML = `<h2>${Math.round(w.temperature)}°<span>${w.kind}</span></h2><p>${place}天氣 ${at} 更新${this.weather.failed ? '（目前無法連線，顯示上次的資料）' : ''}</p>
       <dl>${rows.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl><p>Weather data by Open-Meteo.com</p>`;
   }
 }

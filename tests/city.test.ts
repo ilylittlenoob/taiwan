@@ -3,6 +3,7 @@ import { gunzipSync } from 'node:zlib';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { City, guide, signal, type CityInfo, type CityRoads, type CityTileData, type Near } from '../src/city/CityData';
 import { layoutHome, tm2 } from '../src/city/home';
+import { planRoute } from '../src/levels/hsinchu';
 import { baseMeshes, detailMeshes, owned, type Mesh } from '../src/city/tile';
 
 const dir = 'public/levels/hsinchu/';
@@ -62,6 +63,53 @@ describe('新竹城市資料', () => {
 
   it('同一路口垂直的兩個方向不會同時綠燈', () => {
     for (let t = 0; t < 60; t++) expect(signal(100, 200, 1, 1, t) === 'green' && signal(100, 200, 1, -1, t) === 'green').toBe(false);
+  });
+});
+
+describe('導航到指定的地點', () => {
+  const home = () => layoutHome(city, city.info.home[0], city.info.home[1]);
+  it('路線停在目的地前面，最後一段不會開過頭', () => {
+    // 新竹各地
+    for (const p of city.info.places) {
+      const plan = planRoute(city, home(), null, p.at);
+      const end = plan.points.at(-1)!;
+      // 停在離目的地很近的路上
+      const near = city.nearest(p.at[0], p.at[1], null, 600, (e) => e.cls >= 2 && e.cls !== 7 && !e.bridge)!;
+      expect(Math.hypot(end[0] - p.at[0], end[2] - p.at[1]), p.name).toBeLessThan(near.distance + 120);
+      expect(plan.gate).toBeNull();
+      for (const t of plan.turns) expect(t.kind).toBeTruthy();
+    }
+  }, 30000);
+
+  it('同一條路上往前與往回，單行道要繞回來', () => {
+    let loops = 0;
+    for (let k = 0; k < city.edges.length && loops < 6; k += 211) {
+      const e = city.edges[k];
+      if (e.length < 60 || e.bridge || e.cls < 2 || e.cls === 7 || e.gate) continue;
+      const [a, b] = [city.at(e, 15), city.at(e, e.length - 15)];
+      const go = planRoute(city, home(), a, [b.x, b.z]);
+      const len = (pts: [number, number, number][]) => pts.reduce((s, p, i) => (i ? s + Math.hypot(p[0] - pts[i - 1][0], p[2] - pts[i - 1][2]) : 0), 0);
+      if (Math.hypot(go.points.at(-1)![0] - b.x, go.points.at(-1)![2] - b.z) > 12) continue; // 附近有平行的路
+      expect(len(go.points)).toBeLessThan(e.length + 40);
+      if (!e.oneway) continue;
+      loops++;
+      let back;
+      try {
+        back = planRoute(city, home(), b, [a.x, a.z]);
+      } catch {
+        continue; // 走不回來的死巷
+      }
+      const end = back.points.at(-1)!;
+      expect(Math.hypot(end[0] - a.x, end[2] - a.z)).toBeLessThan(25);
+    }
+    expect(loops).toBeGreaterThan(2);
+  }, 30000);
+
+  it('國道的目的地：從正確方向、在它之前的交流道上去', () => {
+    const plan = planRoute(city, home(), null, { route: 'n1s', s: 200000 });
+    expect(plan.gate).toMatchObject({ route: 'n1s' });
+    expect(plan.gate!.s).toBeLessThan(200000);
+    expect(() => planRoute(city, home(), null, { route: 'n1s', s: 1000 })).toThrow();
   });
 });
 

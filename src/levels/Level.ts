@@ -228,6 +228,11 @@ export class Level {
     return k;
   }
 
+  /** 鏡頭在屋簷下的程度 0~1：雨雪不會下進來。s 是道路里程 */
+  sheltered(s: number, _camera: Vector3): number {
+    return this.tunnelAt(s);
+  }
+
   clear(): void {
     this.stream?.dispose();
     this.stream = null;

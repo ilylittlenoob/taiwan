@@ -50,18 +50,24 @@ const KEYS: Key[] = [
 
 const mix3 = (a: RGB, b: RGB, t: number): RGB => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
 
+const unit = (v: RGB): RGB => {
+  const l = Math.hypot(...v);
+  return [v[0] / l, v[1] / l, v[2] / l];
+};
+
 /** 太陽從東（+X）升起、經過南（+Z）方天空、由西落下。 */
 export function sunDirection(hour: number): RGB {
   const a = ((hour - 6) / 12) * Math.PI;
   return [Math.cos(a), Math.sin(a) * Math.cos(0.5), Math.sin(a) * Math.sin(0.5)];
 }
 
-export function lightAt(hour: number, overcast = 0): LightState {
+/** sky：真實的太陽與月亮（hour 是 solar.ts 的 lightHour）；省略時用固定的軌道 */
+export function lightAt(hour: number, overcast = 0, sky?: { sun: RGB; moon: RGB; lit: number }): LightState {
   const h = ((hour % 24) + 24) % 24;
   const i = Math.max(1, KEYS.findIndex((k) => k.h > h));
   const [a, b] = [KEYS[i - 1], KEYS[i]];
   const t = clamp((h - a.h) / (b.h - a.h), 0, 1);
-  const sunDir = sunDirection(h);
+  const sunDir = sky?.sun ?? sunDirection(h);
   const moonlit = h < 5.6 || h > 18.4;
   const night = 1 - smoothstep(-0.16, 0.05, sunDir[1]);
   const grey = (c: RGB, amount: number): RGB => {
@@ -71,11 +77,15 @@ export function lightAt(hour: number, overcast = 0): LightState {
   // 太陽貼近地平線時稍微抬高，陰影才不會無限長
   const low: RGB = [sunDir[0], Math.max(sunDir[1], 0.09), sunDir[2]];
   const l = Math.hypot(...low);
+  // 月亮升起時照著地面，越圓越亮；沒有月亮時只剩微弱的天光
+  const moon = sky && sky.moon[1] > 0.08 ? sky.moon : null;
+  const moonDir: RGB = moon ? unit([moon[0], Math.max(moon[1], 0.3), moon[2]]) : [0.38, 0.8, 0.46];
+  const glow = !moonlit || !sky ? 1 : moon ? 0.4 + 0.9 * sky.lit : 0.3;
   return {
-    dir: moonlit ? [0.38, 0.8, 0.46] : [low[0] / l, low[1] / l, low[2] / l],
+    dir: moonlit ? moonDir : [low[0] / l, low[1] / l, low[2] / l],
     sunDir,
     color: mix3(a.color, b.color, t),
-    intensity: lerp(a.intensity, b.intensity, t) * (1 - overcast * 0.88),
+    intensity: lerp(a.intensity, b.intensity, t) * glow * (1 - overcast * 0.88),
     hemiSky: grey(mix3(a.sky, b.sky, t), overcast * 0.8),
     hemiGround: mix3(a.ground, b.ground, t),
     hemi: lerp(a.hemi, b.hemi, t) * (1 + overcast * 0.9),

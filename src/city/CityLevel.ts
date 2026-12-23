@@ -2,7 +2,8 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { Vector3, type WebGLRenderer } from 'three';
 import type { Quality } from '../core/quality';
 import { Level } from '../levels/Level';
-import { planRoute, type CityWorld } from '../levels/hsinchu';
+import { HOUSE } from './home';
+import { planRoute, type CityWorld, type RouteGoal } from '../levels/hsinchu';
 import { BARRIER_GROUP, CAR_GROUP, groups, ROAD_GROUP } from '../levels/RoadCollision';
 import { RoadPath, type RoadQuery } from '../levels/RoadPath';
 import type { LevelDefinition } from '../levels/types';
@@ -27,7 +28,9 @@ export class CityLevel extends Level {
   readonly streets: StreetPaths;
   private sights: LandmarkModels | null = null;
   /** 導航目的地；null 是最近的國道 */
-  goal: { name: string; at: [number, number] } | null = null;
+  goal: { name: string; to: RouteGoal } | null = null;
+  /** 正在指引；抵達或按了結束導航之後是 false（路線還在，只是不顯示） */
+  guiding = true;
   private physicsWorld: RAPIER.World | null = null;
   private wait = 0;
   private readonly ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 1, z: 0 });
@@ -82,6 +85,15 @@ export class CityLevel extends Level {
     return (this.stream as CityStream | null)?.kit ?? null;
   }
 
+  /** 家裡的車庫。雨是畫在鏡頭四周的，靠近門口時也先收小 */
+  override sheltered(_s: number, camera: Vector3): number {
+    const { center, yaw, y } = this.world.home;
+    const [dx, dz] = [camera.x - center[0], camera.z - center[1]];
+    const along = Math.abs(dx * Math.sin(yaw) + dz * Math.cos(yaw));
+    const across = Math.abs(dx * Math.cos(yaw) - dz * Math.sin(yaw));
+    return along < HOUSE.depth / 2 && across < HOUSE.width / 2 && camera.y < y + HOUSE.ground ? 1 : 0;
+  }
+
   /** 號誌的時間 */
   get clock(): number {
     return (this.stream as CityStream | null)?.clock ?? 0;
@@ -107,8 +119,13 @@ export class CityLevel extends Level {
   /** 重新規劃路線；回傳是否成功 */
   navigate(goal: CityLevel['goal'], from: { x: number; y: number; z: number }): boolean {
     try {
-      const plan = planRoute(this.world.city, this.world.home, from, goal?.at ?? null);
-      if (plan.points.length < 3) return false;
+      const plan = planRoute(this.world.city, this.world.home, from, goal?.to ?? null);
+      // 目的地就在旁邊：補點，路線才畫得出來
+      while (plan.points.length < 4) {
+        const [a, b] = plan.points.slice(-2);
+        if (!b || Math.hypot(b[0] - a[0], b[2] - a[2]) < 2) return false;
+        plan.points.splice(-1, 0, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2]);
+      }
       this.goal = goal;
       this.world.turns = plan.turns;
       this.world.gate = plan.gate;

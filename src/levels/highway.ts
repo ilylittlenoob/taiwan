@@ -80,6 +80,7 @@ export interface RouteMap {
   length: number;
   outline: [number, number][];
   services: { s: number; name: string }[];
+  exits: { s: number; name: string }[];
 }
 
 /** 路線代號 → 名稱 */
@@ -97,6 +98,7 @@ export async function routeMaps(): Promise<RouteMap[]> {
         length: (r.points.length - 1) * r.step,
         outline: r.points.filter((_, i) => i % every === 0 || i === r.points.length - 1).map(([x, , z]) => [x, z] as [number, number]),
         services: r.services.map((v) => ({ s: v.s, name: v.name })),
+        exits: r.exits.map((v) => ({ s: v.s, name: v.name })),
       };
     }),
   );

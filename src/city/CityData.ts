@@ -100,7 +100,7 @@ export const REACH = FLAT + FADE;
 const CELL = 5.4;
 const BIN = 50;
 /** 規劃路線用的平均車速（km/h） */
-const SPEED = [95, 75, 48, 42, 36, 24, 13, 45];
+export const SPEED = [95, 75, 48, 42, 36, 24, 13, 45];
 
 export class City {
   readonly edges: Edge[];
@@ -336,7 +336,7 @@ export class City {
   }
 
   /** 從某個位置開到第一個符合 goal 的路段，回傳依序的路段與方向（依時間最短；遵守單行道） */
-  route(from: Near, goal: (e: Edge) => boolean, avoid?: (e: Edge) => boolean): { edge: Edge; forward: boolean }[] | null {
+  route(from: Near, goal: (e: Edge, end: number) => boolean, avoid?: (e: Edge) => boolean): { edge: Edge; forward: boolean }[] | null {
     const cost = new Map<number, number>();
     const prev = new Map<number, { edge: Edge; forward: boolean; node: number }>();
     const heap = new Heap();
@@ -356,7 +356,7 @@ export class City {
       if (done.has(n)) continue;
       done.add(n);
       const back = prev.get(n)!;
-      if (goal(back.edge)) {
+      if (goal(back.edge, n)) {
         const out: { edge: Edge; forward: boolean }[] = [];
         for (let k: number = n; k >= 0; ) {
           const p = prev.get(k)!;
@@ -422,13 +422,15 @@ class Heap {
 }
 
 /** 導航的轉彎提示 */
+export type TurnKind = 'straight' | 'left' | 'right' | 'uturn' | 'ramp' | 'arrive';
 export interface Turn {
   s: number;
   text: string;
+  kind: TurnKind;
 }
 
 /** 路線的折線（[x, y, z]）、轉彎提示與總長 */
-export function guide(city: City, route: { edge: Edge; forward: boolean }[], from: Near, lead: [number, number, number][] = []): { points: [number, number, number][]; turns: Turn[]; gate: Gate | null } {
+export function guide(city: City, route: { edge: Edge; forward: boolean }[], from: Near, lead: [number, number, number][] = [], to: Near | null = null): { points: [number, number, number][]; turns: Turn[]; gate: Gate | null } {
   const points: [number, number, number][] = [...lead];
   const turns: Turn[] = [];
   let s = 0;
@@ -452,17 +454,20 @@ export function guide(city: City, route: { edge: Edge; forward: boolean }[], fro
       const onto = e.name && e.name !== back.edge.name ? `進入${e.name}` : '';
       const ramp = e.cls === 7 && back.edge.cls !== 7;
       const text = ramp ? '進入匝道' : junction && Math.abs(angle) > 32 ? `${Math.abs(angle) > 140 ? '迴轉' : angle > 0 ? '右轉' : '左轉'}${onto && ` ${onto}`}` : onto && e.cls < 5 ? onto : '';
-      if (text && s - (turns.at(-1)?.s ?? -99) > 12) turns.push({ s, text });
+      if (text && s - (turns.at(-1)?.s ?? -99) > 12) turns.push({ s, text, kind: ramp ? 'ramp' : !(junction && Math.abs(angle) > 32) ? 'straight' : Math.abs(angle) > 140 ? 'uturn' : angle > 0 ? 'right' : 'left' });
     }
     const n = e.s.length;
     for (let j = 0; j < n; j++) {
       const i = (forward ? j : n - 1 - j) * 3;
       if (k === 0 && (forward ? e.s[j] < from.s : e.s[n - 1 - j] > from.s)) continue;
+      // 目的地在這條路的中間：停在那裡，不要開到路底
+      if (to && k === route.length - 1 && (forward ? e.s[j] > to.s : e.s[n - 1 - j] < to.s)) break;
       put(e.p[i], e.p[i + 2], e.p[i + 1]);
     }
   });
+  if (to) put(to.x, to.y, to.z);
   const gate = route.at(-1)?.edge.gate ?? null;
-  if (gate) turns.push({ s, text: `${gate.name}　國道 ${gate.route === 'n1s' ? '1 號南下' : '3 號北上'}` });
+  if (gate) turns.push({ s, text: `${gate.name}　國道 ${gate.route === 'n1s' ? '1 號南下' : '3 號北上'}`, kind: 'ramp' });
   return { points, turns, gate };
 }
 

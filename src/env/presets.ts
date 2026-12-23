@@ -22,7 +22,12 @@ export interface EnvironmentPreset {
   /** 0~1：雨勢與路面濕潤（雨停但路面仍濕時只設 wet） */
   rain: number;
   wet: number;
+  /** 地上的積雪 */
   snow: number;
+  /** 正在下的雪；省略時為 snow × 0.35 */
+  snowfall?: number;
+  /** 風力倍率，省略為 1 */
+  wind?: number;
   /** 天空散射：高海拔 turbidity 低、rayleigh 高，天空更藍更清 */
   turbidity: number;
   rayleigh: number;

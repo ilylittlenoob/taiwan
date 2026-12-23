@@ -1,3 +1,4 @@
+import { defaultSky, SPEEDS, WEATHER_KINDS, type SkySettings } from '../env/SkyControl';
 import { defaultInputSettings, restorePad, type InputSettings } from '../input/bindings';
 import { GROUPS, type GroupVolumes } from '../audio/groups';
 import { OUTPUT_MODES, type OutputMode } from '../audio/spatial';
@@ -29,6 +30,10 @@ export interface GameSettings {
   /** 「自訂」覆蓋的項目，空物件代表完全使用預設 */
   graphics: CustomGraphics;
   showFps: boolean;
+  /** 駕駛時的導航小地圖 */
+  navMap: boolean;
+  /** 天氣與時間 */
+  sky: SkySettings;
 }
 
 export const defaultSettings = (): GameSettings => ({
@@ -48,6 +53,8 @@ export const defaultSettings = (): GameSettings => ({
   quality: 'high',
   graphics: {},
   showFps: false,
+  navMap: true,
+  sky: defaultSky(),
 });
 
 const KEY = 'taiwan-mountain-roads';
@@ -69,7 +76,7 @@ export function mergeSettings(saved: unknown): GameSettings {
   const s = saved as Record<string, unknown>;
   const target = out as unknown as Record<string, unknown>;
   for (const k of Object.keys(out) as (keyof GameSettings)[]) {
-    if (k === 'input' || k === 'graphics' || k === 'paints' || k === 'groups' || typeof s[k] !== typeof out[k]) continue;
+    if (k === 'input' || k === 'graphics' || k === 'paints' || k === 'groups' || k === 'sky' || typeof s[k] !== typeof out[k]) continue;
     if (CHOICES[k] && !CHOICES[k].includes(s[k] as string)) continue;
     target[k] = s[k];
   }
@@ -84,6 +91,12 @@ export function mergeSettings(saved: unknown): GameSettings {
   out.volume = range(out.volume, 0, 100, 70);
   const groups = (s.groups ?? {}) as Record<string, unknown>;
   for (const g of GROUPS) out.groups[g] = range(groups[g], 0, 100, out.groups[g]);
+
+  const sky = (s.sky ?? {}) as Record<string, unknown>;
+  if (['level', 'live', ...WEATHER_KINDS].includes(sky.weather as string)) out.sky.weather = sky.weather as SkySettings['weather'];
+  if (['level', 'live', 'custom'].includes(sky.time as string)) out.sky.time = sky.time as SkySettings['time'];
+  if ((SPEEDS as readonly unknown[]).includes(sky.speed)) out.sky.speed = sky.speed as number;
+  out.sky.hour = range(sky.hour, 0, 23.5, out.sky.hour);
 
   const i = (s.input ?? {}) as Partial<Record<keyof InputSettings, unknown>>;
   out.input.deadzone = range(i.deadzone, 0, 0.4, out.input.deadzone);

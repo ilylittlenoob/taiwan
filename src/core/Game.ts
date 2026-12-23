@@ -4,16 +4,19 @@ import { CarSense } from '../audio/CarSense';
 import { GameAudio } from '../audio/GameAudio';
 import { installAtmosphere } from '../env/atmosphere';
 import { Environment } from '../env/Environment';
+import { SkyControl } from '../env/SkyControl';
+import { mountainStation, stationAt, type Station } from '../env/stations';
 import { WeatherService } from '../env/WeatherService';
 import { Headlights } from '../env/Headlights';
 import { neutralInput } from '../input/bindings';
 import { InputManager } from '../input/InputManager';
 import { CityLevel } from '../city/CityLevel';
 import { Level, LEVELS, loadLevel, type LevelEntry } from '../levels/Level';
+import { AddressBook, type Place } from '../city/search';
 import { legId, loadById } from '../levels/registry';
 import { END_MARGIN } from '../levels/RoadCollision';
 import { loadHighwayOptions, loadHighwaySave, MotorwayTrip, saveHighway, saveHighwayOptions, type HighwaySave } from './MotorwayTrip';
-import { HIGHWAY_MODES, legAt, loadLeg, ROUTES } from '../levels/highway';
+import { HIGHWAY_MODES, legAt, loadLeg, routeMaps, ROUTES } from '../levels/highway';
 import { Traffic } from '../traffic/Traffic';
 import { CityTraffic } from '../city/CityTraffic';
 import { LANDMARKS } from '../city/landmarks';
@@ -32,6 +35,9 @@ import { metres, type UnitFrame } from '../ui/headunit/frame';
 import { HeadUnit } from '../ui/headunit/HeadUnit';
 import { Menu } from '../ui/Menu';
 import { MiniMap } from '../ui/MiniMap';
+import { guidance, straightTo, type Guidance } from '../ui/nav';
+import { NavMap } from '../ui/NavMap';
+import { skyItems } from '../ui/sky';
 import { newPhoto, photoPage, type PhotoState } from '../ui/photo';
 import { pausePage, titlePage, type GameActions } from '../ui/pages';
 import { CarStatus } from '../vehicle/CarStatus';
@@ -50,6 +56,11 @@ import { needsScene, resolveQuality, QUALITY_ORDER, ResolutionGovernor, type Qua
 import { Renderer } from './Renderer';
 import { loadSettings, saveSettings } from './Settings';
 
+/** 目的地「最近的國道」 */
+const NEAREST: Place = { name: '最近的國道', at: [NaN, NaN] };
+/** 目的地離家這麼近就當作回家，畫面上只顯示「家」 */
+const HOME_RANGE = 60;
+const RECENT = 'taiwan-mountain-roads-recent';
 const START_INDEX = 8;
 /** 95 無鉛汽油每公升價格（新台幣） */
 const FUEL_PRICE = 31;
@@ -86,12 +97,19 @@ export class Game {
   readonly music = new MusicPlayer();
   readonly weather = new WeatherService();
   readonly unit: HeadUnit;
+  readonly sky = new SkyControl(() => this.settings.sky, this.weather);
   private status = new CarStatus();
   /** 中控台螢幕亮度，隨環境平滑變化 */
   private glow = 0.9;
 
   private readonly hud: Hud;
   private readonly map: MiniMap;
+  private readonly navMap: NavMap;
+  /** 國道與山路的目的地；s 是整條路線的里程。城市的目的地在 CityLevel.goal */
+  private target: { name: string; s: number; route: string | null } | null = null;
+  private book: Promise<AddressBook> | null = null;
+  private exits: Place[] = [];
+  private dark = false;
   private readonly debug: DebugPanel;
   private readonly scan: ScanOverlay;
   private readonly loading = document.createElement('p');
@@ -155,6 +173,7 @@ export class Game {
     ui.replaceChildren();
     this.hud = new Hud(ui);
     this.map = new MiniMap(ui);
+    this.navMap = new NavMap(this.hud.corner);
     this.debug = new DebugPanel(ui);
     this.scan = new ScanOverlay(ui, () => this.session?.level ?? null, () => this.session!.car.position);
     this.scan.onJump = (s) => this.jumpTo(s);
@@ -167,6 +186,14 @@ export class Game {
       toggleWindow: () => this.toggleWindow(),
       close: () => this.closeUnit(),
       tick: (confirm) => this.audio.tick(confirm),
+      nav: {
+        hint: () => (this.session?.level instanceof CityLevel ? '輸入地址、路名或地點' : '搜尋前方的地點'),
+        suggest: () => this.destinations(),
+        search: (text) => this.findPlaces(text),
+        go: (p) => this.navigateTo(p),
+        stop: () => this.stopGuiding(),
+      },
+      sky: () => skyItems(() => this.settings.sky, () => this.applySettings()),
     }, this.music, this.weather);
     this.loading.className = 'loading';
     this.fps.className = 'fps';
@@ -306,9 +333,12 @@ export class Game {
     this.chase.camera.far = this.quality.viewDistance + 4000;
     this.map.setRoad(level.road);
     this.navRoad = this.firstRoad = level.road;
+    if (level instanceof CityLevel || (this.target && this.target.route !== (def.motorway?.leg.route ?? def.id))) this.target = null;
     this.audio.setStreams(level.streams);
     this.applyCarOptions();
-    this.lights = env.light.night > 0.5 || mode.env.rain > 0.3;
+    this.sky.update(0, env, this.station(level));
+    env.update(0, { camera: this.chase.camera, velocity: new Vector3(), s: 0, remaining: Infinity });
+    this.dark = this.lights = env.light.night > 0.5 || env.preset.rain > 0.3;
     this.restart();
     this.loading.hidden = true;
   }
@@ -685,13 +715,15 @@ export class Game {
       this.navRoad = level.road;
       this.map.setRoad(level.road);
       this.finished = false;
-      if (level.road !== this.firstRoad) this.hud.toast('重新規劃路線');
+      if (level.road !== this.firstRoad && level.guiding && !this.departed) this.hud.toast('重新規劃路線');
+      this.departed = false;
     }
     const { x, y, z } = car.position;
     if (this.traffic instanceof CityTraffic) this.traffic.step(dt, this.session!.env.hour, level.clock, { x, y, z, v: Math.abs(car.speed) });
     const f = new Vector3(0, 0, 1).applyQuaternion(car.rotation);
-    if (!this.finished && level.goal && this.roadIndex >= level.road.samples.length - 12) {
+    if (!this.finished && level.guiding && level.goal && Array.isArray(level.goal.to) && this.roadIndex >= level.road.samples.length - 12) {
       this.finished = true;
+      level.guiding = false;
       this.hud.toast(`抵達${level.goal.name}`);
     }
     if (!this.leaving && Math.abs(car.speed) > 8) {
@@ -702,7 +734,8 @@ export class Game {
         const hour = this.session!.env.hour;
         const gap = (m: LevelMode) => Math.min(Math.abs(m.env.hour - hour), 24 - Math.abs(m.env.hour - hour));
         const mode = [...HIGHWAY_MODES].sort((a, b) => gap(a) - gap(b))[0];
-        void this.startHighway(gate.route, mode, null, { s: gate.s + 60, keep: false }).finally(() => (this.leaving = false));
+        const goal = level.guiding && level.goal?.to && !Array.isArray(level.goal.to) && level.goal.to.route === gate.route ? { name: level.goal.name, ...level.goal.to } : null;
+        void this.startHighway(gate.route, mode, null, { s: gate.s + 60, keep: false }).then(() => (this.target = goal)).finally(() => (this.leaving = false));
       }
     }
     const lost = car.uprightness < 0.3 || y < level.world.city.ground(x, z).y - 5;
@@ -710,10 +743,165 @@ export class Game {
     if (this.stuckTime > 1.5) this.resetCar();
   }
 
+  private departed = false;
+
+  // ── 導航 ─────────────────────────────────────
+
+  /** 目前位置用哪個天氣觀測點 */
+  private station(level: Level): Station {
+    const { def } = level;
+    const { x, y, z } = this.pos;
+    const o = def.city?.city.info.origin;
+    const place = o ? stationAt(o.x + x, o.y - z)
+      : def.motorway ? stationAt(250000 + def.motorway.leg.origin[0] + x, 2650000 - def.motorway.leg.origin[1] - z)
+        : mountainStation((def.baseAltitude ?? 3000) + y);
+    this.weather.move(place);
+    return place;
+  }
+
+  /** 還沒輸入文字時列出的目的地 */
+  private destinations(): Place[] {
+    const level = this.session?.level;
+    if (!level) return [];
+    if (level instanceof CityLevel) {
+      const { home, city } = level.world;
+      void this.addressBook();
+      return [{ name: '家', at: [home.x, home.z] }, NEAREST, ...this.recent(), ...LANDMARKS, ...city.info.places].map(({ name, at }) => ({ name, at: at as [number, number] }));
+    }
+    // 只有一條路的關卡：前方的交流道、服務區與景點
+    const at = level.road.at(this.roadIndex).s;
+    const { def } = level;
+    const m = def.motorway;
+    const map = m?.map.find((r) => r.route === m.leg.route);
+    const here = at + (m?.leg.from ?? 0);
+    const list = map ? [...map.exits, ...map.services] : [...(def.checkpoints ?? []), ...(def.lots ?? []), ...(def.trailheads ?? [])];
+    const seen = new Set<string>();
+    return list.filter((p) => p.name && p.s > here + 300 && !seen.has(p.name) && seen.add(p.name)).sort((a, b) => a.s - b.s)
+      .map((p) => ({ name: p.name, at: [p.s, NaN], note: metres(p.s - here) }));
+  }
+
+  /** 新竹的門牌與地點，第一次用到才下載 */
+  private addressBook(): Promise<AddressBook> {
+    const { base, city } = (this.session!.level as CityLevel).world;
+    this.book ??= (async () => {
+      const [a, p, maps] = await Promise.all([...['address', 'places'].map(async (f) => {
+        const r = await fetch(`${base}${f}.txt`);
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return r.text();
+      }), routeMaps()] as const) as [string, string, Awaited<ReturnType<typeof routeMaps>>];
+      this.exits = maps.flatMap((m) => [...m.exits, ...m.services].filter((e) => e.name).map((e) => ({ name: `${ROUTES[m.route]}　${e.name}`, at: [e.s, NaN] as [number, number], note: m.route })));
+      return new AddressBook(a, p, [...LANDMARKS, ...city.info.places].map(({ name, at }) => ({ name, at: at as [number, number] })));
+    })();
+    this.book.catch(() => (this.book = null));
+    return this.book;
+  }
+
+  private async findPlaces(text: string): Promise<Place[]> {
+    const level = this.session!.level;
+    if (!(level instanceof CityLevel)) return this.destinations().filter((p) => p.name.includes(text));
+    const book = await this.addressBook();
+    const { home, city } = level.world;
+    const list = book.search(text, [this.pos.x, this.pos.z], 14);
+    // 家附近的地址只顯示「家」
+    const out: Place[] = [];
+    if (text === '家') out.push({ name: '家', at: [home.x, home.z] });
+    for (const p of list) {
+      if (Math.hypot(p.at[0] - home.x, p.at[1] - home.z) >= HOME_RANGE) out.push(p);
+      else if (!out.some((o) => o.name === '家')) out.push({ name: '家', at: [home.x, home.z] });
+    }
+    // 其他縣市：從新竹上國道開得到的交流道與服務區
+    if (/\d/.test(text) || text.length < 2) return out;
+    const gates = city.edges.flatMap((e) => (e.gate ? [e.gate] : []));
+    const far = this.exits.filter((e) => e.name.includes(text) && gates.some((g) => g.route === e.note && g.s < e.at[0] - 1000)).slice(0, 6);
+    return [...out.slice(0, 14 - far.length), ...far];
+  }
+
+  /** 開始導航；回傳是否找得到路線 */
+  private navigateTo(p: Place): boolean {
+    const s = this.session;
+    if (!s) return false;
+    const { level, car } = s;
+    this.unit.show('nav');
+    if (!(level instanceof CityLevel)) {
+      this.target = { name: p.name, s: p.at[0], route: level.def.motorway?.leg.route ?? level.def.id };
+      return true;
+    }
+    const { home } = level.world;
+    const exit = Number.isNaN(p.at[1]) && !Number.isNaN(p.at[0]);
+    const atHome = Math.hypot(p.at[0] - home.x, p.at[1] - home.z) < HOME_RANGE;
+    const goal = p === NEAREST || Number.isNaN(p.at[0]) ? null
+      : exit ? { name: p.name, to: { route: p.note!, s: p.at[0] } }
+        : atHome ? { name: '家', to: [home.x, home.z] as [number, number] } : { name: p.name, to: p.at };
+    if (!level.navigate(goal, car.position)) return false;
+    level.guiding = true;
+    this.departed = true;
+    this.finished = false;
+    this.roadIndex = level.road.nearest(car.position.x, car.position.z).index;
+    if (goal && !exit && !atHome) this.remember({ name: p.name, at: p.at });
+    return true;
+  }
+
+  private stopGuiding(): void {
+    this.target = null;
+    if (this.session?.level instanceof CityLevel) this.session.level.guiding = false;
+  }
+
+  /** 最近的目的地（不含家） */
+  private recent(): Place[] {
+    try {
+      const v = JSON.parse(localStorage.getItem(RECENT) ?? '[]') as Place[];
+      return Array.isArray(v) ? v.filter((p) => typeof p?.name === 'string' && Array.isArray(p.at) && p.at.every(Number.isFinite)).slice(0, 5) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private remember(p: Place): void {
+    try {
+      localStorage.setItem(RECENT, JSON.stringify([p, ...this.recent().filter((r) => r.name !== p.name)].slice(0, 5)));
+    } catch {
+      /* 存不了就算了 */
+    }
+  }
+
+  /** 目前的指引；at 是道路里程 */
+  private guide(at: number): Guidance | null {
+    const level = this.session!.level;
+    if (level instanceof CityLevel) {
+      if (!level.guiding) return null;
+      const g = guidance(level.world.turns, at, level.road.length, level.goal?.name ?? NEAREST.name, 30);
+      // 目的地在國道上：加上上國道之後的距離與時間
+      const { to } = level.goal ?? {};
+      const gate = level.world.gate;
+      const more = to && !Array.isArray(to) && gate ? to.s - gate.s : 0;
+      return { ...g, remain: g.remain + more, minutes: g.minutes + Math.round(more / 1000 / 95 * 60) };
+    }
+    const t = this.target;
+    if (!t) return null;
+    const here = at + (level.def.motorway?.leg.from ?? 0);
+    if (here > t.s) {
+      this.target = null;
+      if (this.state === 'driving') this.hud.toast(`到了：${t.name}`);
+      return null;
+    }
+    return straightTo(t, here, level.def.motorway ? 95 : 42);
+  }
+
+  private goalPoint(level: Level): [number, number] | null {
+    if (level instanceof CityLevel) {
+      const p = level.road.samples.at(-1)!;
+      return [p.x, p.z];
+    }
+    const s = this.target ? this.target.s - (level.def.motorway?.leg.from ?? 0) : -1;
+    if (s < 0 || s > level.road.length) return null;
+    const p = level.road.at(level.road.nearestS(s));
+    return [p.x, p.z];
+  }
+
   /** 路面抓地倍率：濕、積雪，以及背陽處的冰 */
   private grip(): number {
-    const { level, mode } = this.session!;
-    const e = mode.env;
+    const { level, env } = this.session!;
+    const e = env.preset;
     const ice = e.snow * level.ice[this.roadIndex];
     return lerp((1 - 0.24 * Math.max(e.wet, e.rain)) * (1 - 0.25 * e.snow), 0.5, ice);
   }
@@ -763,7 +951,7 @@ export class Game {
       root.quaternion.setFromAxisAngle(new Vector3(0, 1, 0), Math.atan2(at.fx, at.fz) + 1.2 + this.orbit);
       this.pos.copy(root.position);
     }
-    this.visual.wetness = Math.max(s.mode.env.rain, s.mode.env.wet * 0.5);
+    this.visual.wetness = Math.max(env.preset.rain, env.preset.wet * 0.5);
     this.visual.update(time, car, this.lights);
     s.lamps.update(this.visual.headlights, env.mist, env.light.night);
     if (level instanceof CityLevel) level.setNight(env.light.night);
@@ -794,7 +982,14 @@ export class Game {
 
     const road = level.road;
     const at = road.at(this.roadIndex).s;
-    env.update(time, { camera: cam, velocity: running ? car.velocity : new Vector3(), s: at, remaining: road.closed ? Infinity : road.length - at });
+    this.sky.update(time, env, this.station(level), (angle, distance) => {
+      const at2 = new Vector3(cam.position.x + Math.sin(angle) * distance, cam.position.y + 600, cam.position.z + Math.cos(angle) * distance);
+      if (running) this.audio.ambience?.thunder(at2, distance);
+    });
+    // 天黑或下起雨時自動開燈，天亮雨停後關掉；中間可以自己切換
+    const dark = env.light.night > 0.5 || env.preset.rain > 0.3 || env.preset.fogDensity > 0.006;
+    if (dark !== this.dark) this.dark = this.lights = dark;
+    env.update(time, { tunnel: level.sheltered(at, cam.position), camera: cam, velocity: running ? car.velocity : new Vector3(), s: at, remaining: road.closed ? Infinity : road.length - at });
     // 分段載入跟著車子（照片模式的鏡頭可以飛遠，改跟鏡頭）
     level.update(time, cam.position, this.photo ? null : s.car.position);
     this.renderer.car = root;
@@ -840,7 +1035,7 @@ export class Game {
     const night = env.light.night;
     const tunnel = level.tunnelAt(at);
     if (this.state === 'driving') {
-      const air = entry.id === 'wuling' && this.weather.current ? this.weather.current.temperature : 24 - (altitude ?? 0) * 0.006;
+      const air = (entry.id === 'wuling' || this.settings.sky.weather === 'live') && this.weather.current ? this.weather.current.temperature : 24 - (altitude ?? 0) * 0.006;
       this.status.update(dt, car, car.car, air);
     }
     const f = new Vector3(0, 0, 1).applyQuaternion(this.rot);
@@ -848,7 +1043,8 @@ export class Game {
       hour: env.hour, night, tunnel, altitude, place: this.place(at), level: def.name, road, index: this.roadIndex,
       x: this.pos.x, z: this.pos.z, yaw: Math.atan2(f.x, f.z),
       streets: level instanceof CityLevel ? level.streets : undefined,
-      stops: def.city ? def.city.turns.map((t) => ({ name: t.text, s: t.s })) : [...(def.lots ?? []), ...(def.trailheads ?? [])],
+      guide: this.guide(at), goal: this.goalPoint(level),
+      stops: def.city ? [] : [...(def.lots ?? []), ...(def.trailheads ?? [])],
       spec: car.car, sim: car, status: this.status, windowOpen: this.windowOpen,
     };
     // 車內視角：網址播放的畫面直接貼在中控台螢幕上
@@ -857,6 +1053,7 @@ export class Game {
     // 白天亮、晚上與隧道內調暗
     this.glow = damp(this.glow, lerp(0.95, 0.42, Math.max(night, tunnel * 0.7)), 1.5, dt);
     this.visual.setScreen(this.unit.screen.texture, this.glow);
+    this.navMap.update(dt, this.settings.navMap && this.state === 'driving', frame, this.unit.gps);
   }
 
 /**
@@ -1123,14 +1320,13 @@ export class Game {
       label: name,
       hint: at ? `直線距離 ${(Math.hypot(at[0] - car.position.x, at[1] - car.position.z) / 1000).toFixed(1)} km` : '接上國道，可以一路開到台北或高雄',
       confirm: () => {
-        const ok = level.navigate(at ? { name, at } : null, car.position);
-        this.hud.toast(ok ? `導航：${name}` : '找不到開得到的路線');
+        this.hud.toast(this.navigateTo(at ? { name, at } : NEAREST) ? `導航：${name}` : '找不到開得到的路線');
         this.resume();
       },
     });
     const { home: h, city } = level.world;
     const spots: MenuItem[] = [go('最近的國道', null), go('家', [h.x, h.z]), ...LANDMARKS.map((l) => go(l.name, l.at)), ...(city.info.places ?? []).map((p) => go(p.name, p.at))];
-    items.push({ label: '導航目的地', hint: `目前：${level.goal?.name ?? '最近的國道'}`, confirm: () => this.menu.push(() => ({ title: '導航目的地', items: spots })) });
+    items.push({ label: '導航目的地', hint: `目前：${level.goal?.name ?? '最近的國道'}`, confirm: () => this.menu.push(() => ({ title: '導航目的地', items: [{ label: '輸入地址或地點…', hint: '打開車機的導航頁', confirm: () => { this.menu.close(); this.openUnit(); this.unit.show('nav'); } }, ...spots] })) });
     return items;
   }
 
@@ -1267,7 +1463,7 @@ export class Game {
     const level = this.session!.level;
     if (level instanceof CityLevel) {
       const next = level.world.turns.find((t) => t.s > at + 5);
-      return `${level.street(this.pos.x, this.pos.y, this.pos.z)}${next ? `　${metres(next.s - at)} 後${next.text}` : ''}`;
+      return `${level.street(this.pos.x, this.pos.y, this.pos.z)}${next && level.guiding && !this.settings.navMap ? `　${metres(next.s - at)} 後${next.text}` : ''}`;
     }
     if (def.motorway && this.trip)
       return [
@@ -1278,7 +1474,7 @@ export class Game {
   }
 
   private updateSound(dt: number, at: number, running: boolean): void {
-    const { car, level, mode, env } = this.session!;
+    const { car, level, env } = this.session!;
     const open = !!this.visual.car.shape.open;
     this.windowAt = approach(this.windowAt, open || this.windowOpen ? 1 : 0, dt / 1.2);
     const cabin = this.renderer.cockpit ? 1 : 0;
@@ -1288,9 +1484,9 @@ export class Game {
       view: cam.matrixWorldInverse, body: this.visual.root.matrixWorld,
       place: { tunnel, canyon: level.echo[this.roadIndex] * (1 - tunnel) },
       cabin, window: this.windowAt, playing: this.music.playing || this.unit.web.inCabin,
-      car: running ? this.sense.read(car, level.road, this.roadIndex, { tunnel, cabin, wet: mode.env.rain > 0.3 ? 0.4 : 1, shoulder: this.shoulder }) : null,
+      car: running ? this.sense.read(car, level.road, this.roadIndex, { tunnel, cabin, wet: env.preset.rain > 0.3 ? 0.4 : 1, shoulder: this.shoulder }) : null,
       ambience: running
-        ? { camera: cam.position, altitude: (level.def.baseAltitude ?? 0) + this.pos.y, hour: env.hour, rain: mode.env.rain, snow: mode.env.snow, tunnel, cabin }
+        ? { camera: cam.position, altitude: (level.def.baseAltitude ?? 0) + this.pos.y, hour: env.hour, rain: env.preset.rain, snow: env.preset.snow, tunnel, cabin }
         : null,
     });
   }

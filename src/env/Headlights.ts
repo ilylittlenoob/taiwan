@@ -9,7 +9,8 @@ export class Headlights {
   private readonly beam = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
-    blending: THREE.AdditiveBlending,
+    // 只加顏色、不動 alpha：畫面的 alpha 超過 1 時後製會把那一塊變暗
+    blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
     side: THREE.DoubleSide,
     uniforms: { strength: { value: 0 } },
     vertexShader: /* glsl */ `

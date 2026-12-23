@@ -1,4 +1,4 @@
-import { guide, type City, type CityTileData, type Gate, type Turn } from '../city/CityData';
+import { guide, SPEED, type City, type CityTileData, type Edge, type Gate, type Near, type Turn } from '../city/CityData';
 import { HOME_STYLE, layoutHome, tm2, type HomePlan, type HomeStyle } from '../city/home';
 import { loadCity, loadFar, loadTile, type CityFar } from '../city/load';
 import { BASE, type EnvironmentPreset } from '../env/presets';
@@ -73,20 +73,52 @@ export async function loadHsinchu(): Promise<LevelDefinition> {
   };
 }
 
-/** 導航：從家（from 為 null）或某個位置到 goal；goal 為 null 時是最近的國道 */
-export function planRoute(city: City, home: HomePlan, from: { x: number; y: number; z: number } | null, goal: [number, number] | null = null): { points: [number, number, number][]; turns: Turn[]; gate: Gate | null } {
+/** 導航的終點：座標、指定的國道方向（開到某個里程之前的交流道），null 是最近的國道 */
+export type RouteGoal = [number, number] | { route: string; s: number } | null;
+
+type Steps = { edge: Edge; forward: boolean }[];
+
+/** 開到某條路的中間：從兩頭開進去各算一次，選比較快的 */
+function routeTo(city: City, near: Near, end: Near): Steps | null {
+  const { edge, s } = end;
+  if (edge === near.edge && (s >= near.s || !edge.oneway)) return [{ edge, forward: s >= near.s }];
+  // 市區的目的地不走國道：開上國道主線會接到國道關卡
+  const motorway = (e: Edge) => !!e.gate;
+  const seconds = (r: Steps) => r.reduce((t, v) => t + v.edge.length / SPEED[v.edge.cls], 0);
+  const options = [{ node: edge.a, forward: true, rest: s }, ...(edge.oneway ? [] : [{ node: edge.b, forward: false, rest: edge.length - s }])].flatMap((o) => {
+    const r = city.route(near, (_, n) => n === o.node, motorway);
+    return r ? [{ steps: [...r, { edge, forward: o.forward }], time: seconds(r) + o.rest / SPEED[edge.cls] }] : [];
+  });
+  return options.sort((p, q) => p.time - q.time)[0]?.steps ?? null;
+}
+
+/** 導航：從家（from 為 null）或某個位置到 goal */
+export function planRoute(city: City, home: HomePlan, from: { x: number; y: number; z: number } | null, goal: RouteGoal = null): { points: [number, number, number][]; turns: Turn[]; gate: Gate | null } {
   const near = from ? city.nearest(from.x, from.z, from.y, 300) : home.road;
   if (!near) throw new Error('附近沒有道路');
+  const spot = Array.isArray(goal) ? goal : null;
+  const way = goal && !Array.isArray(goal) ? goal : null;
   // 回家：終點是家門口那條巷子
-  const back = !!goal && Math.hypot(goal[0] - home.x, goal[1] - home.z) < 1;
-  const end = back ? home.road : goal ? city.nearest(goal[0], goal[1], null, 600, (e) => e.cls >= 2 && !e.bridge) : null;
-  // 市區的目的地不走國道：開上國道主線會接到國道關卡
-  const route = city.route(near, end ? (e) => e === end.edge : (e) => !!e.gate, end ? (e) => !!e.gate : undefined) ?? city.route(near, (e) => !!e.gate);
+  const back = !!spot && Math.hypot(spot[0] - home.x, spot[1] - home.z) < 1;
+  const gate = (e: Edge) => !!e.gate && (!way || (e.gate.route === way.route && e.gate.s < way.s - 500));
+  let end: Near | null = null;
+  let route: Steps | null = null;
+  if (!spot) route = city.route(near, gate);
+  else {
+    // 最近的路可能是開不到的孤立小段，換下一條
+    const tried = new Set<Edge>();
+    for (let k = 0; k < 12 && !route; k++) {
+      end = back && !k ? home.road : city.nearest(spot[0], spot[1], null, 600, (e) => e.cls >= 2 && e.cls !== 7 && !e.bridge && !tried.has(e));
+      if (!end) break;
+      tried.add(end.edge);
+      route = routeTo(city, near, end);
+    }
+  }
   if (!route) throw new Error('找不到路線');
   const lead: [number, number, number][] = from ? [] : [[home.x, home.y, home.z], [(home.front[0] * 2 + home.road.x) / 3, home.y, (home.front[1] * 2 + home.road.z) / 3]];
-  const g = guide(city, route, near, lead);
+  const g = guide(city, route, near, lead, end);
   // 家附近的巷名不顯示
-  const total = route.reduce((s, r) => s + r.edge.length, 0);
+  const total = g.points.reduce((s, p, i) => (i ? s + Math.hypot(p[0] - g.points[i - 1][0], p[2] - g.points[i - 1][2]) : 0), 0);
   const hide = (s: number) => (!from && s < 160) || (back && s > total - 400);
   const turns = g.turns.map((t) => (hide(t.s) ? { ...t, text: t.text.split(' ')[0].replace(/^進入.*/, '') } : t)).filter((t) => t.text);
   return { ...g, points: thin(g.points), turns };

@@ -13,7 +13,8 @@
 - far.bin  整個西部 100 m 一格的土地使用（遠景的顏色與夜間的燈光）
 - index.json  格子索引
 
-樓層：OSM 有 building:levels 或 height 就用，否則依地區與建築大小推估（沒有 DSM）。
+樓層：data/highway-dsm.bin.gz（tools/crop-dsm.mjs 由內政部 DSM 算出）有涵蓋的地方用實測高度，量不到的小房子跟鄰屋；
+沒有涵蓋的地方用 OSM 的 building:levels 或 height，再不行依地區與建築大小推估。
 """
 import gzip, json, math, os, shutil, sys, time
 import numpy as np
@@ -26,7 +27,7 @@ from pyproj import Transformer
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 SRC = os.path.join(ROOT, 'data/overture/highway')
-OUT = os.path.join(ROOT, 'public/levels/highway/scenery')
+OUT = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(ROOT, 'public/levels/highway/scenery')
 T, CELL, N = 4000, 10, 400
 NEAR, REACH, CLEAR = 200, 2050, 33   # 完整輪廓、簡化方塊的範圍；中心線兩側這麼近不放建築
 GRASS, TOWN, INDUSTRY, PADDY, POND, CANE, BANANA, ORCHARD, FOREST, WATER, GRAVEL, PARK, SCRUB, CEMETERY, DRY, VERGE = range(16)
@@ -197,6 +198,51 @@ def infer(i, land):
     if not town: return kind, 1 + (q > .35) + (q > .8)
     return kind, (3 if big[i] > .4 else 2) + int(q * 3)
 
+# ── 實測高度 ──
+FLOOR = [3.2, 3.1, 5, 4.2, 5, 3.6, 3.8, 2.8]  # 和 src/city/tile.ts 相同
+DSM = {}
+if os.path.exists(f'{ROOT}/data/highway-dsm.bin.gz'):
+    head, body = gzip.open(f'{ROOT}/data/highway-dsm.bin.gz').read().split(b'\n', 1)
+    n = json.loads(head)['n']
+    for k, key in enumerate(json.loads(head)['keys']): DSM[tuple(map(int, key.split('_')))] = np.frombuffer(body, np.uint8, n * n, k * n * n).reshape(n, n)
+def measured(i):
+    """屋頂高度（公尺）與量到的點數"""
+    x0_, z0_, x1_, z1_ = shapely.bounds(g[i])
+    if (int(center[i, 0] // T), int(center[i, 1] // T)) not in DSM: return None
+    a, b = np.meshgrid(np.arange(math.ceil(x0_ / 20), math.floor(x1_ / 20) + 1), np.arange(math.ceil(z0_ / 20), math.floor(z1_ / 20) + 1))
+    a, b = a.ravel(), b.ravel()
+    if not len(a): return None
+    core = shapely.buffer(g[i], -1.2)
+    ok = shapely.contains_xy(g[i] if shapely.is_empty(core) else core, a * 20, b * 20)
+    v = [t[q % 200, p % 200] for p, q in zip(a[ok].tolist(), b[ok].tolist()) if (t := DSM.get((p // 200, q // 200))) is not None]
+    v = [q / 2 for q in v if q != 255]
+    if not v: return None
+    top = float(np.percentile(v, 65))
+    return (top, len(v)) if top > 2.2 else None
+rows = np.nonzero(keep)[0]
+roof = {i: m for i in rows.tolist() if (m := measured(i))} if DSM else {}
+small = [i for i in roof if area[i] < 350]
+near_small = STRtree(shapely.points(center[small])) if small else None
+def refit(i, kind, lv):
+    """用實測或鄰屋的高度決定種類與樓層（規則和 build-city.py 相同）"""
+    m, known = roof.get(i), bool(nf[i] or h[i])
+    if kind in (SHED, TEMPLE) or near_small is None: return kind, lv, '推估'
+    around = None
+    if m is None:
+        if known or kind not in (HOUSE, SHOP) or area[i] > 350: return kind, lv, '推估'
+        q = near_small.query(shapely.points(center[i]), predicate='dwithin', distance=45)
+        if not len(q): return kind, lv, '推估'
+        q = sorted(q, key=lambda k: math.hypot(*(center[small[k]] - center[i])))[:5]
+        around = float(np.median([roof[small[k]][0] for k in q]))
+    elif known and m[1] < 3: return kind, lv, '推估'
+    top = m[0] if m else around
+    if kind == TIN and top > 15: kind = OFFICE
+    if kind == HOUSE and top > 21: kind = TOWER
+    if kind == TOWER and top < 17: kind = HOUSE if area[i] < 900 else SHOP
+    return kind, int(min(85, max(1, round(top / FLOOR[kind])))), '實測' if m else '鄰屋'
+use = dict(實測=0, 鄰屋=0, 推估=0)
+if DSM: log('實測高度', len(roof), '棟；涵蓋', len(DSM), '格')
+
 shutil.rmtree(OUT, ignore_errors=True); os.makedirs(OUT)
 where = {}
 for i in np.nonzero(keep)[0]: where.setdefault((int(center[i, 0] // T), int(center[i, 1] // T)), []).append(i)
@@ -228,6 +274,7 @@ for ti, tj in tiles:
     for i in mine:
         cx, cz = center[i] - [x0, z0]
         kind, lv = infer(i, land[int(cz // CELL), int(cx // CELL)])
+        kind, lv, how = refit(i, kind, lv); use[how] += 1
         floors.append((kind, lv))
         ring = None
         if dist[i] < NEAR:
@@ -245,6 +292,7 @@ for ti, tj in tiles:
     data = gzip.compress(raw, 9, mtime=0)
     open(f'{OUT}/{ti}_{tj}.bin', 'wb').write(data); total += len(data)
     stat += np.bincount(land.ravel(), minlength=16)
+log('樓層來源', use)
 log('格子', len(tiles), f'{total / 1e6:.1f} MB', '土地 %', (stat / stat.sum() * 100).round(1).tolist())
 F = np.array(floors)
 for k in range(8): print('  種類', k, int((F[:, 0] == k).sum()), '平均樓層', F[F[:, 0] == k][:, 1].mean().round(1), '最高', F[F[:, 0] == k][:, 1].max())

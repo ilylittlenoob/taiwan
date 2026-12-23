@@ -18,7 +18,7 @@ export function makeSky(p: EnvironmentPreset, flatClouds: boolean): Sky {
   u.mieDirectionalG.value = 0.82;
   u.cloudCoverage.value = flatClouds ? lerp(p.cloudCover, 0.85, p.rain) : 0; // 體積雲開啟時不重複畫
   u.cloudDensity.value = 0.5;
-  Object.assign(u, { horizon: { value: new THREE.Color() }, haze: { value: 0 }, night: { value: 0 }, overcast: { value: 0 }, skyTurn: { value: new THREE.Matrix4() }, milkyPole: { value: GALACTIC_POLE }, milkyCenter: { value: GALACTIC_CENTER } });
+  Object.assign(u, { horizon: { value: new THREE.Color() }, haze: { value: 0 }, night: { value: 0 }, overcast: { value: 0 }, moonlit: { value: 0 }, skyTurn: { value: new THREE.Matrix4() }, milkyPole: { value: GALACTIC_POLE }, milkyCenter: { value: GALACTIC_CENTER } });
 
   const tail = 'gl_FragColor = vec4( texColor, 1.0 );';
   const disc = '760.0 * sundisc';
@@ -26,7 +26,7 @@ export function makeSky(p: EnvironmentPreset, flatClouds: boolean): Sky {
     throw new Error('three 的 Sky shader 已改變，請更新 skyDome.ts');
   m.fragmentShader = m.fragmentShader
     .replace('void main() {', /* glsl */ `uniform vec3 horizon, milkyPole, milkyCenter;
-uniform float haze, night, overcast;
+uniform float haze, night, overcast, moonlit;
 uniform mat4 skyTurn;
 float mHash(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
 float mNoise(vec3 p) {
@@ -57,7 +57,7 @@ void main() {`)
       texColor += (1.0 - night) * vec3(0.07, 0.17, 0.36) * mix(0.75, 0.15, smoothstep(0.1, 0.6, vSunDirection.y));
       float up = max(direction.y, 0.0);
       texColor += night * vec3(0.004, 0.0075, 0.02) * (1.0 - up * 0.5);
-      if (night > 0.01 && showSunDisc > 0.5) texColor += night * milkyWay(direction) * 0.16 * smoothstep(0.0, 0.35, up) * (1.0 - overcast);
+      if (night > 0.01 && showSunDisc > 0.5) texColor += night * milkyWay(direction) * 0.16 * smoothstep(0.0, 0.35, up) * (1.0 - overcast) * (1.0 - 0.8 * moonlit);
       // 太陽附近的天空亮度可以到好幾倍，直接進光暈會把整個畫面洗白：超過 0.75 的部分壓縮，上限約 1.25
       float skyLum = max(texColor.r, max(texColor.g, texColor.b));
       if (skyLum > 0.75 && skyLum < 25.0) texColor *= (0.75 + 0.5 * (1.0 - exp((0.75 - skyLum) * 1.4))) / skyLum;
@@ -70,6 +70,39 @@ void main() {`)
       gl_FragColor = vec4( texColor, 1.0 );`,
     );
   return sky;
+}
+
+/** 月亮：永遠畫在天空最遠處，明暗面由太陽的方向決定。比真實大一倍，遊戲的視角廣，太小看不出月相 */
+export function makeMoon(): THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial> {
+  const mat = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    // 只加顏色、不動 alpha：畫面的 alpha 超過 1 時後製會把那一塊變暗
+    blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+    uniforms: { dir: { value: new THREE.Vector3(0, -1, 0) }, sun: { value: new THREE.Vector3(1, 0, 0) }, fade: { value: 1 } },
+    vertexShader: /* glsl */ `
+      uniform vec3 dir;
+      varying vec3 vN;
+      void main() {
+        vN = normalize(position);
+        gl_Position = projectionMatrix * vec4(mat3(viewMatrix) * (dir + position * 0.0095), 1.0);
+        gl_Position.z = gl_Position.w * 0.99999;
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform vec3 dir, sun;
+      uniform float fade;
+      varying vec3 vN;
+      float h(vec3 p) { return sin(p.x * 5.1 + 1.0) * sin(p.y * 4.3 + 2.2) * sin(p.z * 6.2) + 0.5 * sin(p.x * 11.0 + p.y * 7.0) * sin(p.z * 13.0 + p.y * 9.0); }
+      void main() {
+        if (dot(vN, dir) > 0.0) discard;
+        float lit = smoothstep(-0.05, 0.25, dot(vN, sun));
+        float sea = 1.0 - 0.28 * smoothstep(0.0, 0.5, h(vN));
+        gl_FragColor = vec4(vec3(1.0, 0.95, 0.86) * (lit * sea * 1.5 + 0.012) * fade * smoothstep(-0.01, 0.05, dir.y), 1.0);
+      }`,
+  });
+  const m = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 24), mat);
+  m.frustumCulled = false;
+  m.renderOrder = -1;
+  return m;
 }
 
 /** 三層山脈剪影，越遠越接近天色。沒有遠景地形的關卡使用。 */

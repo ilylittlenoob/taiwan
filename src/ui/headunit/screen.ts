@@ -2,6 +2,7 @@ import { CanvasTexture, SRGBColorSpace } from 'three';
 import { clamp, smoothstep } from '../../core/math';
 import type { Weather } from '../../env/WeatherService';
 import type { MusicPlayer } from '../../media/MusicPlayer';
+import { TURN_ICON } from '../nav';
 import { clock, duration, metres, nextStop, type Gps, type UnitFrame } from './frame';
 
 export type PageId = 'music' | 'video' | 'nav' | 'car' | 'weather';
@@ -55,14 +56,30 @@ export function drawMap(g: CanvasRenderingContext2D, w: number, h: number, f: Un
   };
   const last = f.road.closed ? samples.length : samples.length - 1;
   f.streets?.draw(g, fix.x, fix.z, reach, 10 / Math.max(0.7, k), t.panel, t.road);
-  g.lineWidth = 15 / Math.max(0.7, k);
-  g.strokeStyle = t.panel;
-  trace(0, last);
-  g.lineWidth = 10 / Math.max(0.7, k);
-  g.strokeStyle = t.road;
-  trace(0, last);
-  g.strokeStyle = t.accent;
-  trace(fix.index, f.road.closed ? Math.min(last, fix.index + 400) : last);
+  // 城市：街道已經畫了，只在導航時標出路線
+  if (!f.streets) {
+    g.lineWidth = 15 / Math.max(0.7, k);
+    g.strokeStyle = t.panel;
+    trace(0, last);
+    g.lineWidth = 10 / Math.max(0.7, k);
+    g.strokeStyle = t.road;
+    trace(0, last);
+  }
+  if (!f.streets || f.guide) {
+    g.lineWidth = 10 / Math.max(0.7, k);
+    g.strokeStyle = t.accent;
+    trace(fix.index, f.road.closed ? Math.min(last, fix.index + 400) : last);
+  }
+  if (f.goal && f.guide) {
+    const r = 11 / Math.max(0.5, k);
+    g.beginPath();
+    g.arc(f.goal[0], f.goal[1], r, 0, Math.PI * 2);
+    g.fillStyle = '#e0392b';
+    g.strokeStyle = '#fff';
+    g.lineWidth = r * 0.4;
+    g.fill();
+    g.stroke();
+  }
   g.restore();
 
   g.save();
@@ -136,12 +153,12 @@ export class UnitScreen {
   }
 
   /** boot 是開機後的秒數。開機時 30 Hz，平常 8 Hz 就夠。 */
-  update(dt: number, page: PageId, f: UnitFrame, gps: Gps, music: MusicPlayer, weather: Weather | null, boot: number, volume: number, web: string | null): void {
+  update(dt: number, page: PageId, f: UnitFrame, gps: Gps, music: MusicPlayer, weather: Weather | null, boot: number, volume: number, web: string | null, place: string): void {
     this.wait -= dt;
     if (this.wait > 0) return;
     this.wait = boot < BOOT ? 1 / 30 : 1 / 8;
     if (boot < BOOT) drawBoot(this.g, this.w, this.h, boot);
-    else this.draw(page, f, gps, music, weather, volume, web);
+    else this.draw(page, f, gps, music, weather, volume, web, place);
     this.texture.needsUpdate = true;
   }
 
@@ -156,14 +173,14 @@ export class UnitScreen {
     g.fillText(t, x, y);
   }
 
-  private draw(page: PageId, f: UnitFrame, gps: Gps, music: MusicPlayer, weather: Weather | null, volume: number, web: string | null): void {
+  private draw(page: PageId, f: UnitFrame, gps: Gps, music: MusicPlayer, weather: Weather | null, volume: number, web: string | null, place: string): void {
     const { g, w, h } = this;
     const t = f.night > 0.5 || f.tunnel > 0.5 ? NIGHT : DAY;
     g.fillStyle = t.bg;
     g.fillRect(0, 0, w, h);
     if (page === 'nav') this.nav(f, gps, t);
     else if (page === 'car') this.car(f, t);
-    else if (page === 'weather') this.weather(weather, t);
+    else if (page === 'weather') this.weather(weather, t, place);
     else if (page === 'video') {
       this.text(web ?? '網路影音', w / 2, 270, 58, t.ink, 'center', 700);
       this.text(web ? '播放中' : '按 M 或 View 鍵開啟車機，貼上網址', w / 2, 350, 34, t.dim, 'center');
@@ -216,6 +233,23 @@ export class UnitScreen {
     g.translate(0, 66);
     drawMap(g, w, h - 66, f, gps, t, 1);
     g.restore();
+    const a = f.guide;
+    if (a && !gps.lost) {
+      g.fillStyle = '#12603a';
+      g.fillRect(24, 90, 560, 150);
+      g.save();
+      g.translate(40, 108);
+      g.scale(4.7, 4.7);
+      g.strokeStyle = '#fff';
+      g.lineWidth = 2.4;
+      g.lineCap = g.lineJoin = 'round';
+      g.stroke(new Path2D(TURN_ICON[a.kind]));
+      g.restore();
+      this.text(metres(a.distance), 176, 134, 52, '#fff', 'left', 700, 390);
+      this.text(a.text, 176, 196, 32, '#e4f5ea', 'left', 600, 390);
+      this.text(`${a.goal}　${metres(a.remain)}　約 ${a.minutes} 分鐘`, 46, 272, 28, t.ink, 'left', 700, 700);
+      return;
+    }
     g.fillStyle = t.panel;
     g.fillRect(24, 90, 330, 150);
     this.text(gps.fix?.altitude == null ? f.level : `海拔 ${Math.round(gps.fix.altitude)} m`, 46, 134, 42, t.ink, 'left', 700, 290);
@@ -244,11 +278,11 @@ export class UnitScreen {
     s.tyres.forEach((v, i) => this.text(String(Math.round(v)), i % 2 ? 880 : 660, i > 1 ? 400 : 230, 64, v > 105 ? '#d8412f' : t.ink, 'center', 700));
   }
 
-  private weather(v: Weather | null, t: Theme): void {
-    if (!v) return this.text('尚未取得武嶺天氣', this.w / 2, 300, 44, t.dim, 'center');
+  private weather(v: Weather | null, t: Theme, place: string): void {
+    if (!v) return this.text(`尚未取得${place}天氣`, this.w / 2, 300, 44, t.dim, 'center');
     this.text(`${Math.round(v.temperature)}°`, 70, 230, 170, t.ink, 'left', 700);
     this.text(v.kind, 74, 370, 60, t.ink, 'left', 700);
-    this.text('武嶺 即時天氣', 74, 440, 30, t.dim);
+    this.text(`${place} 即時天氣`, 74, 440, 30, t.dim);
     [['風速', `${Math.round(v.windSpeed)} km/h`], ['能見度', `${(v.visibility / 1000).toFixed(1)} km`], ['日出', v.sunrise], ['日落', v.sunset]].forEach(([a, b], i) => {
       this.text(a, 560, 160 + i * 84, 32, t.dim);
       this.text(b, 960, 160 + i * 84, 40, t.ink, 'right', 700);
