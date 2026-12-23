@@ -146,6 +146,7 @@ tests/
 - **隱私**：家的住址與座標只能放在 `config/home.local.json`（已在 .gitignore），不可提交，也不可出現在畫面、存檔、報告、測試或註解；畫面只顯示「家」。
 - **城市路網**：不要手改 `roads.json`；高低不對就改 `settle.ts` 再重跑 `bake-city.mjs`（六個城市都要重跑、重掃），只有一處解不開就加進 `cities.json` 的 `shift`、`drop`、`lift`、`merge`。改 `tile.ts` 後六個城市都要重掃。
 - **公開版的起點**（`cities.json` 的 `start`）是公開地點，不可用任何人的住址。新竹是使用者指定的竹中車站正對面（車站模型是 `LandmarkModels.ts` 的 `railstation`，月台高度要配合 `CityStream.railway` 的高架軌面）；其他城市選平坦、不在學校裡、離大路近的路。只改 `start` 時，`public/levels/<城市>/city.json` 的 `home` 要一起改。
+- **城市的其他起點**：`cities.json` 的 `starts`（區域座標，只能是公開地點）加一筆，再到 `registry.ts` 加一個 `LevelEntry`（`loadTown(城市, 起點)`，`start` 是選單上的名稱）。和原本共用同一張地圖（`def.id` 不變），掃描用 `--level hsinchu-jubei`。
 - **城市的穿山隧道**（`Edge.tunnel`）：地面不為它整平（`City.ground` 會略過），洞口的地面三角形由 `tile.ts` 拿掉；路面、內壁、洞口在 `tunnel()`。覆土不到 8 m 的部分做成路塹。平地的「地下道」不是隧道，是挖深的平面道路。路邊落差 2 m 以上會自動加護欄。
 - **導航**：目的地離家 60 m 內一律當作「家」，不可顯示地址，也不可存進最近的目的地。輸入的文字不可送到任何網站。目的地在路的中間：`planRoute` 算到那裡為止（`tests/city.test.ts`）。
 - **天氣**：場景一律讀 `env.preset`（每幀會變），不要讀 `mode.env`（關卡原本的設定）。天氣服務只能送 `stations.ts` 的固定座標。加法混色的 ShaderMaterial 不可寫入 alpha，畫面會出現暗斑。

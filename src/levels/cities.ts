@@ -1,6 +1,6 @@
 import { guide, SPEED, type City, type CityTileData, type Edge, type Gate, type Near, type Turn } from '../city/CityData';
 import { HOME_STYLE, layoutHome, tm2, type HomePlan, type HomeStyle } from '../city/home';
-import { cityTitle, type CityId } from '../city/landmarks';
+import { citySetup, cityTitle, type CityId } from '../city/landmarks';
 import { loadCity, loadFar, loadTile, type CityFar } from '../city/load';
 import { BASE, type EnvironmentPreset } from '../env/presets';
 import type { LevelDefinition, LevelMode } from './types';
@@ -50,13 +50,19 @@ async function localHome(): Promise<LocalHome | null> {
   }
 }
 
-export async function loadTown(id: CityId): Promise<LevelDefinition> {
+/** start 是 cities.json 的 starts 其中一個；省略就是城市的主要起點 */
+export async function loadTown(id: CityId, start?: string): Promise<LevelDefinition> {
   const path = `${import.meta.env.BASE_URL}levels/${id}/`;
   // worker 的相對路徑基準不同，一律用完整網址
   const base = typeof document === 'undefined' ? path : new URL(path, document.baseURI).href;
-  const [city, far, mine] = await Promise.all([loadCity(base), loadFar(base), id === 'hsinchu' ? localHome() : null]);
+  const [city, far, mine] = await Promise.all([loadCity(base), loadFar(base), id === 'hsinchu' && !start ? localHome() : null]);
   const { origin, bounds, tile } = city.info;
   let at = city.info.home;
+  if (start) {
+    const spot = citySetup(id).starts?.[start];
+    if (!spot) throw new Error(`沒有起點 ${start}`);
+    at = spot;
+  }
   if (mine) {
     const [x, y] = tm2(mine.lat, mine.lng);
     const p: [number, number] = [x - origin.x, origin.y - y];
@@ -72,7 +78,7 @@ export async function loadTown(id: CityId): Promise<LevelDefinition> {
   const plan = planRoute(city, home, null);
   return {
     id, name: cityTitle(id), points: plan.points, closed: false, baseAltitude: city.info.base, modes: CITY_MODES,
-    city: { city, base, at, home, label: id === 'hsinchu' ? '家' : '車庫', style: { ...HOME_STYLE, ...mine?.style }, far, seed, turns: plan.turns, gate: plan.gate },
+    city: { city, base, at, home, label: id === 'hsinchu' && !start ? '家' : '車庫', style: { ...HOME_STYLE, ...mine?.style }, far, seed, turns: plan.turns, gate: plan.gate },
   };
 }
 

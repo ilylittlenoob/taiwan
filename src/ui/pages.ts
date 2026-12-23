@@ -56,14 +56,14 @@ const KEYS: [KeyAction, string][] = [['steerLeft', '左轉'], ['steerRight', '�
 
 const cycle = <T>(list: readonly T[], v: T, d: number): T => list[(list.indexOf(v) + d + list.length) % list.length];
 
-const HOME = LEVELS.find((l) => l.id === 'hsinchu')!;
+const STARTS = LEVELS.filter((l) => l.start);
 
 export function titlePage(a: GameActions): MenuPage {
   return {
     hero: '台灣山路',
     title: 'Taiwan Mountain Roads',
     items: [
-      { label: '從家裡出發', hint: '新竹，清晨。從車庫開出去，整個新竹縣市都能逛', confirm: () => a.play(HOME, HOME.modes[0]) },
+      { label: '從家裡出發', hint: '新竹，清晨。選一個起點，整個新竹縣市都能逛', confirm: () => a.menu.push(() => startPage(a)) },
       { label: '開始駕駛', hint: '武嶺，清晨', confirm: () => a.play(LEVELS[0], LEVELS[0].modes[0]) },
       { label: '開車逛城市', hint: '臺北・新北、桃園、臺中、臺南、高雄、新竹：真實的街道，每條都能開', confirm: () => a.menu.push(() => levelPage(a, '開車逛城市', LEVELS.filter((l) => l.city))) },
       { label: '選擇關卡', confirm: () => a.menu.push(() => levelPage(a)) },
@@ -72,6 +72,11 @@ export function titlePage(a: GameActions): MenuPage {
       { label: '關於', confirm: () => a.menu.push(aboutPage) },
     ],
   };
+}
+
+/** 新竹的起點：竹中車站、竹北高中 */
+function startPage(a: GameActions): MenuPage {
+  return { title: '從哪裡出發', items: STARTS.map((l) => ({ label: l.start!, hint: l.description, confirm: () => a.play(l, l.modes[0]) })) };
 }
 
 function levelPage(a: GameActions, title = '選擇關卡', list = LEVELS): MenuPage {

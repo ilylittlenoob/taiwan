@@ -21,6 +21,8 @@ export interface LevelEntry {
   /** 國道路線（n1s、n3n）：選單改成國道的出發頁 */
   route?: string;
   load(): Promise<LevelDefinition>;
+  /** 主選單「從家裡出發」可以選的起點名稱 */
+  start?: string;
   /** 城市關卡（選單用） */
   city?: boolean;
 }
@@ -30,7 +32,7 @@ export async function loadLevel(entry: LevelEntry): Promise<LevelDefinition> {
   const def = await entry.load();
   try {
     // 國道的分段用分段自己的 id（highway-n1s-3）
-    const res = await fetch(`${import.meta.env.BASE_URL}levels/${def.motorway ? def.id : entry.id}/fixes.json`);
+    const res = await fetch(`${import.meta.env.BASE_URL}levels/${def.motorway || def.city ? def.id : entry.id}/fixes.json`);
     if (res.ok && res.headers.get('content-type')?.includes('json')) def.fixes = (await res.json()) as LevelDefinition['fixes'];
   } catch {
     // 沒有修正檔
@@ -72,11 +74,21 @@ export const LEVELS: LevelEntry[] = [
   },
   {
     id: 'hsinchu',
-    name: '新竹：從家裡出發',
-    description: '從竹東的家開出巷子，新竹縣市的每條街都能開：竹科、新竹市區、竹北高鐵、頭前溪。導航會帶你上國道，接到國1 或國3。',
+    name: '新竹：竹中車站出發',
+    start: '竹中車站',
+    description: '從竹中車站正對面的車庫出發，新竹縣市的每條街都能開：竹科、新竹市區、竹北高鐵、頭前溪。導航會帶你上國道，接到國1 或國3。',
     modes: CITY_MODES,
     city: true,
     load: () => loadTown('hsinchu'),
+  },
+  {
+    id: 'hsinchu-jubei',
+    name: '新竹：竹北高中出發',
+    start: '竹北高中（陽明交大附中）',
+    description: '從陽明交大附屬竹北高中校門對面的車庫出發，旁邊就是中華路與竹北市區。和竹中車站是同一張新竹地圖。',
+    modes: CITY_MODES,
+    city: true,
+    load: () => loadTown('hsinchu', 'jubei'),
   },
   ...(Object.entries({
     taipei: '臺北市與新北市區（板橋、三重、中和、永和、新莊、新店）。信義區高樓群、環河與建國高架、跨過淡水河的大橋。',

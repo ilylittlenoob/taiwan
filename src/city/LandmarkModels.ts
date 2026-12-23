@@ -15,9 +15,9 @@ interface Model {
   glass: THREE.BufferGeometry[];
   boxes: Box[];
   /** 站名牌：文字、中心位置、寬、高；朝 +Z */
-  signs?: { text: string; sub: string; x: number; y: number; z: number; w: number; h: number }[];
+  signs?: { text: string; sub: string; x: number; y: number; z: number; w: number; h: number; color?: string }[];
 }
-const MODELS: Record<Exclude<Landmark['id'], 'market'>, () => Model> = { gate: eastGate, station, railstation, tower101, tower85, memorial };
+const MODELS: Record<Exclude<Landmark['id'], 'market'>, () => Model> = { gate: eastGate, station, railstation, schoolgate, tower101, tower85, memorial };
 
 /** 地標的模型與碰撞體。數量很少，關卡載入時一次建好。 */
 export class LandmarkModels {
@@ -88,15 +88,15 @@ export class LandmarkModels {
     const c = document.createElement('canvas');
     [c.width, c.height] = [1024, Math.round((1024 * g.h) / g.w)];
     const k = c.getContext('2d')!;
-    k.fillStyle = '#1d4f91';
+    k.fillStyle = g.color ?? '#1d4f91';
     k.fillRect(0, 0, c.width, c.height);
     k.fillStyle = '#fff';
     k.textAlign = 'center';
     k.textBaseline = 'middle';
     k.font = `700 ${c.height * 0.52}px "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif`;
-    k.fillText(g.text, 512, c.height * 0.38);
+    k.fillText(g.text, 512, c.height * 0.38, 980);
     k.font = `500 ${c.height * 0.2}px Arial, sans-serif`;
-    k.fillText(g.sub, 512, c.height * 0.8);
+    k.fillText(g.sub, 512, c.height * 0.8, 980);
     const map = new THREE.CanvasTexture(c);
     map.colorSpace = THREE.SRGBColorSpace;
     map.anisotropy = 4;
@@ -308,6 +308,17 @@ function railstation(): Model {
     parts, glass,
     boxes: [[34, 10, 11, 0, 5, 0], [4.4, 3.4, 23, 0, 1.7, -17], ...legs.map((x): Box => [1.4, 5, 1.8, x, 2.5, PZ]), ...[-1, 1].map((k): Box => [7, 0.9, 1.4, k * 13, 0.4, 12.6]), ...[-10, -3.6, 3.6, 10].map((x): Box => [0.35, 3.9, 0.35, x, 1.9, 9.8])],
     signs: [{ text: '竹中車站', sub: 'Zhuzhong Station', x: 0, y: 4.75, z: 10.56, w: 8, h: 1.7 }],
+  };
+}
+
+/** 竹北高中（陽明交大附中）校門：兩根門柱與校名牆。+Z 朝馬路，車道從中間進去 */
+function schoolgate(): Model {
+  const [STONE, CAP] = [0x9a6a52, 0xe4ded2];
+  const parts = [-4, 4].flatMap((x) => [boxAt(1.1, 3.8, 1.1, x, 1.7, 0, STONE), boxAt(1.4, 0.25, 1.4, x, 3.7, 0, CAP)]);
+  parts.push(boxAt(11, 2.4, 0.5, -10.2, 1, 0, STONE), boxAt(11.3, 0.2, 0.8, -10.2, 2.3, 0, CAP), boxAt(10.6, 0.6, 1.1, -10.2, 0.2, 0.9, 0x4a7a38));
+  return {
+    parts, glass: [], boxes: [[1.1, 4, 1.1, -4, 1.8, 0], [1.1, 4, 1.1, 4, 1.8, 0], [11, 2.4, 0.6, -10.2, 1, 0]],
+    signs: [{ text: '國立陽明交通大學附屬竹北高級中學', sub: 'Jhubei Senior High School', x: -10.2, y: 1.4, z: 0.27, w: 10, h: 1.35, color: '#5a3426' }],
   };
 }
 

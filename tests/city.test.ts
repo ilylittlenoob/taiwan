@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { City, guide, signal, type CityInfo, type CityRoads, type CityTileData, type Near } from '../src/city/CityData';
+import { loadCityForTest } from './cityData';
 import { layoutHome, tm2 } from '../src/city/home';
 import { planRoute } from '../src/levels/cities';
 import { baseMeshes, detailMeshes, owned, type Mesh } from '../src/city/tile';
@@ -60,6 +61,15 @@ describe('新竹城市資料', () => {
     const [fx, fz] = [Math.sin(h.yaw), Math.cos(h.yaw)];
     expect((h.road.x - h.x) * fx + (h.road.z - h.z) * fz).toBeGreaterThan(5);
     for (let d = 0; d < 10; d++) expect(Math.abs(city.ground(h.x + fx * d, h.z + fz * d).y - h.y)).toBeLessThan(0.3);
+  });
+
+  it('其他起點：車庫在校門附近、開得到國道', () => {
+    for (const at of Object.values(CITIES.hsinchu.starts) as [number, number][]) {
+      const c = loadCityForTest();
+      const h = layoutHome(c, ...at);
+      expect(Math.hypot(h.x - at[0], h.z - at[1])).toBeLessThan(30);
+      expect(planRoute(c, h, null).gate).not.toBeNull();
+    }
   });
 
   it('同一路口垂直的兩個方向不會同時綠燈', () => {
