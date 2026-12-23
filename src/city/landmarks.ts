@@ -7,7 +7,7 @@ export const cityTitle = (id: CityId): string => (id === 'hsinchu' ? '新竹：�
 
 /** 地標：取代該處的一般建築。位置取自 Overture 的建築輪廓；yaw 是模型 +Z 的朝向。外型在 LandmarkModels.ts。 */
 export interface Landmark {
-  id: 'gate' | 'station' | 'market' | 'tower101' | 'tower85' | 'memorial';
+  id: 'gate' | 'station' | 'railstation' | 'market' | 'tower101' | 'tower85' | 'memorial';
   name: string;
   at: [number, number];
   yaw: number;

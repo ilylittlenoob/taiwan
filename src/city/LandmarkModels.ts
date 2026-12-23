@@ -14,14 +14,17 @@ interface Model {
   parts: THREE.BufferGeometry[];
   glass: THREE.BufferGeometry[];
   boxes: Box[];
+  /** 站名牌：文字、中心位置、寬、高；朝 +Z */
+  signs?: { text: string; sub: string; x: number; y: number; z: number; w: number; h: number }[];
 }
-const MODELS: Record<Exclude<Landmark['id'], 'market'>, () => Model> = { gate: eastGate, station, tower101, tower85, memorial };
+const MODELS: Record<Exclude<Landmark['id'], 'market'>, () => Model> = { gate: eastGate, station, railstation, tower101, tower85, memorial };
 
 /** 地標的模型與碰撞體。數量很少，關卡載入時一次建好。 */
 export class LandmarkModels {
   readonly root = new THREE.Group();
   private readonly mat = weathered(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, side: THREE.DoubleSide }), 'object');
   private readonly glass = weathered(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.12, metalness: 0.3, emissive: 0xffe2b0, emissiveIntensity: 0, side: THREE.DoubleSide }), 'object');
+  private readonly boards: THREE.MeshStandardMaterial[] = [];
   private readonly solids: { x: number; y: number; z: number; yaw: number; boxes: Box[] }[] = [];
 
   constructor(city: City) {
@@ -30,10 +33,11 @@ export class LandmarkModels {
         this.market(city, l.at);
         continue;
       }
-      const { parts, glass, boxes } = MODELS[l.id]();
+      const { parts, glass, boxes, signs = [] } = MODELS[l.id]();
       const y = city.ground(...l.at).y;
       this.add(parts, glass, l.at[0], y, l.at[1], l.yaw);
       this.solids.push({ x: l.at[0], y, z: l.at[1], yaw: l.yaw, boxes });
+      for (const g of signs) this.sign(g, l.at[0], y, l.at[1], l.yaw);
     }
   }
 
@@ -52,12 +56,17 @@ export class LandmarkModels {
 
   setNight(night: number): void {
     this.glass.emissiveIntensity = night * 0.8;
+    for (const m of this.boards) m.emissiveIntensity = night * 0.9;
   }
 
   dispose(): void {
     this.root.traverse((o) => o instanceof THREE.Mesh && o.geometry.dispose());
     this.mat.dispose();
     this.glass.dispose();
+    for (const m of this.boards) {
+      m.map?.dispose();
+      m.dispose();
+    }
     this.root.removeFromParent();
   }
 
@@ -72,6 +81,31 @@ export class LandmarkModels {
     g.position.set(x, y, z);
     g.rotation.y = yaw;
     this.root.add(g);
+  }
+
+  /** 站名牌：夜裡會亮 */
+  private sign(g: NonNullable<Model['signs']>[number], x: number, y: number, z: number, yaw: number): void {
+    const c = document.createElement('canvas');
+    [c.width, c.height] = [1024, Math.round((1024 * g.h) / g.w)];
+    const k = c.getContext('2d')!;
+    k.fillStyle = '#1d4f91';
+    k.fillRect(0, 0, c.width, c.height);
+    k.fillStyle = '#fff';
+    k.textAlign = 'center';
+    k.textBaseline = 'middle';
+    k.font = `700 ${c.height * 0.52}px "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif`;
+    k.fillText(g.text, 512, c.height * 0.38);
+    k.font = `500 ${c.height * 0.2}px Arial, sans-serif`;
+    k.fillText(g.sub, 512, c.height * 0.8);
+    const map = new THREE.CanvasTexture(c);
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.anisotropy = 4;
+    const m = weathered(new THREE.MeshStandardMaterial({ map, emissiveMap: map, emissive: 0xffffff, emissiveIntensity: 0, roughness: 0.5 }), 'object');
+    this.boards.push(m);
+    const o = new THREE.Mesh(new THREE.PlaneGeometry(g.w, g.h).translate(g.x, g.y, g.z), m);
+    o.position.set(x, y, z);
+    o.rotation.y = yaw;
+    this.root.add(o);
   }
 
   /** 市場旁的攤位：沿著最近的街道兩側擺，陽傘、菜籃與帆布棚 */
@@ -226,6 +260,55 @@ function station(): { parts: THREE.BufferGeometry[]; glass: THREE.BufferGeometry
   for (const y of [4.6, 9]) parts.push(boxAt(W * 1.55, 0.4, L * 1.5, 0, y, 0, 0xd9d8d3));
   boxes.push([W * 1.7, 12, L * 1.35, 0, 6, 0], [W * 1.2, 12, L * 1.86, 0, 6, 0]);
   return { parts, glass, boxes };
+}
+
+/** 竹中車站（簡化的外型）：+Z 朝站前的竹中路；後方是島式月台，左右對齊圖資裡的兩股鐵軌 */
+function railstation(): Model {
+  const parts: THREE.BufferGeometry[] = [];
+  const glass: THREE.BufferGeometry[] = [];
+  const [WALL, TRIM, STEEL, ROOF] = [0xd9d3c5, 0xf0eee8, 0x8c9498, 0x6f7f88];
+  // 站房：兩層，中央大廳比較高，正面是玻璃
+  for (const k of [-1, 1]) {
+    parts.push(boxAt(11, 7.4, 11, k * 11.5, 3.5, 0, WALL), boxAt(11.8, 0.5, 12, k * 11.5, 7.4, 0, TRIM));
+    for (let i = 0; i < 3; i++) for (const y of [1.7, 5.2]) glass.push(boxAt(2.5, 1.7, 0.12, k * (8.2 + i * 3.3), y, 5.52, 0x6f8a96));
+  }
+  parts.push(boxAt(12, 10, 10.6, 0, 4.8, -0.2, WALL), boxAt(15, 0.45, 14.5, 0, 10.4, 0.6, ROOF, 0.07));
+  glass.push(boxAt(10.4, 6, 0.12, 0, 6.2, 5.16, 0x7d99a6), boxAt(4.4, 2.7, 0.12, 0, 1.4, 5.16, 0x9fb6bf));
+  for (let i = -3; i <= 3; i++) parts.push(boxAt(0.14, 6, 0.2, i * 1.73, 6.2, 5.24, TRIM));
+  // 入口雨庇
+  parts.push(boxAt(22, 0.35, 5, 0, 3.7, 8, TRIM), boxAt(8.4, 2, 0.2, 0, 4.75, 10.44, STEEL));
+  for (const x of [-10, -3.6, 3.6, 10]) parts.push(boxAt(0.35, 3.9, 0.35, x, 1.7, 9.8, STEEL));
+  // 站前：花台、長椅、旗桿
+  for (const k of [-1, 1]) {
+    parts.push(boxAt(7, 0.6, 1.4, k * 13, 0.25, 12.6, 0xb4aca0), boxAt(6.6, 0.55, 1, k * 13, 0.75, 12.6, 0x4a7a38));
+    parts.push(boxAt(2.2, 0.1, 0.5, k * 6, 0.5, 10.6, 0x8a6a48), boxAt(0.1, 0.5, 0.4, k * 6 - 0.9, 0.25, 10.6, STEEL), boxAt(0.1, 0.5, 0.4, k * 6 + 0.9, 0.25, 10.6, STEEL));
+  }
+  // 高架月台：軌面高度與坡度配合 CityStream.railway 算出來的高架鐵軌
+  const [SLOPE, PZ, PW, PL] = [-0.0055, -26.8, 6.2, 92];
+  const rail = (x: number) => 5.27 + SLOPE * x;
+  const deck = rail(0) + 1.05;
+  parts.push(boxAt(PL, 0.9, PW, 0, deck - 0.45, PZ, 0xb5b1a8, 0, SLOPE), boxAt(70, 0.22, 7.4, 0, deck + 4, PZ, ROOF, 0, SLOPE));
+  for (const k of [-1, 1]) parts.push(boxAt(PL, 0.03, 0.35, 0, deck + 0.02, PZ + k * (PW / 2 - 0.75), 0xe2b02c, 0, SLOPE));
+  for (let x = -32; x <= 32; x += 8) parts.push(boxAt(0.25, 4, 0.25, x, deck + 2, PZ, STEEL));
+  const legs = [-42, -28, -14, 14, 28, 42];
+  for (const x of legs) parts.push(boxAt(1.4, deck, 1.8, x, deck / 2 - 0.8, PZ, 0xaaa89f));
+  // 站房後方的地面通道，與上月台的電梯間
+  parts.push(boxAt(4.4, 0.25, 19, 0, 3.4, -15, ROOF), boxAt(4, deck + 4.4, 3.4, 0, deck / 2 + 1.8, PZ, WALL));
+  for (const k of [-1, 1]) glass.push(boxAt(0.1, 3.4, 19, k * 1.95, 1.6, -15, 0x7d99a6), boxAt(0.1, 2.4, 1.6, k * 2.04, deck + 1.3, PZ, 0x6f8a96));
+  // 停在外側股道的四節電車
+  const TZ = -31.5;
+  for (let i = 0; i < 4; i++) {
+    const x = (i - 1.5) * 20.4;
+    const y = rail(x);
+    const car = (w: number, h: number, d: number, up: number, c: number) => boxAt(w, h, d, x, y + up, TZ, c, 0, SLOPE);
+    parts.push(car(20, 2.9, 2.85, 2.5, 0xe6e8ea), car(20.04, 0.5, 2.9, 1.45, 0x1f5fa8), car(19.4, 0.3, 2.4, 4.05, 0xa9afb2), car(18, 0.9, 2.3, 0.6, 0x3a3d40));
+    for (const k of [-1, 1]) for (let w = -4; w <= 4; w++) glass.push(boxAt(1.5, 0.95, 0.06, x + w * 2.15, y + SLOPE * w * 2.15 + 2.9, TZ + k * 1.44, 0x2c3a42));
+  }
+  return {
+    parts, glass,
+    boxes: [[34, 10, 11, 0, 5, 0], [4.4, 3.4, 23, 0, 1.7, -17], ...legs.map((x): Box => [1.4, 5, 1.8, x, 2.5, PZ]), ...[-1, 1].map((k): Box => [7, 0.9, 1.4, k * 13, 0.4, 12.6]), ...[-10, -3.6, 3.6, 10].map((x): Box => [0.35, 3.9, 0.35, x, 1.9, 9.8])],
+    signs: [{ text: '竹中車站', sub: 'Zhuzhong Station', x: 0, y: 4.75, z: 10.56, w: 8, h: 1.7 }],
+  };
 }
 
 /** 方錐台：底寬 w0、頂寬 w1 */
