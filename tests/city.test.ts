@@ -120,6 +120,21 @@ describe('城市網格', () => {
     const [i, j] = [Math.floor((x - bounds[0]) / tile), Math.floor((z - bounds[1]) / tile)];
     return { i, j, data: JSON.parse(fs.readFileSync(`${dir}t/${i}_${j}.json`, 'utf8')) as CityTileData };
   };
+  it('沒有零法線：shader 會算出 NaN，整個畫面變黑', () => {
+    for (const at of [city.info.home, ...city.info.places.slice(0, 4).map((p) => p.at)]) {
+      const { i, j, data } = tileOf(at[0], at[1]);
+      const own = owned(city, i, j);
+      for (const part of [baseMeshes(city, own, { i, j, data }), detailMeshes(city, own, { i, j, data })])
+        for (const [name, m] of Object.entries(part)) {
+          const n = (m as Mesh | undefined)?.normal;
+          if (!n) continue;
+          let zero = 0;
+          for (let k = 0; k < n.length; k += 3) if (!n[k] && !n[k + 1] && !n[k + 2]) zero++;
+          expect(zero, `${name} ${i}_${j}`).toBe(0);
+        }
+    }
+  }, 30000);
+
   /** 面的方向（由頂點順序算）要和法線一致；回傳朝上的比例 */
   const check = (m: Mesh) => {
     let bad = 0;

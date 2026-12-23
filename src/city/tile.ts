@@ -80,8 +80,15 @@ export class MeshBuilder {
   quad(a: readonly number[], b: readonly number[], c: readonly number[], d: readonly number[], col: readonly [number, number, number], extra?: readonly (readonly number[])[]): void {
     const [ux, uy, uz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
     const [vx, vy, vz] = [d[0] - a[0], d[1] - a[1], d[2] - a[2]];
-    const [x, y, z] = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
-    const l = Math.hypot(x, y, z) || 1;
+    let [x, y, z] = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
+    let l = Math.hypot(x, y, z);
+    if (l < 1e-6) {
+      // a 和旁邊的角重合（收成三角形）：改用對角線算。零法線在 shader 裡會變成 NaN，後製會把整個畫面染黑
+      const [px, py, pz, qx, qy, qz] = [c[0] - a[0], c[1] - a[1], c[2] - a[2], d[0] - b[0], d[1] - b[1], d[2] - b[2]];
+      [x, y, z] = [py * qz - pz * qy, pz * qx - px * qz, px * qy - py * qx];
+      l = Math.hypot(x, y, z);
+      if (l < 1e-6) return;
+    }
     const k = this.size;
     [a, b, c, d].forEach((q, i) => this.vertex(q[0], q[1], q[2], x / l, y / l, z / l, col, extra?.[i]));
     this.i.push(k, k + 1, k + 2, k, k + 2, k + 3);
