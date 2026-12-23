@@ -20,8 +20,10 @@ export interface CityFar {
   far: Uint16Array;
   cover: Uint8Array;
   rails: number[][];
+  /** 高樓的方塊，格式見 boxes.ts 的 Skyline */
+  skyline: Int16Array;
 }
 export async function loadFar(base: string): Promise<CityFar> {
-  const [far, cover, rails] = await Promise.all([u16(`${base}far.bin`), get(`${base}cover.bin`).then(async (r) => new Uint8Array(await r.arrayBuffer())), get(`${base}rails.json`).then((r) => r.json()) as Promise<number[][]>]);
-  return { far, cover, rails };
+  const [far, cover, rails, skyline] = await Promise.all([u16(`${base}far.bin`), get(`${base}cover.bin`).then(async (r) => new Uint8Array(await r.arrayBuffer())), get(`${base}rails.json`).then((r) => r.json()) as Promise<number[][]>, u16(`${base}skyline.bin`)]);
+  return { far, cover, rails, skyline: new Int16Array(skyline.buffer) };
 }

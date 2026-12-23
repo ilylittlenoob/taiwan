@@ -212,6 +212,8 @@ export class CityKit {
   readonly marks: THREE.Material;
   readonly walls: THREE.Material;
   readonly detail: THREE.Material;
+  /** 沒有加工過的外牆材質（遠方的方塊建築自己加 shader） */
+  readonly plain: () => THREE.Material;
   readonly signs: THREE.MeshStandardMaterial | THREE.MeshLambertMaterial;
   readonly wires = new THREE.LineBasicMaterial({ color: 0x1b1d1f });
   readonly plants: THREE.Material;
@@ -234,6 +236,7 @@ export class CityKit {
     this.road = patch(make('road', { vertexColors: true, roughness: 0.92 }), ASPHALT);
     this.marks = make('paint', { vertexColors: true, roughness: 0.75, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
     this.walls = patch(make('object', { vertexColors: true, roughness: 0.85 }), FACADE);
+    this.plain = () => make('object', { roughness: 0.85 });
     this.detail = make('object', { vertexColors: true, roughness: 0.7, side: THREE.DoubleSide });
     this.plants = make('tree', { vertexColors: true, roughness: 1, side: THREE.DoubleSide });
     this.props = make('object', { vertexColors: true, roughness: 0.55, metalness: 0.2 });

@@ -12,7 +12,8 @@ export interface CityInfo {
   bounds: [number, number, number, number];
   tile: number;
   classCell: number;
-  heights: { x: number; z: number; cell: number; nx: number; nz: number };
+  /** unit：heights.bin 一單位的公尺數 */
+  heights: { x: number; z: number; cell: number; nx: number; nz: number; unit: number };
   far: { x: number; z: number; cell: number; nx: number; nz: number };
   /** 公開版的起點（虛構的家，竹東市區） */
   home: [number, number];
@@ -216,7 +217,7 @@ export class City {
     const wb = [0.5 * (0.5 - b) ** 2, 0.75 - b * b, 0.5 * (0.5 + b) ** 2];
     let sum = 0;
     for (let dj = 0; dj < 3; dj++) for (let di = 0; di < 3; di++) sum += this.heights[(j + dj - 1) * h.nx + i + di - 1] * wa[di] * wb[dj];
-    return sum / 100;
+    return sum * h.unit;
   }
 
   /** 這一格附近的路段線段 [路段, 第幾段, …] */

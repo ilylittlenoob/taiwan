@@ -29,7 +29,7 @@ export function settleRoads(city: City, log: (s: string) => void = () => {}): vo
   }
 }
 
-/** 國道的高程取自 30 m 的 SRTM，會有假的陡坡：先單獨把坡度壓到 5% 以內，其他路再配合它 */
+/** 國道的高程是 20 m 網格的地面，橋頭與路堤邊會有假的陡坡：先單獨把坡度壓到 5% 以內，其他路再配合它 */
 function smoothMotorways(city: City): void {
   const list = city.edges.filter((e) => e.cls === 0);
   for (const e of list) city.refine(e, 20, 0, e.length);
@@ -98,6 +98,8 @@ const SHIFT: [number, number, number, number][] = [
   [-6333, -4264, -4.2, -1.3],
   // 經國大橋：主線尾端壓到夾在中間的下橋匝道
   [-1633.9, -2154.5, -2.4, 0],
+  // 竹北陸橋落地處：旁邊的迴轉車道壓到橋面
+  [-1982, -6128, -1.7, 2.5],
 ];
 
 function shift(city: City, x: number, z: number, dx: number, dz: number): void {
@@ -225,11 +227,15 @@ function solve(city: City, rounds: number, banked: boolean, log: (s: string) => 
       const mid = dy[dy.length >> 1];
       const ends = run.some((q) => (q.i === 0 && (atA.has(o.a) || atA.has(o.b))) || (q.i === e.s.length - 1 && (atB.has(o.a) || atB.has(o.b))));
       const low = (q: Edge) => !q.bridge && q.name.includes('地下道');
+      // 兩段都在地面上的同一條路（髮夾彎）、國道的兩個方向並排時，不會是上下層
+      const flat = (e === o && !e.bridge && Math.abs(mid) < 4) || (e.cls === 0 && o.cls === 0 && Math.abs(mid) < 4.6 && run.every((q) => Math.abs(q.dot) > 0.9));
       let sign = 0;
-      if (!ends && (Math.abs(mid) > 1.6 || low(e) !== low(o))) sign = low(e) ? -1 : low(o) ? 1 : Math.sign(mid);
+      if (!ends && !flat && (Math.abs(mid) > 1.6 || low(e) !== low(o))) sign = low(e) ? -1 : low(o) ? 1 : Math.sign(mid);
       // 路口本身的坡面由 joinCrossings 處理，這裡只管並行的岔路
       for (const q of run) {
         if (ends && Math.abs(q.dot) < 0.35) continue;
+        // 機車地下道的引道和旁邊的車道只是邊緣碰到：各走各的高度
+        if (ends && low(e) !== low(o) && Math.abs(q.side) > e.half + o.half - 0.8) continue;
         // 地下道的洞口附近還沒挖深
         const mouth = (r: Edge, s: number) => low(r) && Math.min(s, r.length - s) < 22;
         if (sign && Math.abs(mid) < 3 && (mouth(e, e.s[q.i]) || mouth(o, o.s[q.seg]))) continue;
@@ -273,8 +279,17 @@ function solve(city: City, rounds: number, banked: boolean, log: (s: string) => 
       let g = Math.max(GRADE[e.cls], Math.min(STEEP[e.cls], Math.abs(Y0[a] - Y0[b]) / l));
       // 同一個大路口裡的短路段、髮夾彎要平緩，不然路面內外側會錯開
       if (e.length < 14) g = Math.min(g, 0.05);
-      const [u, v] = [city.at(e, Math.max(0, e.s[i] - 7)), city.at(e, Math.min(e.length, e.s[i + 1] + 7))];
-      if (u.dx * v.dx + u.dz * v.dz < 0.75) g = Math.min(g, 0.06);
+      // 連續急彎的頭尾方向可能相同，所以逐點和中間比
+      const mid = (e.s[i] + e.s[i + 1]) / 2;
+      const c = city.at(e, mid);
+      const u = city.at(e, Math.max(0, e.s[i] - 9));
+      const v = city.at(e, Math.min(e.length, e.s[i + 1] + 9));
+      let turn = u.dx * v.dx + u.dz * v.dz;
+      for (const d of [3, 6]) for (const k of [-1, 1]) {
+        const q = city.at(e, clamp(mid + k * ((e.s[i + 1] - e.s[i]) / 2 + d), 0, e.length));
+        turn = Math.min(turn, q.dx * c.dx + q.dz * c.dz);
+      }
+      if (turn < 0.75) g = Math.min(g, turn < 0.45 ? 0.04 : 0.08);
       M.push(g * l);
     }
   const sum = new Float64Array(n);

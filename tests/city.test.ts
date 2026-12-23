@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { City, guide, signal, type CityInfo, type CityRoads, type CityTileData, type Near } from '../src/city/CityData';
 import { layoutHome, tm2 } from '../src/city/home';
@@ -105,5 +106,35 @@ describe('城市網格', () => {
       expect(inside / (w.position.length / 12)).toBeLessThan(0.01);
       expect(detail.spots.pole!.length).toBeGreaterThan(20);
     }
+  });
+
+  it('地形和內政部 DTM 相同，樓高來自實測', () => {
+    const raw = gunzipSync(fs.readFileSync('data/hsinchu-dtm.bin.gz'));
+    const cut = raw.indexOf(10);
+    const head = JSON.parse(raw.toString('utf8', 0, cut)) as { unit: number; none: number; grids: { x: number; y: number; cell: number; nx: number; nz: number }[] };
+    const g = head.grids[0];
+    const flat: number[] = [];
+    const hill: number[] = [];
+    for (let j = 60; j < g.nz - 60; j += 13)
+      for (let i = 60; i < g.nx - 60; i += 13) {
+        const at = (a: number, b: number) => raw.readInt16LE(cut + 1 + ((j + b) * g.nx + i + a) * 2);
+        const v = at(0, 0);
+        if ([v, at(-1, 0), at(1, 0), at(0, -1), at(0, 1)].includes(head.none)) continue;
+        const slope = (Math.hypot(at(1, 0) - at(-1, 0), at(0, 1) - at(0, -1)) * head.unit) / (2 * g.cell);
+        (slope < 0.05 ? flat : slope > 0.2 ? hill : []).push(Math.abs(city.terrain(g.x + i * g.cell - city.info.origin.x, city.info.origin.y - g.y + j * g.cell) + city.info.base - v * head.unit));
+      }
+    // 平地幾乎一樣；山區的稜線與谷底經過輕微平滑（SRTM 時是 1.8 m 與 7 m）
+    const middle = (v: number[]) => v.sort((a, b) => a - b)[v.length >> 1];
+    expect(middle(flat)).toBeLessThan(0.3);
+    expect(middle(hill)).toBeLessThan(2.5);
+    // 天際線：竹北高鐵特區有 20 層以上的大樓，寶山山區沒有
+    const sky = fs.readFileSync(`${dir}skyline.bin`);
+    const towers = (x: number, z: number) => {
+      let n = 0;
+      for (let k = 0; k < sky.length; k += 16) if (sky.readInt16LE(k + 10) >= 20 && Math.hypot(sky.readInt16LE(k) / 2 - x, sky.readInt16LE(k + 2) / 2 - z) < 1500) n++;
+      return n;
+    };
+    expect(towers(1044, -3012)).toBeGreaterThan(20);
+    expect(towers(-3101, 5500)).toBeLessThan(5);
   });
 });

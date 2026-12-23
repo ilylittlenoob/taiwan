@@ -580,7 +580,9 @@ export function raise(s: Shape, m: MeshBuilder): void {
   }
   const contour = pts.map(([x, z]) => new Vector2(x, z));
   const roof: [number, number, number] = kind === K.Tin || kind === K.Shed ? rgb(SHEETS[Math.floor(s.r() * SHEETS.length)]) : kind === K.Temple ? [176, 92, 38] : [150, 147, 140];
-  if ((kind === K.Temple || kind === K.Tin) && n >= 4) return gable(m, pts, top, roof, kind === K.Temple ? 0.55 : 0.22, seed);
+  // L 形等不規則的廠房用平屋頂：斜屋頂是外接矩形，會伸到路上
+  const f = frame(pts);
+  if ((kind === K.Temple || kind === K.Tin) && n >= 4 && Math.abs(area) / 2 > 0.9 * 4 * f.hl * f.hw) return gable(m, pts, top, roof, kind === K.Temple ? 0.55 : 0.22, seed);
   const k = m.size;
   for (const [x, z] of pts) m.vertex(x, top, z, 0, 1, 0, roof, [0, 0, -1, seed]);
   for (const [a, c, d] of ShapeUtils.triangulateShape(contour, [])) {

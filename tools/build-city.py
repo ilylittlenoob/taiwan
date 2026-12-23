@@ -2,18 +2,19 @@
 產生真實新竹（竹東、竹科、新竹市、竹北）的城市關卡資料 public/levels/hsinchu/。
 
 來源：data/overture/hsinchu/（Overture Maps，由 OpenStreetMap 整理；tools/fetch-overture.py 下載）、
-data/srtm/（SRTM 30 m 地形）、data/osm/highway-points.json（交流道名稱）、public/levels/highway/（國道關卡，算交接里程）。
+data/hsinchu-dtm.bin.gz（內政部 20 m DTM 與 DSM，tools/crop-dtm.mjs 裁出）、data/srtm/（SRTM 30 m，只補 DTM 沒有的遠處與海面）、data/osm/highway-points.json（交流道名稱）、public/levels/highway/（國道關卡，算交接里程）。
 需要 pip install pyarrow shapely pyproj numpy pillow
 
 輸出（座標公尺，x 向東、z 向南；高度是相對 base 的公分）：
 - city.json   範圍、交流道、公開版起點、地名
 - data/overture/city-roads.json  整理前的路網；接著要跑 node tools/bake-city.mjs 解出高低關係，才會產生 roads.json
-- heights.bin 25 m 地形、far.bin 200 m 遠景（uint16）
+- heights.bin 20 m 地形、far.bin 200 m 遠景（uint16）
+- skyline.bin 高樓的方塊（還沒載入的格子用）
 - t/x_z.json  500 m 一格：4 m 的土地使用格子（RLE）與建築物輪廓、樓層、種類
 
 這裡不處理、也不記錄任何人的住址：家的位置只在遊戲執行時由本機的 config/home.local.json 讀取。
 """
-import base64, gzip, heapq, json, math, os, random, shutil, sys, time
+import base64, gzip, heapq, json, math, os, random, re, shutil, sys, time
 import numpy as np
 import pyarrow.parquet as pq
 import shapely
@@ -27,7 +28,7 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 SRC = os.path.join(ROOT, 'data/overture/hsinchu')
 OUT = os.path.join(ROOT, 'public/levels/hsinchu')
 RAW = 'data/overture/city-roads.json'   # 整理前的路網，tools/bake-city.mjs 讀它
-TILE, CLS, CELL = 500, 4, 25
+TILE, CLS, CELL = 500, 4, 20
 tm2 = Transformer.from_crs('EPSG:4326', '+proj=tmerc +lat_0=0 +lon_0=121 +k=0.9999 +x_0=250000 +y_0=0 +ellps=GRS80 +units=m +no_defs', always_xy=True)
 ORIGIN = (253000.0, 2741500.0)  # TWD97 TM2：這個點是關卡的 (0, 0)
 X0, Z0, X1, Z1 = -11000, -9500, 11000, 9500
@@ -62,17 +63,39 @@ def blur(h, sigma):
         p = np.pad(h, [(r, r) if a == ax else (0, 0) for a in (0, 1)], mode='edge')
         h = np.apply_along_axis(lambda m: np.convolve(m, k, 'valid'), ax, p)
     return h
-def low(h, r):
-    """鄰域第 25 百分位：SRTM 在市區量到的是屋頂，往下取才接近地面"""
-    s = np.stack([np.roll(np.roll(np.pad(h, r, mode='edge'), a, 0), b, 1)[r:-r, r:-r] for a in range(-r, r + 1) for b in range(-r, r + 1)])
-    return np.percentile(s, 25, axis=0)
+def load_dtm():
+    raw = gzip.open(f'{ROOT}/data/hsinchu-dtm.bin.gz').read()
+    k = raw.index(b'\n'); head = json.loads(raw[:k]); o = k + 1; out = {}
+    for g in head['grids']:
+        n = g['nx'] * g['nz']
+        a = np.frombuffer(raw, '<i2', n, o).reshape(g['nz'], g['nx']); o += n * 2
+        out[g['name']] = (g['x'] - ORIGIN[0], ORIGIN[1] - g['y'], g['cell'], np.where(a == head['none'], np.nan, a * head['unit']))
+    return out
+DTM = load_dtm()
+def sample(name, x, z):
+    """DTM／DSM 的雙線性取樣；沒有資料是 NaN"""
+    x0, z0, cell, a = DTM[name]
+    u, v = np.clip((x - x0) / cell, 0, a.shape[1] - 1.001), np.clip((z - z0) / cell, 0, a.shape[0] - 1.001)
+    i, j = u.astype(int), v.astype(int)
+    p, q = u - i, v - j
+    w = [((1 - p) * (1 - q), a[j, i]), (p * (1 - q), a[j, i + 1]), ((1 - p) * q, a[j + 1, i]), (p * q, a[j + 1, i + 1])]
+    return sum(np.where(f > 1e-6, f * h, 0) for f, h in w)
+def patched(name, x, z, reach):
+    """沒有 DTM 的地方用 SRTM，交界處 reach 格內漸變"""
+    h, s = sample(name, x, z), sample_dem(x, z)
+    miss = np.isnan(h)
+    if not miss.any(): return h
+    d = np.where(miss, s, h)
+    # 差額向外擴散，接縫才不會是一道坎
+    f = np.where(miss, 0, h - s); w = (~miss).astype(float)
+    for _ in range(3): f, w = blur(np.where(miss, f, h - s), reach / 3), blur(np.where(miss, w, 1), reach / 3)
+    return np.where(miss, s + f, d)
 PAD = 500
 gx = np.arange(X0 - PAD, X1 + PAD + 1, CELL)
 gz = np.arange(Z0 - PAD, Z1 + PAD + 1, CELL)
-raw = sample_dem(*np.meshgrid(gx, gz))
-relief = blur(np.abs(raw - blur(raw, 8)), 8)
-hill = np.clip((relief - 4) / 8, 0, 1)
-H = blur(low(raw, 2), 5) * (1 - hill) + blur(raw, 2.2) * hill
+# 實測地面只輕微平滑（去掉 LiDAR 的零星雜點），路堤、堤防、溪床都保留
+H = blur(patched('near', *np.meshgrid(gx, gz), 12), 0.7)
+UNIT = 0.02  # heights.bin 一單位的公尺數
 BASE = float(math.floor(H.min()) - 5)
 log('地形', H.shape, '海拔', round(float(H.min())), '～', round(float(H.max())))
 def ground(x, z):
@@ -196,6 +219,7 @@ keep = set(best)
 edges = [e for e in edges if e['a'] in keep]
 log('連通', len(keep), '節點', len(edges), '路段')
 
+half_width = lambda e: HALF[e['c']][1 if e['one'] else 0]
 # 高度：沿線每 ≤12 m 一點。平面道路貼地；橋由兩端拉直，跨越處至少高 5.6 m，並以 6% 坡度漸變回地面
 def densify(pts, step=12):
     out = [pts[0]]
@@ -235,26 +259,6 @@ segs, owner = [], []
 for k, e in enumerate(edges):
     for i, j in zip(e['v'], e['v'][1:]): segs.append(LineString([V[i], V[j]])); owner.append((k, i, j))
 tree = STRtree(segs)
-req = {}
-bi = [q for q, (k, _, _) in enumerate(owner) if edges[k]['bridge']]
-pairs = tree.query([segs[q] for q in bi], predicate='crosses')
-WEIGHT = {'motorway': 5, 'trunk': 4, 'link': 3}
-for u, v in zip(*pairs):
-    (k, i, j), (k2, i2, j2) = owner[bi[u]], owner[v]
-    e, f = edges[k], edges[k2]
-    if {e['a'], e['b']} & {f['a'], f['b']}: continue
-    if f['bridge']:
-        # 兩座橋相疊：國道、快速道路在上
-        if (WEIGHT.get(e['c'], 0), k) < (WEIGHT.get(f['c'], 0), k2): continue
-        clear = 6.2 + max(0, 5.6)
-    else: clear = 5.8
-    h = max(G[i2], G[j2]) + clear
-    for q in (i, j): req[q] = max(req.get(q, -1e9), h)
-# 長高架橋（國道、快速道路）整段維持 7 m 以上
-for e in edges:
-    if e['bridge'] and e['c'] in ('motorway', 'trunk'):
-        for i in e['v'][1:-1]:
-            if len(e['v']) > 12: req[i] = max(req.get(i, -1e9), G[i] + 7)
 # 地下道：不跟著附近的橋墊高，離兩端越遠挖得越深（10%，最深 4.8 m）
 under = np.zeros(len(V), bool)
 for e in edges:
@@ -270,6 +274,51 @@ while heap:
     for j, d in links[i]:
         if under[j] and d0 + d < deep[j]: deep[j] = d0 + d; heapq.heappush(heap, (d0 + d, j))
 deep = np.where(np.isfinite(deep), deep, 0)
+dig = np.where(under, np.minimum(4.8, deep * 0.1), 0)
+req = {}
+# 兩座橋相疊時誰在上：國道、快速道路，其次是高架道與陸橋，再來是比較長的橋
+deck = lambda e: (WEIGHT.get(e['c'], 0), any(w in (e['name'] or '') for w in ('高架', '陸橋', '大橋')), round(LineString(e['pts']).length))
+bi = [q for q, (k, _, _) in enumerate(owner) if edges[k]['bridge']]
+pairs = tree.query([segs[q] for q in bi], predicate='crosses')
+WEIGHT = {'motorway': 5, 'trunk': 4, 'link': 3}
+# DTM 保留路堤：從箱涵穿過去的路，路堤底下那一段改用兩側地面的高度，不要爬上路堤
+gate_, heap = {}, []
+for u, v in zip(*pairs):
+    (k, i, j), (k2, i2, j2) = owner[bi[u]], owner[v]
+    if edges[k2]['bridge'] or {edges[k]['a'], edges[k]['b']} & {edges[k2]['a'], edges[k2]['b']}: continue
+    reach = 26 + half_width(edges[k])
+    for q in (i2, j2): heap.append((0.0, q, reach))
+heapq.heapify(heap)
+while heap:
+    d0, i, reach = heapq.heappop(heap)
+    if d0 >= gate_.get(i, 1e9) or d0 > reach: continue
+    gate_[i] = d0
+    for j, d in links[i]:
+        if plain[j]: heapq.heappush(heap, (d0 + d, j, reach))
+G0 = G.copy()
+mask = np.zeros(len(V), bool); mask[list(gate_)] = True
+keepY = Y.copy(); Y[:] = G
+relax(mask, np.full(len(V), -1e9), 200)
+G = np.minimum(G, Y); Y = np.where(free, keepY, G)
+log('箱涵：下方道路降低超過 1 m 的頂點', int((G0 - G > 1).sum()), '最多', round(float((G0 - G).max()), 1), 'm')
+for u, v in zip(*pairs):
+    (k, i, j), (k2, i2, j2) = owner[bi[u]], owner[v]
+    e, f = edges[k], edges[k2]
+    if {e['a'], e['b']} & {f['a'], f['b']}: continue
+    if f['bridge']:
+        # 兩座橋相疊：國道、快速道路在上
+        if (*deck(e), k) < (*deck(f), k2): continue
+        clear = 6.2 + max(0, 5.6)
+    else: clear = 5.8
+    # 下方是已經挖深的地下道：上面的路幾乎不用抬高
+    if under[i2] and under[j2]: clear = 5.2
+    h = max(G[i2] - dig[i2], G[j2] - dig[j2]) + clear
+    for q in (i, j): req[q] = max(req.get(q, -1e9), h)
+# 長高架橋（國道、快速道路）整段維持 7 m 以上
+for e in edges:
+    if e['bridge'] and e['c'] in ('motorway', 'trunk'):
+        for i in e['v'][1:-1]:
+            if len(e['v']) > 12: req[i] = max(req.get(i, -1e9), G[i] + 7)
 lift = np.full(len(V), -1e9)
 heap = []
 for i, h in req.items():
@@ -286,7 +335,23 @@ Y = np.maximum(Y, lift)
 soft = up | free
 fl = np.where(up, lift - 0.4, np.where(plain, G, G - 3))
 relax(soft & ~under, fl, 40)
-Y[under] = G[under] - np.minimum(4.8, deep[under] * 0.1)
+Y[under] = G[under] - dig[under]
+# 橋台旁的邊坡在 DTM 裡比路面低：橋頭 70 m 內的凹折填平，路才不會先下沉再上橋
+near_, heap = {}, [(0.0, i) for i in np.nonzero(onb)[0]]
+while heap:
+    d0, i = heapq.heappop(heap)
+    if d0 >= near_.get(i, 1e9) or d0 > 70: continue
+    near_[i] = d0
+    for j, d in links[i]: heapq.heappush(heap, (d0 + d, j))
+dips = [(i, *links[i][0], *links[i][1]) for i in near_ if len(links[i]) == 2 and not under[i] and i not in gate_]
+before = Y.copy()
+for _ in range(300):
+    for i, j, d, k, l in dips:
+        d, l = max(d, 4), max(l, 4)
+        w = 1 / d + 1 / l
+        kink = (Y[j] - Y[i]) / d + (Y[k] - Y[i]) / l
+        if kink > 0.025: Y[i] += (kink - 0.025) / w * 0.8
+log('橋頭填平超過 0.3 m 的頂點', int((Y - before > 0.3).sum()), '最多', round(float((Y - before).max()), 1), 'm')
 log('橋上頂點', int(free.sum()), '墊高', int(up.sum()), '最高離地', round(float((Y - G).max()), 1), 'm')
 grade = np.array([abs(Y[i] - Y[j]) / max(d, 3) for i in range(len(V)) for j, d in links[i]])
 log('坡度 > 15%：', int((grade > 0.15).sum()), '/', len(grade))
@@ -377,9 +442,10 @@ for n in ('land', 'land_use'):
 hj, hi = np.meshgrid(np.arange(NZ), np.arange(NX), indexing='ij')
 step = 4
 sub = np.stack(np.gradient(H, CELL))
-slope = blur(np.hypot(*sub), 1.5)
+# 看一整片的平均坡度：國道路堤、堤防的窄邊坡不是森林
+slope = blur(np.hypot(*sub), 4)
 sj = np.clip(((Z0 + hj * CLS - gz[0]) / CELL).astype(int), 0, len(gz) - 1); si = np.clip(((X0 + hi * CLS - gx[0]) / CELL).astype(int), 0, len(gx) - 1)
-img = Image.fromarray(np.where(slope[sj, si] > 0.07, FOREST, GRASS).astype(np.uint8)); draw = ImageDraw.Draw(img)
+img = Image.fromarray(np.where(slope[sj, si] > 0.09, FOREST, GRASS).astype(np.uint8)); draw = ImageDraw.Draw(img)
 del hj, hi, sj, si
 for area, c, g in sorted(polys, key=lambda p: -p[0]):
     if c == 'farmland': paddies(g, int(area))
@@ -450,9 +516,40 @@ def infer(r, g, x, z):
     if a < 45: return kind, 1 + (q > 0.5)
     return kind, {'downtown': 3 + int(q * 3), 'hsr': 4 + int(q * 2), 'zhubei': 3 + int(q * 3), 'zhudong': 3 + int(q * 2)}.get(reg, 2 + int(q * 3))
 
+# 實測高度：DSM − DTM 落在輪廓內的 20 m 格點。小房子多半沒有格點，跟著旁邊量得到的房子
+FLOOR = [3.2, 3.1, 5, 4.2, 5, 3.6, 3.8, 2.8]  # 和 src/city/tile.ts 相同
+sx, sz, sc, surf = DTM['surface']
+tall = surf - DTM['near'][3]
+def measured(g):
+    x0_, z0_, x1_, z1_ = g.bounds
+    i, j = np.meshgrid(np.arange(math.ceil((x0_ - sx) / sc), math.floor((x1_ - sx) / sc) + 1), np.arange(math.ceil((z0_ - sz) / sc), math.floor((z1_ - sz) / sc) + 1))
+    i, j = i.ravel(), j.ravel()
+    if not len(i): return None
+    core = g.buffer(-1.2)
+    ok = shapely.contains_xy(core if not core.is_empty else g, sx + i * sc, sz + j * sc)
+    v = tall[j[ok], i[ok]]
+    v = v[np.isfinite(v)]
+    if not len(v): return None
+    h = float(np.percentile(v, 65))
+    return (h, len(v)) if h > 2.2 else None
+def refit(kind, levels, known, m, around, a):
+    """用實測（m：高度、點數）或鄰屋的高度（around）決定種類與樓層"""
+    if kind in (SHED, TEMPLE): return kind, levels
+    if m is None and (known or around is None or kind not in (HOUSE, SHOP) or a > 350): return kind, levels
+    if m is not None and known and m[1] < 3: return kind, levels
+    h = m[0] if m is not None else around
+    if kind == TIN and h > 15: kind = OFFICE
+    if kind == HOUSE and h > 21: kind = TOWER
+    if kind == TOWER and h < 17: kind = HOUSE if a < 900 else SHOP
+    return kind, int(min(60, max(1, round(h / FLOOR[kind]))))
+
 half = lambda e: HALF[e['c']][1 if e['one'] else 0]
 rt = STRtree([LineString(e['pts']) for e in edges])
 tiles = {}
+found, skyline = [], []
+# 地標的位置不放一般建築（src/city/landmarks.ts）
+MARKS = [tuple(map(float, q)) for q in re.findall(r'at: \[(-?[\d.]+), (-?[\d.]+)\].*?skip: ([\d.]+)', open(f'{ROOT}/src/city/landmarks.ts').read(), re.S)]
+lost = lambda x, z: any(math.hypot(x - a, z - b) < s for a, b, s in MARKS)
 dropped = cut = 0
 for r in brow:
     if r['is_underground']: continue
@@ -466,7 +563,7 @@ for r in brow:
     if not (X0 <= c.x < X1 and Z0 <= c.y < Z1): continue
     near = rt.query(g, predicate='dwithin', distance=14)
     if len(near):
-        road = [LineString(edges[k]['pts']).buffer(half(edges[k]) + 0.8, cap_style='flat', quad_segs=2) for k in near if not (edges[k]['bridge'] and g.area > 0 and False)]
+        road = [LineString(edges[k]['pts']).buffer(half(edges[k]) + 0.8, quad_segs=2) for k in near if not (edges[k]['bridge'] and g.area > 0 and False)]
         d = g.difference(unary_union(road)) if any(g.intersects(b) for b in road) else g
         if d is not g:
             if d.geom_type == 'MultiPolygon': d = max(d.geoms, key=lambda p: p.area)
@@ -474,12 +571,31 @@ for r in brow:
             d = Polygon(d.exterior).simplify(0.4)
             if d.buffer(-1).is_empty: dropped += 1; continue
             g = d; cut += 1
-    kind, levels = infer(r, g, c.x, c.y)
+    found.append((g, c, *infer(r, g, c.x, c.y), bool(r['num_floors'] or r['height']), measured(g)))
+small = [(c.x, c.y, m[0]) for g, c, _, _, _, m in found if m and g.area < 350]
+near_small = STRtree([Point(p[:2]) for p in small])
+use = dict(實測=0, 鄰屋=0, 推估=0)
+for g, c, kind, levels, known, m in found:
+    around = None
+    if m is None:
+        q = near_small.query(c, predicate='dwithin', distance=45)
+        if len(q):
+            q = sorted(q, key=lambda k: math.hypot(small[k][0] - c.x, small[k][1] - c.y))[:5]
+            around = float(np.median([small[k][2] for k in q]))
+    use['實測' if m else '鄰屋' if around else '推估'] += 1
+    kind, levels = refit(kind, levels, known, m, around, g.area)
     i, j = int((c.x - X0) // TILE), int((c.y - Z0) // TILE)
     ring = np.asarray(shapely.geometry.polygon.orient(g).exterior.coords)[:-1]
     if len(ring) < 3: continue
     ox, oz = X0 + i * TILE, Z0 + j * TILE
+    if levels * FLOOR[kind] >= 16 and kind != TEMPLE and not lost(c.x, c.y):
+        mr = np.asarray(g.minimum_rotated_rectangle.exterior.coords)
+        a, b = mr[1] - mr[0], mr[2] - mr[1]
+        k = math.sqrt(g.area / max(1, np.hypot(*a) * np.hypot(*b)))   # L 形的樓：方塊縮成相同面積
+        m_ = (mr[0] + mr[2]) / 2
+        skyline.append([m_[0] * 2, m_[1] * 2, np.hypot(*a) * k * 10, np.hypot(*b) * k * 10, math.atan2(a[1], a[0]) * 1e4, levels, kind, i * 64 + j])
     tiles.setdefault((i, j), []).append([kind, levels, *np.round((ring - [ox, oz]) * 10).astype(int).ravel().tolist()])
+log('樓高來源', use)
 log('建築', sum(map(len, tiles.values())), '切掉佔到路的', cut, '移除', dropped)
 
 # 便利商店、市場、廟：只用種類與位置，不用真實店名
@@ -496,6 +612,8 @@ for r in rows('place'):
 # ── 輸出 ──
 shutil.rmtree(OUT, ignore_errors=True)
 os.makedirs(f'{OUT}/t')
+np.round(np.array(skyline)).astype('<i2').tofile(f'{OUT}/skyline.bin')
+log('天際線', len(skyline), '棟；地標', len(MARKS))
 def rle(a):
     a = a.ravel(); cut_ = np.nonzero(np.diff(a))[0] + 1
     st = np.concatenate([[0], cut_]); ln = np.diff(np.concatenate([st, [len(a)]]))
@@ -533,10 +651,10 @@ for e in edges:
     if 'gate' in e: rec.append(e['gate'])
     el.append(rec)
 json.dump({'classes': CLASSES, 'half': [HALF[c] for c in CLASSES], 'names': names, 'nodes': len(nlist), 'signals': sorted(remap[q] for q in sig if q in remap), 'edges': el}, open(RAW, 'w'), ensure_ascii=False, separators=(',', ':'))
-np.round((H - BASE) * 100).astype('<u2').tofile(f'{OUT}/heights.bin')
+np.round((H - BASE) / UNIT).astype('<u2').tofile(f'{OUT}/heights.bin')
 fx, fz = np.arange(X0 - 20000, X1 + 20001, 200), np.arange(Z0 - 20000, Z1 + 20001, 200)
-F = blur(sample_dem(*np.meshgrid(fx, fz)), 0.8)
-np.round(F * 10).astype('<u2').tofile(f'{OUT}/far.bin')
+F = blur(patched('far', *np.meshgrid(fx, fz), 10), 0.6)
+np.round(np.maximum(F, 0) * 10).astype('<u2').tofile(f'{OUT}/far.bin')
 # 每 100 m 一格最多的土地使用，遠處的地面顏色用
 K = 100 // CLS
 blk = cls[:NZ // K * K, :NX // K * K].reshape(NZ // K, K, NX // K, K).swapaxes(1, 2).reshape(NZ // K, NX // K, K * K)
@@ -544,8 +662,8 @@ np.stack([(blk == c).sum(-1) for c in range(16)], -1).argmax(-1).astype(np.uint8
 json.dump([[round(v, 1) for v in np.asarray(g.simplify(1).coords).ravel().tolist()] for g in rails if g.intersects(box(X0, Z0, X1, Z1))], open(f'{OUT}/rails.json', 'w'), separators=(',', ':'))
 PLACES = [('竹東市區', 24.7365, 121.0905), ('新竹科學園區', 24.7790, 121.0090), ('新竹市區', 24.8040, 120.9690), ('竹北高鐵特區', 24.8080, 121.0400), ('竹北市區', 24.8390, 121.0040), ('頭前溪', 24.8130, 121.0100), ('芎林', 24.7750, 121.0790), ('寶山', 24.7560, 120.9990), ('香山', 24.7790, 120.9330), ('南寮', 24.8450, 120.9370)]
 loc = lambda la, lo: [round(tm2.transform(lo, la)[0] - ORIGIN[0]), round(ORIGIN[1] - tm2.transform(lo, la)[1])]
-json.dump({'source': ['Overture Maps Foundation（OpenStreetMap 貢獻者，ODbL；建築輪廓含 Zenodo 8174931，CC BY 4.0）', 'SRTM（NASA）'], 'origin': {'x': ORIGIN[0], 'y': ORIGIN[1]}, 'base': BASE, 'bounds': [X0, Z0, X1, Z1], 'tile': TILE, 'classCell': CLS,
-           'heights': {'x': int(gx[0]), 'z': int(gz[0]), 'cell': CELL, 'nx': len(gx), 'nz': len(gz)}, 'far': {'x': int(fx[0]), 'z': int(fz[0]), 'cell': 200, 'nx': len(fx), 'nz': len(fz)},
+json.dump({'source': ['Overture Maps Foundation（OpenStreetMap 貢獻者，ODbL；建築輪廓含 Zenodo 8174931，CC BY 4.0）', '內政部 20 公尺網格數值地形模型 DTM、DSM（2026 年版，政府資料開放授權）', 'SRTM（NASA）'], 'origin': {'x': ORIGIN[0], 'y': ORIGIN[1]}, 'base': BASE, 'bounds': [X0, Z0, X1, Z1], 'tile': TILE, 'classCell': CLS,
+           'heights': {'x': int(gx[0]), 'z': int(gz[0]), 'cell': CELL, 'nx': len(gx), 'nz': len(gz), 'unit': UNIT}, 'far': {'x': int(fx[0]), 'z': int(fz[0]), 'cell': 200, 'nx': len(fx), 'nz': len(fz)},
            'home': loc(24.7352, 121.0862), 'places': [{'name': n_, 'at': loc(a, b)} for n_, a, b in PLACES]}, open(f'{OUT}/city.json', 'w'), ensure_ascii=False, indent=1)
 size = sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(OUT) for f in fs)
 log(f'輸出 {size / 1e6:.1f} MB；路網 {RAW}，接著執行 node tools/bake-city.mjs')

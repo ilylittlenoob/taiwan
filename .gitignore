@@ -3,6 +3,7 @@ node_modules
 /release
 *.local
 data/dtm/*
+data/dsm/*
 .claude/settings.local.json
 /reports
 # 家的住址與座標：絕對不可提交

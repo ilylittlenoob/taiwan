@@ -374,7 +374,7 @@ function aboutPage(): MenuPage {
       <p>道路與地標位置：© OpenStreetMap contributors（ODbL）</p>
       <p>地形高程：內政部地政司 20m DTM（政府資料開放授權條款第1版）</p>
       <p>新竹與國道兩旁的道路、建築與土地使用：Overture Maps Foundation、© OpenStreetMap contributors（ODbL）；部分建築輪廓與樓高來自 Zenodo 8174931（CC BY 4.0）；地表覆蓋來自 ESA WorldCover（CC BY 4.0）</p>
-      <p>新竹地形：NASA SRTM（公有領域）</p>
+      <p>新竹地形與樓高：內政部 20 公尺網格數值地形模型 DTM、DSM（2026 年版，政府資料開放授權條款第 1 版）；範圍外：NASA SRTM（公有領域）</p>
       <p>武嶺即時天氣：<a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Weather data by Open-Meteo.com</a>（CC BY 4.0）</p>
       <h3>YouTube</h3>
       <p>車機的影片功能使用 YouTube API 服務，播放影片即表示你同意 <a href="https://www.youtube.com/t/terms" target="_blank" rel="noreferrer">YouTube 服務條款</a>，並適用 <a href="https://policies.google.com/privacy" target="_blank" rel="noreferrer">Google 隱私權政策</a>。第一次播放影片時才會連線到 YouTube。</p>

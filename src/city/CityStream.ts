@@ -5,7 +5,8 @@ import { BARRIER_GROUP, CAR_GROUP, groups, ROAD_GROUP } from '../levels/RoadColl
 import { MODEL_LIST, type ModelId } from '../traffic/models';
 import { signal, type City, type CityTileData } from './CityData';
 import type { CityReply, CityRequest } from './cityWorker';
-import { boxAt, CityKit, mergeParts, SIGNAL_LAMPS } from './kit';
+import { BOX, Skyline } from './boxes';
+import { boxAt, CityKit, mergeParts, patch, SIGNAL_LAMPS } from './kit';
 import type { CityFar } from './load';
 import { buildTile, CHUNK, LAND, owned, type Chunk, type Mesh, type SpotKind, type Spots, type TileMeshes } from './tile';
 
@@ -43,6 +44,7 @@ export class CityStream {
   private readonly nx: number;
   private readonly nz: number;
   private readonly near: number;
+  private readonly skyline: Skyline;
   private readonly coarse: { mesh: THREE.Mesh; stamp: string };
   private time = 0;
   private tick = 0;
@@ -68,6 +70,8 @@ export class CityStream {
     const land = new THREE.Mesh(this.land(far.far), this.kit.ground);
     land.userData.timer = '遠山';
     this.root.add(this.coarse.mesh, land, this.railway(far.rails));
+    this.skyline = new Skyline(far.skyline, patch(this.kit.plain(), BOX), (x, z) => city.terrain(x, z));
+    this.root.add(this.skyline.root);
     this.start(base, home);
   }
 
@@ -138,6 +142,7 @@ export class CityStream {
     for (const t of this.tiles.values()) this.unload(t, true);
     this.tiles.clear();
     this.root.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+    this.skyline.dispose();
     this.root.clear();
     this.kit.dispose();
   }
@@ -210,6 +215,7 @@ export class CityStream {
       });
       g.removeFromParent();
       t[key] = null;
+      if (key === 'base') this.skyline.swap(`${t.i}_${t.j}`, false);
     }
     if (all) {
       t.chunks = [];
@@ -246,6 +252,7 @@ export class CityStream {
   // ── 畫面 ─────────────────────────────────────
 
   private setBase(t: Tile, m: TileMeshes, chunks: Chunk[]): void {
+    this.skyline.swap(`${t.i}_${t.j}`, true);
     const g = new THREE.Group();
     const { kit } = this;
     const add = (mesh: Mesh | undefined, mat: THREE.Material, cast: boolean, timer: string) => {

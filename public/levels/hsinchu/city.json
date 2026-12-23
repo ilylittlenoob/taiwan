@@ -1,13 +1,14 @@
 {
  "source": [
   "Overture Maps Foundation（OpenStreetMap 貢獻者，ODbL；建築輪廓含 Zenodo 8174931，CC BY 4.0）",
+  "內政部 20 公尺網格數值地形模型 DTM、DSM（2026 年版，政府資料開放授權）",
   "SRTM（NASA）"
  ],
  "origin": {
   "x": 253000.0,
   "y": 2741500.0
  },
- "base": -5.0,
+ "base": -7.0,
  "bounds": [
   -11000,
   -9500,
@@ -19,9 +20,10 @@
  "heights": {
   "x": -11500,
   "z": -10000,
-  "cell": 25,
-  "nx": 921,
-  "nz": 801
+  "cell": 20,
+  "nx": 1151,
+  "nz": 1001,
+  "unit": 0.02
  },
  "far": {
   "x": -31000,

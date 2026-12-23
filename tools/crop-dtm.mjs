@@ -28,7 +28,24 @@ if (!tiles.length) {
 }
 const surface = await loadDtm(opt.dsm, box);
 if (!surface.length) console.warn(`${opt.dsm}/ 裡沒有 DSM：樓層只能用推估`);
-for (const t of [...tiles, ...surface]) console.log(`${t.file}：${t.cell} m，${t.nx}×${t.ny}`);
+console.log(`DTM ${tiles.length} 個圖幅、DSM ${surface.length} 個圖幅`);
+
+/** 同一圖幅會被縣市界切成兩個檔案，圖幅之間也差一格：20 m 對齊的格點先拼成一張，內插才不會在接縫留洞 */
+function mosaic(list) {
+  const fit = list.filter((t) => Math.abs(t.cell - 20) < 0.01 && Math.abs(t.x0 % 20) < 0.01 && Math.abs(t.y0 % 20) < 0.01);
+  const [x0, y0] = [Math.floor(box.x0 / 20) * 20, Math.floor(box.y0 / 20) * 20];
+  const [nx, ny] = [Math.ceil((box.x1 - x0) / 20) + 1, Math.ceil((box.y1 - y0) / 20) + 1];
+  const z = new Float32Array(nx * ny).fill(-9999);
+  for (const t of fit)
+    for (let r = 0; r < t.ny; r++)
+      for (let c = 0; c < t.nx; c++) {
+        const v = t.z[r * t.nx + c];
+        const [i, j] = [Math.round((t.x0 - x0) / 20) + c, Math.round((t.y0 - y0) / 20) + r];
+        if (v > -200 && i >= 0 && j >= 0 && i < nx && j < ny) z[j * nx + i] = v;
+      }
+  return [{ x0, y0, cell: 20, nx, ny, z }, ...list.filter((t) => !fit.includes(t))];
+}
+const source = { ground: mosaic(tiles), surface: mosaic(surface) };
 
 const parts = [Buffer.from(`${JSON.stringify({ crs: 'EPSG:3826', unit: 0.1, none: -32768, grids })}\n`)];
 for (const g of grids) {
@@ -37,7 +54,7 @@ for (const g of grids) {
   let [lo, hi] = [Infinity, -Infinity];
   for (let j = 0; j < g.nz; j++)
     for (let i = 0; i < g.nx; i++) {
-      const v = sampleDtm(g.name === 'surface' ? surface : tiles, g.x + i * g.cell, g.y - j * g.cell);
+      const v = sampleDtm(g.name === 'surface' ? source.surface : source.ground, g.x + i * g.cell, g.y - j * g.cell);
       if (Number.isFinite(v)) [lo, hi] = [Math.min(lo, v), Math.max(hi, v)];
       else none++;
       z[j * g.nx + i] = Number.isFinite(v) ? Math.round(v * 10) : -32768;

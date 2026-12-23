@@ -1,30 +1,13 @@
 import * as THREE from 'three';
+import { BOX, boxMesh, unitBox } from '../../city/boxes';
 import { FACADE, patch, type Patch } from '../../city/kit';
 import { geometry } from '../../city/CityStream';
-import { FLOOR, K, SHEETS, WALLS, type Mesh } from '../../city/tile';
+import type { Mesh } from '../../city/tile';
 import { clamp, rng, smoothstep } from '../../core/math';
 import type { Quality } from '../../core/quality';
 import { ATMO, weathered } from '../../env/atmosphere';
 import type { TerrainField } from '../TerrainField';
 import { Land, type Scenery } from './data';
-
-/** 方塊建築：每個實例的開間數、樓層、種類在 vertex shader 換成外牆座標，窗戶和城市的外牆共用同一段 shader */
-const BOX: Patch = {
-  ...FACADE,
-  key: 'facade-box',
-  vertex: 'attribute vec4 aBays;\nattribute vec3 aFloors;\nvarying vec4 vFacade;\nvarying vec3 vRoof;',
-  vertexMain: /* glsl */ `
-  {
-    // aBays：寬、深的開間數、種類、亂數；aFloors：地面以下的樓層（負）、樓層數、屋頂顏色
-    float up = position.y;
-    float along = abs(normal.x) > 0.5 ? (position.z + 0.5) * aBays.y : (position.x + 0.5) * aBays.x;
-    vFacade = normal.y > 0.5 ? vec4(0.0, 0.0, -1.0, aBays.w) : vec4(along, mix(aFloors.x, aFloors.y, up), aBays.z, aBays.w);
-    float sheet = fract(aFloors.z / 256.0) * 256.0;
-    vRoof = vec3(floor(aFloors.z / 65536.0), floor(fract(aFloors.z / 65536.0) * 256.0), sheet) / 255.0;
-  }`,
-  fragment: `varying vec3 vRoof;\n${FACADE.fragment}`,
-  color: `if (vFacade.z < -0.5) diffuseColor.rgb = vRoof * vRoof * 1.2;\n${FACADE.color}`,
-};
 
 const CELL = 1000;
 /** 這個樓層以上的算天際線，整段一直畫著 */
@@ -43,7 +26,7 @@ export class SceneryView {
   /** 路旁完整建築（LevelStream 分段建）用的材質 */
   readonly walls: THREE.Material;
   private readonly boxes: THREE.Material;
-  private readonly unit = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
+  private readonly unit = unitBox();
   private cells: Cell[] = [];
   private lights: THREE.Points | null = null;
   private readonly radius: number;
@@ -62,8 +45,6 @@ export class SceneryView {
     this.boxes.userData.shared = true;
     this.radius = clamp(q.stream * 1.35, 1300, 3400);
     this.cast = q.shadowFar > 1000;
-    this.unit.deleteAttribute('uv');
-    this.unit.clearGroups();
   }
 
   /** 天際線與燈光分成小步建，換段時才不會卡住 */
@@ -141,46 +122,8 @@ export class SceneryView {
   }
 
   private build(list: number[]): THREE.InstancedMesh {
-    const { boxes: b } = this.scenery;
-    const g = new THREE.BufferGeometry();
-    for (const k of ['position', 'normal']) g.setAttribute(k, this.unit.getAttribute(k).clone());
-    g.setIndex(this.unit.index!.clone());
-    const bays = new Float32Array(list.length * 4);
-    const floors = new Float32Array(list.length * 3);
-    const mesh = new THREE.InstancedMesh(g, this.boxes, list.length);
-    const m = new THREE.Matrix4();
-    const c = new THREE.Color();
-    list.forEach((k, i) => {
-      const kind = b.kind[k];
-      const [x, z, w, d, levels] = [b.x[k], b.z[k], b.w[k], b.d[k], b.levels[k]];
-      const r = rng(k * 7 + 3);
-      const [cos, sin] = [Math.cos(b.angle[k]), Math.sin(b.angle[k])];
-      // 坡地上從最低的角落往下埋，房子不會懸空
-      let [lo, hi] = [Infinity, -Infinity];
-      for (const [u, v] of [[0, 0], [-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]]) {
-        const y = this.field.sample(x + cos * u * w - sin * v * d, z + sin * u * w + cos * v * d).height;
-        [lo, hi] = [Math.min(lo, y), Math.max(hi, y)];
-      }
-      const f = FLOOR[kind];
-      const ground = Math.min(hi, lo + 4);
-      const below = ground - lo + 1.5;
-      const height = below + levels * f;
-      m.makeRotationY(-b.angle[k]).scale(new THREE.Vector3(w, height, d)).setPosition(x, ground - below, z);
-      mesh.setMatrixAt(i, m);
-      const bay = kind === K.Tin || kind === K.Shed ? 6 : kind === K.Office ? 3.6 : 3.4;
-      bays.set([Math.max(1, Math.round(w / bay)), Math.max(1, Math.round(d / bay)), kind, Math.floor(r() * 97) + 0.5], i * 4);
-      const sheet = kind === K.Tin || kind === K.Shed || (kind === K.House && r() < 0.3);
-      floors.set([-below / f, levels, sheet ? SHEETS[Math.floor(r() * SHEETS.length)] : kind === K.Temple ? 0xb05c26 : 0x96938c], i * 3);
-      const pal = WALLS[kind];
-      mesh.setColorAt(i, c.set(pal[Math.floor(r() * pal.length)]).multiplyScalar(0.9 + r() * 0.15));
-    });
-    g.setAttribute('aBays', new THREE.InstancedBufferAttribute(bays, 4));
-    g.setAttribute('aFloors', new THREE.InstancedBufferAttribute(floors, 3));
+    const mesh = boxMesh(this.unit, this.boxes, this.scenery.boxes, list, (x, z) => this.field.sample(x, z).height);
     mesh.castShadow = this.cast;
-    mesh.receiveShadow = true;
-    mesh.computeBoundingSphere();
-    mesh.userData.timer = '遠方建築';
-    mesh.updateMatrixWorld(true);
     return mesh;
   }
 
