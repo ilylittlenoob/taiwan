@@ -4,7 +4,7 @@ import type { Quality } from '../core/quality';
 import { rng } from '../core/math';
 import { DECALS, planDecals } from './decals';
 import { grain, instanced, ribbon, type Vec3 } from './geometry';
-import { asphaltCracks, asphaltGrain, decalAtlas, gutterTexture, rockDetail } from './surfaceTextures';
+import { asphaltCracks, asphaltGrain, decalAtlas, gutterTexture, rockDetail, stoneWall } from './surfaceTextures';
 import { type RoadPath, type Span } from './RoadPath';
 import type { Decal } from './decals';
 import { weathered } from '../env/atmosphere';
@@ -86,11 +86,9 @@ export function roadKit(q: Quality): RoadKit {
     new THREE.MeshStandardMaterial({ color: 0xe9ebe8, metalness: 0.2, roughness: 0.45, side: THREE.DoubleSide }),
     'object',
   );
-  const stoneTex = grain(170, 120, 51, 64);
-  stoneTex.repeat.set(0.35, 0.35);
   const rockMap = q.road ? rockDetail() : null;
   const stone = rockMap ? weathered(new THREE.MeshStandardMaterial({ color: 0xa09d94, roughness: 0.95, side: THREE.DoubleSide }), 'object', { rock: rockMap }) : weathered(
-    new THREE.MeshStandardMaterial({ color: 0x8b8a84, map: stoneTex, bumpMap: stoneTex, bumpScale: 1.2, roughness: 0.95, side: THREE.DoubleSide }),
+    new THREE.MeshStandardMaterial({ color: 0xb4b1a8, map: stoneWall(), roughness: 0.95, side: THREE.DoubleSide }),
     'object',
   );
   if (rockMap) stone.userData.textures = [rockMap];

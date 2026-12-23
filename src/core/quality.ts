@@ -1,27 +1,28 @@
-import { clamp } from './math';
-
 export type QualityId = 'ultra' | 'high' | 'medium' | 'low';
 
-/** 一個物件控制全部的畫質參數；其他檔案只讀這裡，不自行寫死數值。 */
+/**
+ * 一個物件控制全部的畫質參數；其他檔案只讀這裡，不自行寫死數值。
+ * 等級只決定畫多少東西、畫得多細；渲染解析度在 resolution.ts，和等級無關，不可放進來。
+ */
 export interface Quality {
   label: string;
-  /** 渲染解析度相對 CSS 像素的倍率；動態解析度只在 min~max 之間調整 */
-  scale: { min: number; max: number };
   /** 目標與上限 fps；0 為不鎖 */
   targetFps: number;
   fpsCap: number;
-  dynamicScale: boolean;
 
   cascades: number;
   shadowMap: number;
   shadowFar: number;
   shadowRadius: number;
+  /** 靜態物體的陰影烘焙成一張（半徑公尺），走一段路才重畫；0 為關閉。近處的即時陰影另外算 */
+  bakedShadow: number;
   lampShadows: boolean;
 
-  /** 關閉時直接畫到畫面，只做色調映射 */
-  post: boolean;
+  /** 光暈 */
+  bloom: boolean;
   ao: 'off' | 'half' | 'full';
-  aa: 'off' | 'fxaa' | 'smaa' | 'taa';
+  /** 每個等級都要有抗鋸齒，最少 FXAA */
+  aa: 'fxaa' | 'smaa' | 'taa';
   /** 螢幕空間反射的步進次數，0 為關閉；只作用在濕或結冰的路面 */
   ssrSteps: number;
   godRays: boolean;
@@ -60,7 +61,18 @@ export interface Quality {
   grass: number;
   /** 樹、石頭、遊客等路邊物件密度 0~1 */
   props: number;
+  /** 雨雪、排氣、輪胎煙的數量 0~1 */
+  particles: number;
+  /** AI 車流的數量 0~1 */
+  traffic: number;
+  /** 城市的街景（招牌、冷氣機、電線、機車、近處的樹）顯示半徑，公尺 */
+  streetRange: number;
+  /** 關閉時街景只留路燈、電線桿與停著的車，建築是方塊加窗戶 */
+  streetDetail: boolean;
+  /** 視距；更遠的地方由霧遮住（fogWall） */
   viewDistance: number;
+  /** 用霧遮住視距以外，只留下淡淡的遠山剪影 */
+  fogWall: boolean;
   /** 長路線分段載入的半徑（公尺）；更遠只剩粗地形與遠山 */
   stream: number;
   /** 地形網格的格子倍率，越大越粗 */
@@ -79,32 +91,36 @@ export interface Quality {
 
 export const QUALITY: Record<QualityId, Quality> = {
   ultra: {
-    label: '超高', scale: { min: 1, max: 1.25 }, targetFps: 60, fpsCap: 0, dynamicScale: true,
-    cascades: 4, shadowMap: 4096, shadowFar: 1800, shadowRadius: 2, lampShadows: true,
-    post: true, ao: 'half', aa: 'taa', ssrSteps: 44, godRays: true, fogSteps: 24, cloudSteps: 36, motionBlur: true, flare: true, depthOfField: true,
+    label: '超高', targetFps: 60, fpsCap: 0,
+    cascades: 4, shadowMap: 4096, shadowFar: 4000, shadowRadius: 2, bakedShadow: 0, lampShadows: true,
+    bloom: true, ao: 'half', aa: 'taa', ssrSteps: 44, godRays: true, fogSteps: 24, cloudSteps: 36, motionBlur: true, flare: true, depthOfField: true,
     ssgi: true, contactShadows: true, aerial: true, lens: true, road: 2, terrainDetail: true, blades: 1, detailedTrees: true, carDetail: true, cloudSeaSteps: 26,
-    cloudSeaLayers: 1, rainDrops: 6000, grass: 1, props: 1, viewDistance: 16000, stream: 2600, terrainCell: 1, cheapMaterials: false, carReflection: 1, anisotropy: 16, spatialAudio: true, voices: 40,
+    cloudSeaLayers: 1, rainDrops: 6000, grass: 1, props: 1, particles: 1, traffic: 1, streetRange: 640, streetDetail: true, viewDistance: 8000, fogWall: false,
+    stream: 2600, terrainCell: 1, cheapMaterials: false, carReflection: 1, anisotropy: 16, spatialAudio: true, voices: 40,
   },
   high: {
-    label: '高', scale: { min: 0.75, max: 1 }, targetFps: 60, fpsCap: 0, dynamicScale: true,
-    cascades: 3, shadowMap: 2048, shadowFar: 900, shadowRadius: 1.5, lampShadows: true,
-    post: true, ao: 'half', aa: 'smaa', ssrSteps: 26, godRays: true, fogSteps: 14, cloudSteps: 0, motionBlur: true, flare: true, depthOfField: false,
+    label: '高', targetFps: 60, fpsCap: 0,
+    cascades: 3, shadowMap: 2048, shadowFar: 900, shadowRadius: 1.5, bakedShadow: 0, lampShadows: true,
+    bloom: true, ao: 'half', aa: 'smaa', ssrSteps: 26, godRays: false, fogSteps: 14, cloudSteps: 0, motionBlur: false, flare: true, depthOfField: false,
     ssgi: false, contactShadows: false, aerial: false, lens: false, road: 1, terrainDetail: false, blades: 0, detailedTrees: false, carDetail: true, cloudSeaSteps: 0,
-    cloudSeaLayers: 14, rainDrops: 4000, grass: 0.5, props: 0.8, viewDistance: 9000, stream: 2200, terrainCell: 1, cheapMaterials: false, carReflection: 0, anisotropy: 8, spatialAudio: true, voices: 32,
+    cloudSeaLayers: 14, rainDrops: 4200, grass: 0.6, props: 0.6, particles: 0.7, traffic: 0.8, streetRange: 450, streetDetail: true, viewDistance: 5000, fogWall: false,
+    stream: 2200, terrainCell: 1, cheapMaterials: false, carReflection: 0, anisotropy: 16, spatialAudio: true, voices: 32,
   },
   medium: {
-    label: '中', scale: { min: 0.6, max: 0.85 }, targetFps: 60, fpsCap: 60, dynamicScale: true,
-    cascades: 2, shadowMap: 1024, shadowFar: 260, shadowRadius: 1, lampShadows: false,
-    post: true, ao: 'off', aa: 'fxaa', ssrSteps: 0, godRays: false, fogSteps: 0, cloudSteps: 0, motionBlur: false, flare: false, depthOfField: false,
+    label: '中', targetFps: 60, fpsCap: 60,
+    cascades: 2, shadowMap: 1024, shadowFar: 200, shadowRadius: 1, bakedShadow: 0, lampShadows: false,
+    bloom: true, ao: 'off', aa: 'fxaa', ssrSteps: 0, godRays: false, fogSteps: 0, cloudSteps: 0, motionBlur: false, flare: false, depthOfField: false,
     ssgi: false, contactShadows: false, aerial: false, lens: false, road: 0, terrainDetail: false, blades: 0, detailedTrees: false, carDetail: false, cloudSeaSteps: 0,
-    cloudSeaLayers: 8, rainDrops: 2000, grass: 0.2, props: 0.5, viewDistance: 5000, stream: 1600, terrainCell: 1.5, cheapMaterials: false, carReflection: 0, anisotropy: 4, spatialAudio: true, voices: 22,
+    cloudSeaLayers: 8, rainDrops: 2400, grass: 0.3, props: 0.3, particles: 0.4, traffic: 0.5, streetRange: 220, streetDetail: true, viewDistance: 3000, fogWall: true,
+    stream: 1600, terrainCell: 1.5, cheapMaterials: false, carReflection: 0, anisotropy: 8, spatialAudio: true, voices: 22,
   },
   low: {
-    label: '低', scale: { min: 0.5, max: 0.75 }, targetFps: 30, fpsCap: 30, dynamicScale: true,
-    cascades: 1, shadowMap: 1024, shadowFar: 34, shadowRadius: 1, lampShadows: false,
-    post: false, ao: 'off', aa: 'off', ssrSteps: 0, godRays: false, fogSteps: 0, cloudSteps: 0, motionBlur: false, flare: false, depthOfField: false,
+    label: '低', targetFps: 60, fpsCap: 60,
+    cascades: 1, shadowMap: 1024, shadowFar: 50, shadowRadius: 1, bakedShadow: 260, lampShadows: false,
+    bloom: false, ao: 'off', aa: 'fxaa', ssrSteps: 0, godRays: false, fogSteps: 0, cloudSteps: 0, motionBlur: false, flare: false, depthOfField: false,
     ssgi: false, contactShadows: false, aerial: false, lens: false, road: 0, terrainDetail: false, blades: 0, detailedTrees: false, carDetail: false, cloudSeaSteps: 0,
-    cloudSeaLayers: 4, rainDrops: 800, grass: 0, props: 0.25, viewDistance: 2200, stream: 1000, terrainCell: 2, cheapMaterials: true, carReflection: 0, anisotropy: 1, spatialAudio: false, voices: 12,
+    cloudSeaLayers: 4, rainDrops: 1200, grass: 0.06, props: 0.15, particles: 0.2, traffic: 0.3, streetRange: 130, streetDetail: false, viewDistance: 1500, fogWall: true,
+    stream: 1100, terrainCell: 2, cheapMaterials: true, carReflection: 0, anisotropy: 8, spatialAudio: false, voices: 12,
   },
 };
 
@@ -117,10 +133,10 @@ export const CUSTOM = {
   shadows: {
     label: '陰影品質',
     options: {
-      low: { label: '低', set: { cascades: 1, shadowMap: 1024, shadowFar: 34 } },
-      medium: { label: '中', set: { cascades: 2, shadowMap: 1024, shadowFar: 260 } },
-      high: { label: '高', set: { cascades: 3, shadowMap: 2048, shadowFar: 900 } },
-      ultra: { label: '超高', set: { cascades: 4, shadowMap: 4096, shadowFar: 1800 } },
+      low: { label: '低', set: { cascades: 1, shadowMap: 1024, shadowFar: 50, bakedShadow: 260 } },
+      medium: { label: '中', set: { cascades: 2, shadowMap: 1024, shadowFar: 200, bakedShadow: 0 } },
+      high: { label: '高', set: { cascades: 3, shadowMap: 2048, shadowFar: 900, bakedShadow: 0 } },
+      ultra: { label: '超高', set: { cascades: 4, shadowMap: 4096, shadowFar: 4000, bakedShadow: 0 } },
     },
   },
   detail: {
@@ -132,37 +148,28 @@ export const CUSTOM = {
   },
   bounce: {
     label: '反彈光與接觸陰影',
-    options: { off: { label: '關', set: { ssgi: false, contactShadows: false } }, on: { label: '開', set: { ssgi: true, contactShadows: true, post: true } } },
+    options: { off: { label: '關', set: { ssgi: false, contactShadows: false } }, on: { label: '開', set: { ssgi: true, contactShadows: true } } },
   },
-  reflections: { label: '濕路面反射', options: { off: { label: '關', set: { ssrSteps: 0 } }, on: { label: '開', set: { ssrSteps: 26, post: true } } } },
+  reflections: { label: '濕路面反射', options: { off: { label: '關', set: { ssrSteps: 0 } }, on: { label: '開', set: { ssrSteps: 26 } } } },
   volumetric: {
     label: '體積霧與光柱',
-    options: { off: { label: '關', set: { fogSteps: 0, godRays: false, cloudSteps: 0 } }, on: { label: '開', set: { fogSteps: 14, godRays: true, post: true } } },
+    options: { off: { label: '關', set: { fogSteps: 0, godRays: false, cloudSteps: 0 } }, on: { label: '開', set: { fogSteps: 14, godRays: true } } },
   },
   grass: {
     label: '草叢密度',
-    options: { off: { label: '關', set: { grass: 0 } }, low: { label: '20%', set: { grass: 0.2 } }, half: { label: '50%', set: { grass: 0.5 } }, full: { label: '100%', set: { grass: 1 } } },
+    options: { off: { label: '關', set: { grass: 0 } }, low: { label: '30%', set: { grass: 0.3 } }, half: { label: '60%', set: { grass: 0.6 } }, full: { label: '100%', set: { grass: 1 } } },
   },
   view: {
     label: '視距',
     options: {
-      short: { label: '2 km', set: { viewDistance: 2200 } },
-      mid: { label: '5 km', set: { viewDistance: 5000 } },
-      far: { label: '9 km', set: { viewDistance: 9000 } },
-      max: { label: '16 km', set: { viewDistance: 16000 } },
+      short: { label: '1.5 km', set: { viewDistance: 1500, fogWall: true } },
+      mid: { label: '3 km', set: { viewDistance: 3000, fogWall: true } },
+      far: { label: '5 km', set: { viewDistance: 5000, fogWall: false } },
+      max: { label: '8 km', set: { viewDistance: 8000, fogWall: false } },
     },
   },
-  aa: { label: '抗鋸齒', options: { off: { label: '關', set: { aa: 'off' } }, fxaa: { label: 'FXAA', set: { aa: 'fxaa', post: true } }, smaa: { label: 'SMAA', set: { aa: 'smaa', post: true } }, taa: { label: 'TAA', set: { aa: 'taa', post: true } } } },
-  motionBlur: { label: '動態模糊', options: { off: { label: '關', set: { motionBlur: false } }, on: { label: '開', set: { motionBlur: true, post: true } } } },
-  scale: {
-    label: '渲染解析度',
-    options: {
-      s60: { label: '60%', set: { scale: { min: 0.6, max: 0.6 } } },
-      s80: { label: '80%', set: { scale: { min: 0.8, max: 0.8 } } },
-      s100: { label: '100%', set: { scale: { min: 1, max: 1 } } },
-      s150: { label: '150%', set: { scale: { min: 1.5, max: 1.5 } } },
-    },
-  },
+  aa: { label: '抗鋸齒', options: { fxaa: { label: 'FXAA', set: { aa: 'fxaa' } }, smaa: { label: 'SMAA', set: { aa: 'smaa' } }, taa: { label: 'TAA', set: { aa: 'taa' } } } },
+  motionBlur: { label: '動態模糊', options: { off: { label: '關', set: { motionBlur: false } }, on: { label: '開', set: { motionBlur: true } } } },
   fps: {
     label: 'FPS 上限',
     options: {
@@ -178,8 +185,10 @@ export type CustomGraphics = Partial<Record<CustomKey, string>>;
 
 export const customOptions = (k: CustomKey): Record<string, Option> => CUSTOM[k].options;
 
-export function resolveQuality(id: QualityId, custom: CustomGraphics = {}): Quality {
+/** mobile：手機與平板的低、中畫質鎖 30 fps，穩定比較重要，也比較不燙 */
+export function resolveQuality(id: QualityId, custom: CustomGraphics = {}, mobile = false): Quality {
   const q = { ...QUALITY[id] };
+  if (mobile && (id === 'low' || id === 'medium')) q.fpsCap = q.targetFps = 30;
   for (const k of Object.keys(CUSTOM) as CustomKey[]) Object.assign(q, customOptions(k)[custom[k] ?? '']?.set);
   return q;
 }
@@ -189,7 +198,9 @@ export function activeOption(k: CustomKey, id: QualityId, custom: CustomGraphics
   if (custom[k]) return custom[k];
   const q = QUALITY[id] as unknown as Record<string, unknown>;
   const hit = Object.entries(customOptions(k)).find(([, o]) =>
-    Object.entries(o.set).every(([f, v]) => (f === 'post' ? true : typeof v === 'number' && f !== 'grass' && k !== 'fps' && k !== 'view' ? !!v === !!q[f] && (k !== 'shadows' || v === q[f]) : JSON.stringify(v) === JSON.stringify(q[f]))),
+    Object.entries(o.set).every(([f, v]) =>
+      // 開關類的步數（例如反射）只看有沒有開
+      typeof v === 'number' && /^(ssrSteps|fogSteps|cloudSteps|blades|road)$/.test(f) ? !!v === !!q[f] : v === q[f]),
   );
   return hit?.[0] ?? null;
 }
@@ -197,7 +208,8 @@ export function activeOption(k: CustomKey, id: QualityId, custom: CustomGraphics
 /** 需要重建場景（而不只是後製與燈光）的欄位 */
 export const needsScene = (a: Quality, b: Quality) =>
   a.road !== b.road || a.terrainDetail !== b.terrainDetail || a.blades !== b.blades || a.detailedTrees !== b.detailedTrees ||
-  a.grass !== b.grass || a.props !== b.props || a.viewDistance !== b.viewDistance || a.terrainCell !== b.terrainCell || a.cheapMaterials !== b.cheapMaterials;
+  a.grass !== b.grass || a.props !== b.props || a.viewDistance !== b.viewDistance || a.terrainCell !== b.terrainCell || a.stream !== b.stream ||
+  a.streetRange !== b.streetRange || a.streetDetail !== b.streetDetail || a.traffic !== b.traffic || a.cheapMaterials !== b.cheapMaterials;
 
 /** 依顯示卡資訊選擇起始畫質。tier 與 fps 來自 detect-gpu 的跑分資料。 */
 export function pickQuality(gpu: { tier: number; isMobile?: boolean; fps?: number; gpu?: string }): QualityId {
@@ -206,35 +218,4 @@ export function pickQuality(gpu: { tier: number; isMobile?: boolean; fps?: numbe
   if (/rtx\s*(4070|4080|4090|50[789]0|3080|3090)|rx\s*(7800|7900|90\d0)/i.test(name)) return 'ultra';
   if (gpu.tier >= 3) return 'high';
   return gpu.tier === 2 ? 'medium' : 'low';
-}
-
-/** 動態解析度：連續偏慢就降、明顯有餘裕才升，兩者之間不動以免來回跳。 */
-export class ResolutionGovernor {
-  scale: number;
-  private avg = 0;
-  private wait = 0;
-  /** 剛載入時會編譯 shader，前 2 秒不採計 */
-  private warmup = 2;
-
-  constructor(private readonly q: Pick<Quality, 'scale' | 'targetFps' | 'dynamicScale'>) {
-    this.scale = q.scale.max;
-  }
-
-  /** 回傳解析度是否改變 */
-  update(dt: number): boolean {
-    if (!this.q.dynamicScale || dt <= 0 || dt > 0.25) return false; // 分頁在背景時不採計
-    if ((this.warmup -= dt) > 0) return false;
-    this.avg = this.avg ? this.avg + (dt - this.avg) * 0.05 : dt;
-    this.wait -= dt;
-    if (this.wait > 0) return false;
-    const budget = 1 / this.q.targetFps;
-    let next = this.scale;
-    if (this.avg > budget * 1.12) next *= clamp(Math.sqrt(budget / this.avg), 0.85, 0.97);
-    else if (this.avg < budget * 1.03) next *= 1.03;
-    next = clamp(next, this.q.scale.min, this.q.scale.max);
-    if (Math.abs(next - this.scale) < 0.005) return false;
-    this.scale = next;
-    this.wait = 0.8;
-    return true;
-  }
 }

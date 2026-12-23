@@ -65,7 +65,7 @@ export class CityStream {
     const { bounds, tile } = city.info;
     this.nx = (bounds[2] - bounds[0]) / tile;
     this.nz = (bounds[3] - bounds[1]) / tile;
-    this.near = 220 + q.props * 420;
+    this.near = q.streetRange;
     this.kit = new CityKit(q);
     this.coarse = { mesh: new THREE.Mesh(this.overview(far.cover), this.kit.ground), stamp: '-' };
     this.coarse.mesh.receiveShadow = false;
@@ -300,10 +300,10 @@ export class CityStream {
     add(m.rails, kit.detail, true, '道路');
     add(m.glow, kit.lampGlow, false, '道路');
     add(m.walls, kit.walls, true, '建築');
-    const far = this.spots(m.spots.tree, kit.geo.far, kit.plants);
+    const far = this.spots(this.thin(m.spots.tree), kit.geo.far, kit.plants);
     if (far) g.add(far);
     for (const k of ['bamboo', 'palm'] as const) {
-      const o = this.spots(m.spots[k], kit.geo[k], kit.plants);
+      const o = this.spots(this.thin(m.spots[k]), kit.geo[k], kit.plants);
       if (o) g.add(o);
     }
     const s = m.spots.signal;
@@ -325,18 +325,19 @@ export class CityStream {
   private setDetail(t: Tile, m: TileMeshes): void {
     const g = new THREE.Group();
     const { kit } = this;
-    if (m.detail) {
+    const full = this.q.streetDetail;
+    if (full && m.detail) {
       const o = new THREE.Mesh(geometry(m.detail), kit.detail);
       o.castShadow = o.receiveShadow = true;
       o.userData.timer = '街景';
       g.add(o);
     }
-    if (m.signs) {
+    if (full && m.signs) {
       const o = new THREE.Mesh(geometry(m.signs), kit.signs);
       o.userData.timer = '街景';
       g.add(o);
     }
-    if (m.wires?.length) {
+    if (full && m.wires?.length) {
       const w = new THREE.BufferGeometry();
       w.setAttribute('position', new THREE.BufferAttribute(m.wires, 3));
       g.add(new THREE.LineSegments(w, kit.wires));
@@ -345,17 +346,20 @@ export class CityStream {
       const o = this.spots(m.spots[k], geo, mat, colors);
       if (o) g.add(o);
     };
-    put('tree', kit.geo.tree, kit.plants);
-    put('palm', kit.geo.palm, kit.plants);
-    put('bamboo', kit.geo.bamboo, kit.plants);
+    for (const k of ['tree', 'palm', 'bamboo'] as const) {
+      const o = this.spots(this.thin(m.spots[k]), kit.geo[k], kit.plants);
+      if (o) g.add(o);
+    }
     put('pole', kit.geo.pole, kit.props);
     put('lamp', kit.geo.lamp, kit.props);
     put('lamp', kit.geo.lampHead, kit.lampGlow);
     put('lamp', kit.geo.lampPool, kit.pool);
     put('pole', kit.geo.poleLamp, kit.lampGlow);
     put('pole', kit.geo.polePool, kit.pool);
-    put('scooter', kit.geo.scooter, kit.props, SCOOTER_PAINT);
-    put('scooter', kit.geo.scooterTrim, kit.props, [0xffffff]);
+    if (full) {
+      put('scooter', kit.geo.scooter, kit.props, SCOOTER_PAINT);
+      put('scooter', kit.geo.scooterTrim, kit.props, [0xffffff]);
+    }
     const cars = m.spots.car;
     if (cars?.length)
       CARS.forEach((id, k) => {
@@ -370,6 +374,15 @@ export class CityStream {
     g.updateMatrixWorld(true);
     t.detail = g;
     this.root.add(g);
+  }
+
+  /** 依畫質減少植被：每次留下同樣的那幾棵 */
+  private thin(s: Spots | undefined): Spots | undefined {
+    const keep = this.q.props;
+    if (!s || keep >= 1) return s;
+    const out: number[] = [];
+    for (let i = 0; i < s.length; i += 5) if (((i / 5) * 0.618034) % 1 < keep) out.push(...s.subarray(i, i + 5));
+    return new Float32Array(out);
   }
 
   /** 每 5 個數一個實例；有 colors 時第 5 個數是顏色編號，否則是大小 */

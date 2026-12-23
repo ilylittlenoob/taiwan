@@ -264,8 +264,8 @@ const pole = (h: number, r: number, mat: THREE.Material, x = 0) => {
 
 export function panel(w: number, h: number, draw: Draw): THREE.Group {
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = Math.round((512 * h) / w);
+  canvas.width = 1024;
+  canvas.height = Math.round((1024 * h) / w);
   const c = canvas.getContext('2d')!;
   c.textAlign = 'center';
   c.textBaseline = 'middle';

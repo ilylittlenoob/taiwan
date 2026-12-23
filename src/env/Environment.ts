@@ -46,7 +46,7 @@ export class Environment {
   /** 空氣中水氣的濃度 0~1，影響車燈光束 */
   mist = 0;
 
-  private readonly sun: SunShadows;
+  readonly sun: SunShadows;
   private readonly hemi = new THREE.HemisphereLight();
   private readonly fog = new THREE.FogExp2(0, 0);
   private readonly sky: ReturnType<typeof makeSky>;
@@ -72,12 +72,11 @@ export class Environment {
   }
 
   private bank = 0;
-  /** 霧的最低濃度：低畫質的長路線只載入 1 km，用霧遮住更遠處 */
-  minFog = 0;
+  private readonly smokeLight = new THREE.Color();
 
   constructor(
     private readonly scene: THREE.Scene,
-    renderer: THREE.WebGLRenderer,
+    private readonly renderer: THREE.WebGLRenderer,
     /** 關卡原本的設定 */
     readonly base: EnvironmentPreset,
     quality: Quality,
@@ -100,6 +99,7 @@ export class Environment {
 
     const [yellow, bloom] = SEASON[preset.season];
     this.tint = [yellow, bloom, quality.aerial ? (preset.cloudSea ? 2.4 : 1.6) : 0];
+    ATMO[19] = quality.fogWall ? quality.viewDistance : 0;
     this.applyLight();
   }
 
@@ -134,7 +134,6 @@ export class Environment {
       this.sea = { bottom: p.cloudSea.y + rise, top: p.cloudSea.y + rise + p.cloudSea.thickness * 1.25, time: this.clouds.time, haze, noise: this.clouds.noise };
     }
     density += p.rain * 0.0022;
-    density = Math.max(density, this.minFog);
     this.fog.density = density;
     this.mist = clamp(density * 55 + p.rain * 0.6, 0, 1);
     ATMO[7] = p.valleyFog?.density ?? 0;
@@ -164,7 +163,13 @@ export class Environment {
     const open = 1 - (f.tunnel ?? 0);
     this.rain.update(dt, p.rain * open, new THREE.Color(...this.light.horizon).addScalar(0.05), f.velocity);
     this.snow.update(dt, (p.snowfall ?? p.snow * 0.35) * open, new THREE.Color(...this.light.hemiSky).multiplyScalar(1.1), f.velocity);
-    this.sun.update(f.camera, this.lightDir);
+    this.sun.update(f.camera, this.lightDir, this.time, this.renderer.info.memory.geometries);
+  }
+
+  /** 煙霧受到的光（天光加一部分直射光） */
+  get ambient(): THREE.Color {
+    const { hemiSky, hemi, color, intensity } = this.light;
+    return this.smokeLight.setRGB(...([0, 1, 2].map((k) => hemiSky[k] * hemi * 0.24 + color[k] * intensity * 0.12) as [number, number, number]));
   }
 
   /** 光柱強度：太陽在地平線上且未被厚雲遮住時才有 */

@@ -226,3 +226,31 @@ export class ColorGrade extends Effect {
     this.uniforms.get('uVignette')!.value = vignette;
   }
 }
+
+/** 銳化（對比自適應，做法同 AMD CAS）：解析度比螢幕低時補回邊緣，平坦處與已經很銳利的邊緣不動。 */
+export class Sharpen extends Effect {
+  constructor() {
+    super(
+      '銳化',
+      /* glsl */ `
+      uniform float uAmount;
+      vec3 tap(vec2 p) { return sqrt(clamp(texture2D(inputBuffer, p).rgb, 0.0, 1.0)); }
+      void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
+        vec3 c = sqrt(clamp(inputColor.rgb, 0.0, 1.0));
+        vec3 n = tap(uv + vec2(0.0, texelSize.y)), s = tap(uv - vec2(0.0, texelSize.y));
+        vec3 e = tap(uv + vec2(texelSize.x, 0.0)), w = tap(uv - vec2(texelSize.x, 0.0));
+        vec3 lo = min(c, min(min(n, s), min(e, w)));
+        vec3 hi = max(c, max(max(n, s), max(e, w)));
+        vec3 room = sqrt(clamp(min(lo, 1.0 - hi) / max(hi, 1e-3), 0.0, 1.0));
+        vec3 k = room * mix(-0.125, -0.2, uAmount) * smoothstep(0.0, 0.25, uAmount);
+        c = clamp((c + (n + s + e + w) * k) / (1.0 + 4.0 * k), 0.0, 1.0);
+        outputColor = vec4(c * c, inputColor.a);
+      }`,
+      { blendFunction: BlendFunction.SRC, attributes: EffectAttribute.CONVOLUTION, uniforms: new Map<string, Uniform>([['uAmount', new Uniform(0)]]) },
+    );
+  }
+
+  set amount(v: number) {
+    this.uniforms.get('uAmount')!.value = v;
+  }
+}

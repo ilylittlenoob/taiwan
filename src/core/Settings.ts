@@ -5,6 +5,7 @@ import { OUTPUT_MODES, type OutputMode } from '../audio/spatial';
 import { CARS, DEFAULT_CAR } from '../vehicle/cars';
 import { COUNTER_LEVELS, ESC_MODES, type CounterLevel, type EscMode } from '../vehicle/VehicleSim';
 import { CUSTOM, customOptions, type CustomGraphics, type CustomKey, type QualityId } from './quality';
+import { RESOLUTION_MODES, type ResolutionMode } from './resolution';
 
 export interface GameSettings {
   input: InputSettings;
@@ -29,6 +30,9 @@ export interface GameSettings {
   quality: QualityId;
   /** 「自訂」覆蓋的項目，空物件代表完全使用預設 */
   graphics: CustomGraphics;
+  /** 渲染解析度，和畫質等級無關 */
+  resolution: ResolutionMode;
+  dynamicResolution: boolean;
   showFps: boolean;
   /** 駕駛時的導航小地圖 */
   navMap: boolean;
@@ -52,6 +56,8 @@ export const defaultSettings = (): GameSettings => ({
   output: 'headphones',
   quality: 'high',
   graphics: {},
+  resolution: 'balanced',
+  dynamicResolution: false,
   showFps: false,
   navMap: true,
   sky: defaultSky(),
@@ -66,6 +72,7 @@ const CHOICES: Partial<Record<keyof GameSettings, readonly string[]>> = {
   esc: ESC_MODES,
   counter: COUNTER_LEVELS,
   output: OUTPUT_MODES,
+  resolution: RESOLUTION_MODES,
   quality: ['low', 'medium', 'high', 'ultra'],
 };
 

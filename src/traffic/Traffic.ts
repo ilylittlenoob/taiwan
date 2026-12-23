@@ -106,6 +106,8 @@ export class Traffic {
     road: RoadPath,
     def: LevelDefinition,
     private readonly world: RAPIER.World,
+    /** 車數倍率（畫質） */
+    public scale = 1,
   ) {
     this.road = road;
     this.def = def;
@@ -243,7 +245,7 @@ export class Traffic {
 
   /** 依時段維持玩家前後 1.8 km 內的車數；新車出現在看不清楚的遠處或匝道口 */
   private spawn(hour: number, player: { s: number }): void {
-    const per = density(hour);
+    const per = density(hour) * this.scale;
     for (const dir of [1, -1] as const) {
       const jamK = this.jam(player.s) < 1 ? 2.2 : 1;
       const want = Math.min(this.max / 2 - 4, Math.round(per * 3.6 * jamK * (dir === 1 ? 1 : 0.9)));

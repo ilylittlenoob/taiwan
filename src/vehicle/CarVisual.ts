@@ -33,6 +33,8 @@ export class CarVisual {
     depthWrite: false,
     fog: false,
   });
+  private readonly outlets: THREE.Object3D[] = [];
+  private readonly outletAt: THREE.Vector3[] = [];
   private flameTime = 0;
   private flames = true;
   private detailed = false;
@@ -64,6 +66,7 @@ export class CarVisual {
       flame.visible = false;
       tip.add(flame);
       this.flame.push(flame);
+      this.outlets.push(tip);
     }
   }
 
@@ -185,6 +188,12 @@ export class CarVisual {
     const spoiler = this.nodes.get('spoiler');
     if (spoiler) spoiler.visible = look.spoiler;
     this.flames = look.flames;
+  }
+
+  /** 排氣管口的世界座標 */
+  tips(): readonly THREE.Vector3[] {
+    this.outlets.forEach((o, i) => (this.outletAt[i] ??= new THREE.Vector3()).setFromMatrixPosition(o.matrixWorld));
+    return this.outletAt;
   }
 
   /** 收油回火時呼叫 */

@@ -27,6 +27,8 @@ export function cheapen(root: THREE.Object3D, done = new Map<THREE.Material, THR
     });
     // 金屬沒有環境反射會變黑，改用偏亮的底色
     if (m.metalness > 0.7) l.color.lerp(new THREE.Color(0xb8bec2), 0.4);
+    // 黑色塑膠與橡膠平常靠環境反射看出形狀，沒有反射時稍微提亮，不會是一團全黑
+    else if (l.color.r + l.color.g + l.color.b < 0.06) l.color.addScalar(0.016);
     const kind = m.userData.surface as Surface | undefined;
     if (kind) weathered(l, kind);
     // 材質另外加的 shader（例如國道的土地使用）

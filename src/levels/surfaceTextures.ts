@@ -132,6 +132,34 @@ export function rockDetail(): THREE.DataTexture {
   });
 }
 
+/** 中、低畫質的石牆：同一份岩面畫成一般貼圖，一格 5 m */
+export function stoneWall(): THREE.CanvasTexture {
+  const rock = rockDetail();
+  const src = rock.image.data as unknown as Uint8Array;
+  const n = rock.image.width;
+  const small = document.createElement('canvas');
+  small.width = small.height = n;
+  const sg = small.getContext('2d')!;
+  const img = sg.createImageData(n, n);
+  for (let i = 0; i < n * n; i++) {
+    const v = (120 + src[i * 4] * 0.5) * (0.72 + (src[i * 4 + 3] / 255) * 0.42);
+    img.data.set([v, v * 0.985, v * 0.95, 255], i * 4);
+  }
+  sg.putImageData(img, 0, 0);
+  rock.dispose();
+  const c = document.createElement('canvas');
+  c.width = c.height = 1024;
+  const g = c.getContext('2d')!;
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(small, 0, 0, 1024, 1024);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.repeat.set(0.2, 0.2);
+  t.anisotropy = 8;
+  return t;
+}
+
 /** 排水溝的水泥蓋板，貼圖一格 1 m：兩片蓋板，各有兩道進水孔 */
 export function gutterTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');

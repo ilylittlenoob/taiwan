@@ -43,6 +43,7 @@ import { newPhoto, photoPage, type PhotoState } from '../ui/photo';
 import { pausePage, titlePage, type GameActions } from '../ui/pages';
 import { CarStatus } from '../vehicle/CarStatus';
 import { CarVisual } from '../vehicle/CarVisual';
+import { Smoke } from '../vehicle/Smoke';
 import { eyePosition, lampPosition } from '../vehicle/buildCar';
 import { carById, diffLabel, DIFF_MODES, groundOf } from '../vehicle/cars';
 import { FreeCamera } from '../vehicle/FreeCamera';
@@ -53,7 +54,8 @@ import { FpsProbe } from './autoQuality';
 import { cheapen } from './cheapen';
 import { STEP, startLoop } from './Loop';
 import { approach, clamp, damp, lerp } from './math';
-import { needsScene, resolveQuality, QUALITY_ORDER, ResolutionGovernor, type Quality, type QualityId } from './quality';
+import { needsScene, resolveQuality, QUALITY_ORDER, type Quality, type QualityId } from './quality';
+import { pixelRatio, readScreen, ResolutionGovernor } from './resolution';
 import { Renderer } from './Renderer';
 import { loadSettings, saveSettings } from './Settings';
 
@@ -126,6 +128,7 @@ export class Game {
   private carJob = 0;
   private quality: Quality;
   private governor: ResolutionGovernor;
+  private smoke: Smoke | null = null;
   private probe: FpsProbe | null = null;
 
   private roadIndex = START_INDEX;
@@ -173,8 +176,8 @@ export class Game {
   constructor(canvas: HTMLCanvasElement, ui: HTMLElement, picked: QualityId | null) {
     if (picked) this.settings.quality = picked;
     installAtmosphere(); // 要在任何材質之前
-    this.quality = resolveQuality(this.settings.quality, this.settings.graphics);
-    this.governor = new ResolutionGovernor(this.quality);
+    this.quality = this.wanted();
+    this.governor = this.newGovernor();
     this.renderer = new Renderer(canvas, this.scene, this.chase.camera);
     // 手機記憶體不足或顯示卡逾時，系統會收回畫布：畫面全黑。等它還回來後重建場景（three 自己的處理先執行）
     canvas.addEventListener('webglcontextlost', (e) => this.gpuGone(e));
@@ -227,6 +230,8 @@ export class Game {
       toTitle: () => this.showTitle(),
       photo: () => this.openPhoto(ui),
       showGarage: (on) => this.showGarage(on),
+      debugOn: () => this.debug.visible,
+      toggleDebug: () => this.debug.toggle(),
       surroundNote: () => {
         const mix = this.audio.mix;
         if (!mix) return '進入遊戲後會偵測音效卡的聲道數';
@@ -243,6 +248,8 @@ export class Game {
     };
 
     this.input.attach(window);
+    // 轉向、換螢幕或縮放網頁都會改變像素比
+    window.addEventListener('resize', () => !this.photo && this.applyResolution());
     this.touch = new TouchControls(this.input, ui);
     this.audio.attach(window);
     this.audio.onReady = () => this.music.connect(this.audio.mix!.ctx, this.audio.cabin!.input);
@@ -327,12 +334,10 @@ export class Game {
     await new Promise((r) => setTimeout(r, 30)); // 讓載入畫面先畫出來
 
     this.unload();
-    this.governor = new ResolutionGovernor(this.quality);
+    this.governor = this.newGovernor();
     const env = new Environment(this.scene, this.renderer.gl, mode.env, this.quality);
     const level = def.city ? new CityLevel(def) : new Level(def);
     level.build(this.quality, this.renderer.gl);
-    // 分段載入的範圍很小（低畫質 1 km）時，用霧把載入邊緣遮住：到邊緣剩 10% 能見度
-    if (level.stream && this.quality.stream <= 1200) env.minFog = 2.3 / this.quality.stream;
     const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
     world.timestep = STEP;
     const barriers = level.physics(world);
@@ -342,11 +347,11 @@ export class Game {
     this.visual.root.add(lamps.root);
     this.scene.add(level.root, this.visual.root);
     this.session = { entry, mode, level, env, world, events: new RAPIER.EventQueue(true), barriers, car, lamps };
-    this.traffic = def.motorway && this.hwOptions.traffic ? new Traffic(level.road, def, world) : null;
-    if (level instanceof CityLevel) this.traffic = new CityTraffic(level.world.city, world, level.kit, 0.4 + this.quality.props * 0.6);
+    this.traffic = def.motorway && this.hwOptions.traffic ? new Traffic(level.road, def, world, this.quality.traffic) : null;
+    if (level instanceof CityLevel) this.traffic = new CityTraffic(level.world.city, world, level.kit, this.quality.traffic);
     if (this.traffic) this.scene.add(this.traffic.root);
-    this.renderer.configure(this.quality, env, this.governor.scale);
-    this.chase.camera.far = this.quality.viewDistance + 4000;
+    this.newSmoke();
+    this.renderer.configure(this.quality, env, this.governor.ratio);
     this.map.setRoad(level.road);
     this.navRoad = this.firstRoad = level.road;
     if (level instanceof CityLevel || (this.target && this.target.route !== (def.motorway?.leg.route ?? def.id))) this.target = null;
@@ -493,8 +498,9 @@ export class Game {
     if (carById(this.settings.car) !== this.visual.car) void this.loadCar();
     else this.applyLook();
     this.applyCarOptions();
-    const next = resolveQuality(this.settings.quality, this.settings.graphics);
+    const next = this.wanted();
     if (JSON.stringify(next) !== JSON.stringify(this.quality)) this.applyQuality(next);
+    else this.applyResolution();
   }
 
   private applyAudio(): void {
@@ -535,8 +541,30 @@ export class Game {
       this.settings.graphics = {};
       saveSettings(this.settings);
     }
-    this.applyQuality(resolveQuality(this.settings.quality, this.settings.graphics), true);
+    this.applyQuality(this.wanted(), true);
     this.hud.toast(again && i > 0 ? `顯示卡又被重設，畫質已改為「${this.quality.label}」` : '畫面已恢復');
+  }
+
+  private wanted(): Quality {
+    return resolveQuality(this.settings.quality, this.settings.graphics, readScreen().kind !== 'desktop');
+  }
+
+  private newGovernor(): ResolutionGovernor {
+    return new ResolutionGovernor(pixelRatio(this.settings.resolution, readScreen()), this.settings.dynamicResolution, this.quality.targetFps);
+  }
+
+  /** 解析度設定或視窗、螢幕改變 */
+  private applyResolution(): void {
+    this.governor = this.newGovernor();
+    this.renderer.setRatio(this.governor.ratio);
+  }
+
+  /** 煙霧的數量跟著畫質；烘焙陰影時要避開會動的東西 */
+  private newSmoke(): void {
+    this.smoke?.dispose();
+    this.smoke = new Smoke(this.quality.particles);
+    this.scene.add(this.smoke.mesh);
+    this.session!.env.sun.movers = () => [this.visual.root, this.traffic?.root];
   }
 
   /** force：顯示卡重設後，烘焙出來的貼圖都不見了，整個場景要重建 */
@@ -544,7 +572,7 @@ export class Game {
     const old = this.quality;
     this.quality = next;
     this.applyAudio();
-    this.governor = new ResolutionGovernor(next);
+    this.governor = this.newGovernor();
     const s = this.session;
     if (!s) return;
     const hour = s.env.hour;
@@ -559,7 +587,7 @@ export class Game {
       s.level.build(next, this.renderer.gl);
       if (s.level instanceof CityLevel) {
         this.traffic?.dispose();
-        this.traffic = new CityTraffic(s.level.world.city, s.world, s.level.kit, 0.4 + next.props * 0.6);
+        this.traffic = new CityTraffic(s.level.world.city, s.world, s.level.kit, next.traffic);
         this.scene.add(this.traffic.root);
       }
       // 分段載入的關卡連碰撞體一起重建
@@ -568,9 +596,9 @@ export class Game {
         s.level.prepare(s.car.position.x, s.car.position.z);
       }
     }
-    if (s.level.stream && next.stream <= 1200) s.env.minFog = 2.3 / next.stream;
-    this.chase.camera.far = next.viewDistance + 4000;
-    this.renderer.configure(next, s.env, this.governor.scale);
+    if (this.traffic instanceof Traffic) this.traffic.scale = next.traffic;
+    this.newSmoke();
+    this.renderer.configure(next, s.env, this.governor.ratio);
   }
 
   /** 依設定建立車子的外型與物理；換車、切換材質等級時都走這裡。 */
@@ -632,7 +660,7 @@ export class Game {
         this.applySettings();
         this.hud.toast(`已依實測效能調整畫質為「${this.quality.label}」`);
       }
-    } else if (!this.photo && this.governor.update(this.renderer.cost(elapsed))) this.renderer.setScale(this.governor.scale);
+    } else if (!this.photo && this.governor.update(this.renderer.cost(elapsed))) this.renderer.setRatio(this.governor.ratio);
     return this.state === 'driving';
   }
 
@@ -1059,6 +1087,7 @@ export class Game {
     this.visual.cockpit = this.renderer.cockpit;
     this.visual.showParts(this.renderer.cockpit || !!this.photo);
     this.updateUnit(dt, at, inside);
+    this.smoke?.update(running ? dt : 0, car, this.visual.tips(), env.ambient, Math.max(env.preset.wet, env.preset.rain), env.preset.snow > 0.05 ? 1 : 0.35);
     this.renderer.updateReflections(this.quality, root);
     this.renderer.render(dt, running ? Math.abs(car.speed) : 0, cam.position.distanceTo(this.pos));
 
@@ -1275,6 +1304,7 @@ export class Game {
       v.z -= dz;
     }
     this.chase.shift(-dx, 0, -dz);
+    this.smoke?.shift(-dx, 0, -dz);
     level.prepare(s.car.position.x, s.car.position.z);
     s.world.step(); // 更新新碰撞體的查詢結構
     this.roadIndex = level.road.nearest(s.car.position.x, s.car.position.z).index;

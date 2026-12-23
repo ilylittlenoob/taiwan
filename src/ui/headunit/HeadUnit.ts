@@ -440,7 +440,7 @@ export class HeadUnit {
     if (this.page === 'music') this.renderTime();
     else if (this.page === 'nav') {
       const { canvas } = this.map;
-      const [cw, ch] = [canvas.clientWidth, canvas.clientHeight].map((v) => Math.round(v * Math.min(2, devicePixelRatio)));
+      const [cw, ch] = [canvas.clientWidth, canvas.clientHeight].map((v) => Math.round(v * devicePixelRatio));
       if (cw && (canvas.width !== cw || canvas.height !== ch)) [canvas.width, canvas.height] = [cw, ch];
       drawMap(this.map, canvas.width, canvas.height, f, this.gps, dark ? NIGHT : DAY, this.zoom);
       const fix = this.gps.fix!;

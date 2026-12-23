@@ -27,8 +27,12 @@ export class DebugPanel {
     window.addEventListener('keydown', (e) => {
       if (e.code !== 'F3') return;
       e.preventDefault(); // F3 在瀏覽器是搜尋
-      this.el.hidden = !this.el.hidden;
+      this.toggle();
     });
+  }
+
+  toggle(): void {
+    this.el.hidden = !this.el.hidden;
   }
 
   get visible(): boolean {

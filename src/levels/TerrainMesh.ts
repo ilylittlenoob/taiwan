@@ -119,7 +119,7 @@ export function farGeometry(def: LevelDefinition, corridor: Corridor, q: Terrain
       if (!tiles.has(`${Math.floor((x + dx - x0) / TILE)},${Math.floor((z + dz - z0) / TILE)}`)) return false;
     return true;
   };
-  const size = Math.min(cfg.far.size, q.viewDistance);
+  const { size } = cfg.far; // 遠山在每個畫質都要看得到
   const cell = cfg.far.cell * q.terrainCell;
   const mx = x0 + (nx * TILE) / 2;
   const mz = z0 + (nz * TILE) / 2;

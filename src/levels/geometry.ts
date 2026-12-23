@@ -38,17 +38,26 @@ export function ribbon(
   return g;
 }
 
-/** 可重複的顆粒貼圖 */
-export function grain(base: number, spread: number, seed: number, size = 256): THREE.CanvasTexture {
+/** 可重複的顆粒貼圖：粗顆粒（cells 格）上再疊細顆粒，貼近看也清楚 */
+export function grain(base: number, spread: number, seed: number, cells = 256, size = 1024): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = c.height = size;
   const ctx = c.getContext('2d')!;
   const img = ctx.createImageData(size, size);
   const r = rng(seed);
-  for (let i = 0; i < img.data.length; i += 4) {
-    const v = base + (r() - 0.5) * spread + (r() > 0.97 ? spread * 0.6 : 0);
-    img.data[i] = img.data[i + 1] = img.data[i + 2] = v;
-    img.data[i + 3] = 255;
+  const coarse = Float32Array.from({ length: cells * cells }, () => (r() - 0.5) * spread + (r() > 0.97 ? spread * 0.6 : 0));
+  const step = cells / size;
+  for (let y = 0; y < size; y++) {
+    const [v, ty] = [Math.floor(y * step), (y * step) % 1];
+    const [a, b] = [v * cells, ((v + 1) % cells) * cells];
+    for (let x = 0; x < size; x++) {
+      const [u, tx] = [Math.floor(x * step), (x * step) % 1];
+      const n = (u + 1) % cells;
+      const c = (coarse[a + u] * (1 - tx) + coarse[a + n] * tx) * (1 - ty) + (coarse[b + u] * (1 - tx) + coarse[b + n] * tx) * ty;
+      const i = (y * size + x) * 4;
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = base + c + (r() - 0.5) * spread * 0.55;
+      img.data[i + 3] = 255;
+    }
   }
   ctx.putImageData(img, 0, 0);
   const t = new THREE.CanvasTexture(c);

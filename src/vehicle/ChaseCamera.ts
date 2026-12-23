@@ -34,7 +34,7 @@ export interface CameraContext {
 
 /** 追尾鏡頭：方向延遲跟隨，讓車子在畫面中有重量感。 */
 export class ChaseCamera {
-  readonly camera = new PerspectiveCamera(58, 1, 0.12, 12000);
+  readonly camera = new PerspectiveCamera(58, 1, 0.12, 16000);
   /** 駕駛的眼睛位置（車身座標） */
   readonly eye = new Vector3(0.36, 0.5, 0);
   private view = 0;

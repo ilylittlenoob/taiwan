@@ -18,7 +18,7 @@ export class NavMap {
     this.el.className = 'navmap';
     this.el.hidden = true;
     this.banner.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path/></svg><strong></strong><span></span>';
-    [this.canvas.width, this.canvas.height] = [W * 2, H * 2];
+    [this.canvas.width, this.canvas.height] = [W, H].map((v) => v * Math.max(2, Math.ceil(devicePixelRatio)));
     this.el.append(this.banner, this.canvas, this.goal);
     root.prepend(this.el);
   }

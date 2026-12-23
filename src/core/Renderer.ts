@@ -14,7 +14,6 @@ import {
   ToneMappingMode,
 } from 'postprocessing';
 import {
-  ACESFilmicToneMapping,
   CubeCamera,
   HalfFloatType,
   LinearMipmapLinearFilter,
@@ -33,13 +32,14 @@ import {
 } from 'three';
 import type { Environment } from '../env/Environment';
 import type { Grade } from '../env/presets';
-import { ColorGrade, ExposureFlare, Lens, SpeedBlur, WetReflection } from './effects';
+import { ColorGrade, ExposureFlare, Lens, Sharpen, SpeedBlur, WetReflection } from './effects';
 import { FrameTimer, PassTimers } from './PassTimers';
 import { BounceLight, ContactShadows } from './screenLight';
 import { TemporalAA } from './Taa';
 import { Volumetrics } from './volumetrics';
 import { clamp, smoothstep } from './math';
 import type { Quality } from './quality';
+import { sharpness } from './resolution';
 
 export interface PhotoLook {
   /** 曝光補償（EV） */
@@ -72,7 +72,10 @@ export class Renderer {
   cockpit = false;
   /** 照片模式的調整；null 為一般畫面 */
   photo: PhotoLook | null = null;
-  private scale = 1;
+  private sharpen: Sharpen | null = null;
+  private sharpenPass: EffectPass | null = null;
+  /** 渲染像素比，由 resolution.ts 決定，和畫質等級無關 */
+  private ratio = 1;
   private cpu = 0;
   private frame: FrameTimer;
   private timers: PassTimers | null = null;
@@ -95,7 +98,7 @@ export class Renderer {
   }
 
   /** 依畫質重建後製。換關卡或改畫質時呼叫。 */
-  configure(q: Quality, env: Environment, scale: number): void {
+  configure(q: Quality, env: Environment, ratio: number): void {
     this.composer?.dispose();
     this.composer = null;
     this.timers = null;
@@ -104,11 +107,8 @@ export class Renderer {
     this.lens = null;
     this.quality = q;
     this.env = env;
-    this.scale = scale;
-    if (this.photo) q = { ...q, post: true };
-    this.gl.toneMapping = q.post ? NoToneMapping : ACESFilmicToneMapping;
+    this.ratio = ratio;
     if (!q.carReflection) this.dropReflections();
-    if (!q.post) return this.resize();
     const cam = this.camera;
     const c = (this.composer = new EffectComposer(this.gl, { frameBufferType: HalfFloatType }));
     c.addPass(new RenderPass(this.scene, cam));
@@ -148,19 +148,19 @@ export class Renderer {
       : null;
     this.exposure = new ExposureFlare();
     this.grade = new ColorGrade();
-    c.addPass(new EffectPass(cam, ...(this.rays ? [this.rays] : []), this.exposure));
-    c.addPass(
-      new EffectPass(
-        cam,
-        ...(q.aa === 'smaa' ? [new SMAAEffect({ preset: SMAAPreset.HIGH })] : q.aa === 'fxaa' ? [new FXAAEffect()] : []),
-        // 門檻高於一般受光面，只有太陽、車燈、路燈會發光暈
-        new BloomEffect({ mipmapBlur: true, luminanceThreshold: 1.7, luminanceSmoothing: 0.4, intensity: 0.75 }),
-        new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC }),
-        this.grade,
-      ),
-    );
+    const tone = [new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC }), this.grade];
+    if (q.bloom) {
+      c.addPass(new EffectPass(cam, ...(this.rays ? [this.rays] : []), this.exposure));
+      // 門檻高於一般受光面，只有太陽、車燈、路燈會發光暈
+      c.addPass(new EffectPass(cam, new BloomEffect({ mipmapBlur: true, luminanceThreshold: 1.7, luminanceSmoothing: 0.4, intensity: 0.75 }), ...tone));
+    } else c.addPass(new EffectPass(cam, this.exposure, ...tone)); // 低畫質：曝光、色調映射、調色一次做完
+    // 抗鋸齒要在色調映射之後：看到的是最後的明暗，亮部邊緣才磨得平
+    if (q.aa !== 'taa') c.addPass(new EffectPass(cam, q.aa === 'smaa' ? new SMAAEffect({ preset: SMAAPreset.HIGH }) : new FXAAEffect()));
     this.lens = q.lens ? new Lens() : null;
     if (this.lens) c.addPass(new EffectPass(cam, this.lens));
+    // 解析度低於螢幕時才啟用
+    this.sharpen = new Sharpen();
+    c.addPass((this.sharpenPass = new EffectPass(cam, this.sharpen)));
     this.timers = new PassTimers(this.gl, c.passes, this.scene);
     this.resize();
   }
@@ -170,28 +170,27 @@ export class Renderer {
     const { quality, env } = this;
     if (!!look === !!this.photo) return void (this.photo = look);
     this.photo = look;
-    if (quality && env) this.configure(quality, env, this.scale);
+    if (quality && env) this.configure(quality, env, this.ratio);
   }
 
   /** 以指定寬度拍一張：連續畫多幀讓 TAA 收斂，再讀出畫面 */
   async capture(width: number): Promise<Blob | null> {
-    const before = this.scale;
-    this.setScale(width / Math.max(1, window.innerWidth));
+    const before = this.ratio;
+    this.setRatio(width / Math.max(1, window.innerWidth));
     for (let i = 0; i < (this.taa ? 32 : 2); i++) this.draw(0, 0, 10);
     const blob = new Promise<Blob | null>((done) => this.gl.domElement.toBlob(done, 'image/png'));
-    this.setScale(before);
+    this.setRatio(before);
     return blob;
   }
 
-  /** 動態解析度 */
-  setScale(scale: number): void {
-    this.scale = scale;
+  setRatio(ratio: number): void {
+    this.ratio = ratio;
     this.resize();
   }
 
   get resolution(): string {
     const v = this.gl.getDrawingBufferSize(new Vector2());
-    return `${v.x}×${v.y}（${Math.round(this.scale * 100)}%）`;
+    return `${v.x}×${v.y}　像素比 ${this.ratio.toFixed(2)}（螢幕 ${devicePixelRatio.toFixed(2)}）${this.sharpenPass?.enabled ? '　銳化' : ''}`;
   }
 
   get passTimes(): [string, number][] {
@@ -284,12 +283,7 @@ export class Renderer {
     if (!env) return;
     this.gl.info.autoReset = false;
     this.gl.info.reset();
-    if (!this.composer) {
-      this.gl.toneMappingExposure = env.light.exposure;
-      this.gl.setRenderTarget(null);
-      this.gl.render(this.scene, this.camera);
-      return;
-    }
+    if (!this.composer) return;
     if (this.taa) this.taa.jitter();
     this.volume?.set(env);
     if (this.volume && this.volumePass) this.volumePass.enabled = this.volume.active;
@@ -325,15 +319,24 @@ export class Renderer {
     this.lens?.set(new Vector2(p.x * 0.5 + 0.5, p.y * 0.5 + 0.5), this.cockpit ? 0.32 * strength * onScreen * (1 - env.mist * 0.8) : 0);
     this.grade.set(this.photo?.grade ?? env.preset.grade, this.photo?.vignette ?? 0.3 + fast * 0.15);
     this.composer.render(dt);
+    env.sun.restore();
   }
 
   private resize(): void {
     if (!this.quality) return;
     const w = Math.max(1, window.innerWidth);
     const h = Math.max(1, window.innerHeight);
-    this.gl.setPixelRatio(this.scale);
-    if (this.composer) this.composer.setSize(w, h);
-    else this.gl.setSize(w, h, false);
+    this.gl.setPixelRatio(this.ratio);
+    this.composer?.setSize(w, h);
+    const sharp = sharpness(this.ratio, devicePixelRatio || 1);
+    if (this.sharpen) this.sharpen.amount = sharp;
+    if (this.composer && this.sharpenPass) {
+      // 最後一個啟用的步驟才畫到畫面上，停用銳化時要交給前一個
+      const { passes } = this.composer;
+      const on = (this.sharpenPass.enabled = sharp > 0.02);
+      this.sharpenPass.renderToScreen = on;
+      passes[passes.length - 2].renderToScreen = !on;
+    }
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }

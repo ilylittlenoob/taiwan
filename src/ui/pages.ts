@@ -1,3 +1,4 @@
+import { RESOLUTION_MODES, type ResolutionMode } from '../core/resolution';
 import { activeOption, CUSTOM, customOptions, QUALITY, QUALITY_ORDER, type CustomKey } from '../core/quality';
 import type { GameSettings } from '../core/Settings';
 import { clamp } from '../core/math';
@@ -34,6 +35,9 @@ export interface GameActions {
   showGarage(on: boolean): void;
   /** 環繞輸出的實際狀況，例如「目前輸出 6 聲道」 */
   surroundNote(): string;
+  /** F3 面板（手機沒有 F3） */
+  debugOn(): boolean;
+  toggleDebug(): void;
   /** 設定改變後套用並存檔 */
   apply(): void;
   /** 暫停選單額外的項目（國道的服務區、地圖、拖吊） */
@@ -217,6 +221,8 @@ function toggle(a: GameActions, label: string, get: () => boolean, set: (v: bool
   };
 }
 
+const RESOLUTION_LABEL: Record<ResolutionMode, string> = { native: '原生', balanced: '平衡', performance: '效能' };
+
 function graphicsPage(a: GameActions): MenuPage {
   const s = a.settings;
   const custom = () => Object.keys(s.graphics).length > 0;
@@ -233,6 +239,16 @@ function graphicsPage(a: GameActions): MenuPage {
           a.apply();
         },
       },
+      {
+        label: '解析度',
+        hint: '和畫質等級無關。平衡：清晰，適合大多數裝置。原生：和螢幕一樣，最吃效能。效能：畫得少一些再銳化，跑不動時才用',
+        value: () => RESOLUTION_LABEL[s.resolution],
+        change: (d) => {
+          s.resolution = cycle(RESOLUTION_MODES, s.resolution, d);
+          a.apply();
+        },
+      },
+      toggle(a, '動態解析度', () => s.dynamicResolution, (v) => (s.dynamicResolution = v), '跟不上時暫時降低解析度，最多降到 85%'),
       ...(Object.keys(CUSTOM) as CustomKey[]).map((k): MenuItem => {
         const options = customOptions(k);
         return {
@@ -247,6 +263,7 @@ function graphicsPage(a: GameActions): MenuPage {
       }),
       toggle(a, '導航小地圖', () => s.navMap, (v) => (s.navMap = v), '駕駛時左下角的地圖與轉彎指示'),
       toggle(a, '顯示 FPS', () => s.showFps, (v) => (s.showFps = v)),
+      { label: '效能面板', hint: '畫質、像素比、fps 與每個效果花的時間，等於鍵盤的 F3', value: () => (a.debugOn() ? '開' : '關'), change: () => a.toggleDebug() },
     ],
   };
 }

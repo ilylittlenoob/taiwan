@@ -8,7 +8,7 @@ import { ShaderChunk, ShaderLib, type Material, type Texture } from 'three';
  *  [1] 霧的向陽色 rgb、高度霧濃度
  *  [2] 高度霧基準面、垂直衰減、雲影強度、風力
  *  [3] 濕潤、積雪、結冰、葉色轉黃
- *  [4] 花期、空氣透視強度（0 為關閉）、夜晚程度 0~1、—
+ *  [4] 花期、空氣透視強度（0 為關閉）、夜晚程度 0~1、視距（公尺，0 為不限）
  */
 export const ATMO = new Float32Array(20);
 ATMO.set([0, 1, 0, 0, 0, 0, 0, 0, 0, 0.03, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
@@ -55,6 +55,8 @@ export function installAtmosphere(): void {
   float fogRise = clamp(uAtmo[2].y * vFogRay.y, -8.0, 20.0);
   float fogPath = abs(fogRise) > 0.001 ? (1.0 - exp(-fogRise)) / fogRise : 1.0;
   float fogFactor = 1.0 - exp(-(fogDensity + fogAtEye * fogPath) * fogDist);
+  // 中、低畫質：視距以外用霧蓋住，只留下淡淡的遠山剪影
+  if (uAtmo[4].w > 0.0) fogFactor = max(fogFactor, 0.84 * smoothstep(0.45 * uAtmo[4].w, uAtmo[4].w, fogDist));
   // 空氣透視：藍光散射最強，越遠的山越藍越淡
   if (uAtmo[4].y > 0.0) {
     vec3 airThrough = exp(-vec3(5.8, 13.5, 33.1) * 1e-6 * uAtmo[4].y * fogDist);
