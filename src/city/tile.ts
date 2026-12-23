@@ -288,35 +288,40 @@ function streets(city: City, edges: Edge[], road: MeshBuilder, marks: MeshBuilde
       const paint = e.bridge ? CONCRETE : ([128, 127, 123] as const);
       const p = (t: number, d: number) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t + d, a[2] + (b[2] - a[2]) * t];
       const deep = (t: number) => skirt(...(p(t, 0) as [number, number, number]), ox, oz);
+      /** 這一點的水溝蓋寬度：會蓋到別的車道時是 0。前後各多看 1.5 m，寬度才會漸變而不是突然斷掉 */
+      const width = (t: number, d: number) => (!e.bridge && !e.tunnel && d !== -0.6 && [-1.5, 0, 1.5].every((o) => {
+        const q = p(t + o / l, 0);
+        const [x, y, z] = [q[0] + ox * GUTTER, q[1], q[2] + oz * GUTTER];
+        if (city.covered(x, z, y, e, -0.25)) return false;
+        // 髮夾彎：同一條路折回來、比較低的車道
+        const self = city.nearest(x, z, y - 2, e.half + 0.2, (o) => o === e, 3.8);
+        if (self && self.distance < e.half + 0.1 && self.y < y - 0.15) return false;
+        if (d > -1.7) return true;
+        // 擋土牆：下面緊鄰另一條路就不往外伸
+        const low = city.nearest(x, z, null, 12, (o) => o !== e && !o.bridge && !o.tunnel);
+        return !low || low.distance > low.edge.half + 0.5;
+      }) ? GUTTER : 0);
       let d0 = deep(0);
+      let near = width(0, d0);
       for (let q = 0; q < m; q++) {
         const [t0, t1] = [q / m, (q + 1) / m];
         const d1 = deep(t1);
         // 兩端只要有一端懸在別條路上，整節都不往下蓋
         const [u, v] = d0 === -0.6 || d1 === -0.6 ? [-0.6, -0.6] : [d0, d1];
-        // 和路面差不多高的地面：路緣做成斜面，車輪壓出去再回來不會被彈起
         const out = (t: number, d: number, o = 1.1) => {
           const a = p(t, d);
           return [a[0] + ox * o, a[1], a[2] + oz * o];
         };
         const face = (a: number[], b: number[], c: number[], d: number[], col: readonly [number, number, number]) => (k > 0 ? road.quad(b, a, d, c, col) : road.quad(a, b, c, d, col));
         // 平的水溝蓋加斜坡：地面是 5 m 一格，只有斜坡的話露出來的寬度忽大忽小，路邊像鋸齒
-        const flat = !e.bridge && !e.tunnel && u !== -0.6 && [t0, (t0 + t1) / 2, t1].every((t) => {
-          const g = out(t, 0, GUTTER);
-          if (city.covered(g[0], g[2], g[1], e, -0.25)) return false;
-          // 髮夾彎：同一條路折回來、比較低的車道
-          const self = city.nearest(g[0], g[2], g[1] - 2, e.half + 0.2, (o) => o === e, 3.8);
-          if (self && self.distance < e.half + 0.1 && self.y < g[1] - 0.15) return false;
-          if (u > -1.7 && v > -1.7) return true;
-          // 擋土牆：下面緊鄰另一條路就不往外伸
-          const q = city.nearest(g[0], g[2], null, 12, (o) => o !== e && !o.bridge && !o.tunnel);
-          return !q || q.distance > q.edge.half + 0.5;
-        });
-        if (flat) {
-          face(p(t0, 0), p(t1, 0), out(t1, -0.02, GUTTER), out(t0, -0.02, GUTTER), [150, 149, 143]);
-          face(out(t0, -0.02, GUTTER), out(t1, -0.02, GUTTER), out(t1, v, v > -1.7 ? 1.1 : GUTTER), out(t0, u, u > -1.7 ? 1.1 : GUTTER), paint);
-        } else face(p(t0, 0), p(t1, 0), v === -0.5 ? out(t1, v) : p(t1, v), u === -0.5 ? out(t0, u) : p(t0, u), paint);
+        const far = width(t1, d1);
+        const [w0, w1] = u === -0.6 ? [0, 0] : [near, far];
+        const [g0, g1] = [out(t0, w0 ? -0.02 : 0, w0), out(t1, w1 ? -0.02 : 0, w1)];
+        if (w0 || w1) face(p(t0, 0), p(t1, 0), g1, g0, [150, 149, 143]);
+        // 和路面差不多高的地面：路緣做成斜面，車輪壓出去再回來不會被彈起
+        face(g0, g1, out(t1, v, w1 + (v > -1.7 && v !== -0.6 && (w1 || v === -0.5) ? 1.1 : 0)), out(t0, u, w0 + (u > -1.7 && u !== -0.6 && (w0 || u === -0.5) ? 1.1 : 0)), paint);
         d0 = d1;
+        near = far;
       }
     };
     // 太急的彎不用斜接（整段路會被削窄），兩段各自切齊，缺角由圓盤補
