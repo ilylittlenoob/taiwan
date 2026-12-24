@@ -13,10 +13,12 @@
 - far.bin  整個西部 100 m 一格的土地使用（遠景的顏色與夜間的燈光）
 - index.json  格子索引
 
+輪廓資料漏掉的房子依門牌補成街屋（規則在 infill_core.py，和城市的 infill.py 相同），用全部 CPU 平行算，約 5 分鐘。
 樓層：data/highway-dsm.bin.gz（tools/crop-dsm.mjs 由內政部 DSM 算出）有涵蓋的地方用實測高度，量不到的小房子跟鄰屋；
 沒有涵蓋的地方用 OSM 的 building:levels 或 height，再不行依地區與建築大小推估。
 """
 import gzip, json, math, os, shutil, sys, time
+from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 import pyarrow.parquet as pq
 import shapely
@@ -24,6 +26,7 @@ from shapely import STRtree
 from shapely.geometry import LineString, box
 from PIL import Image, ImageDraw
 from pyproj import Transformer
+from infill_core import fill, read_doors
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 SRC = os.path.join(ROOT, 'data/overture/highway')
@@ -243,18 +246,57 @@ def refit(i, kind, lv):
 use = dict(實測=0, 鄰屋=0, 推估=0)
 if DSM: log('實測高度', len(roof), '棟；涵蓋', len(DSM), '格')
 
+# ── 門牌：依格子分開，漏掉的房子在每一格裡各自補 ──
+t = pq.read_table(f'{SRC}/address.parquet', columns=['geometry', 'street', 'number', 'unit', 'address_levels'])
+c = np.round(project(shapely.get_coordinates(shapely.from_wkb(t['geometry'].to_numpy(zero_copy_only=False)))), 1)
+key = np.floor(c / T).astype(int)
+order = np.lexsort((key[:, 1], key[:, 0])); t = t.take(order); c = c[order]; key = key[order]
+cut = np.concatenate([[0], np.nonzero(np.any(np.diff(key, axis=0), axis=1))[0] + 1, [len(c)]])
+DOORS = {tuple(key[a].tolist()): (a, b) for a, b in zip(cut[:-1], cut[1:])}
+gtree = STRtree(g)
+log('門牌', len(c))
+MARGIN = 80
+def missing(at, land):
+    """這一格補上的房子：[(輪廓, 種類, 樓層)]"""
+    if at not in DOORS: return [], None
+    a, b = DOORS[at]; q = t.slice(a, b - a)
+    x0, z0 = at[0] * T, at[1] * T
+    spots = read_doors(c[a:b], *(q[k].to_pylist() for k in ('street', 'number', 'unit', 'address_levels')))
+    zone = box(x0 - MARGIN, z0 - MARGIN, x0 + T + MARGIN, z0 + T + MARGIN)
+    road = [shapely.buffer(lines[k], CLEAR) for k in tree.query(zone)]
+    # 實測高度：四周各多一塊
+    m = 10
+    tall = np.full((200 + 2 * m, 200 + 2 * m), np.nan)
+    for i in (-1, 0, 1):
+        for j in (-1, 0, 1):
+            s = DSM.get((at[0] + i, at[1] + j))
+            if s is None: continue
+            v = np.where(s == 255, np.nan, s / 2.0)
+            u0, u1, w0, w1 = max(0, m + i * 200), min(200 + 2 * m, m + i * 200 + 200), max(0, m + j * 200), min(200 + 2 * m, m + j * 200 + 200)
+            tall[w0:w1, u0:u1] = v[w0 - m - j * 200:w1 - m - j * 200, u0 - m - i * 200:u1 - m - i * 200]
+    many = lambda x, z: land[np.clip(((z - z0) / CELL).astype(int), 0, N - 1), np.clip(((x - x0) / CELL).astype(int), 0, N - 1)]
+    made, count, (P, had) = fill(spots, g[np.sort(gtree.query(zone))], np.array(road, object), np.zeros((0, 2)), np.zeros((0, 2)), (x0 - m * 20, z0 - m * 20, 20, tall), many, (TOWN, INDUSTRY, (WATER, POND)), (x0, z0, x0 + T, z0 + T))
+    near = np.zeros(len(P), bool)
+    if made: near[np.unique(STRtree([v[0] for v in made]).query(shapely.points(P), predicate='dwithin', distance=6)[0])] = True
+    return made, (len(P), int(had.sum()), int((had | near).sum()))
+
 shutil.rmtree(OUT, ignore_errors=True); os.makedirs(OUT)
 where = {}
 for i in np.nonzero(keep)[0]: where.setdefault((int(center[i, 0] // T), int(center[i, 1] // T)), []).append(i)
-total, stat, floors = 0, np.zeros(16, int), []
-for ti, tj in tiles:
+def build(at):
+    ti, tj = at
+    floors, use, data = [], dict(實測=0, 鄰屋=0, 推估=0), None
     x0, z0 = ti * T, tj * T
     land = paint(x0, z0, CELL, N, N, sorted(ptree.query(box(x0, z0, x0 + T, z0 + T))))
     mine = where.get((ti, tj), [])
+    added, doors = missing(at, land)
+    # 太遠的小房子不放（和下面 keep 的規則相同）
+    if added:
+        ds = to_road(np.array([v[0] for v in added], object))
+        added = [(v, float(d)) for v, d in zip(added, ds) if CLEAR < d < REACH and v[0].area > (12 if d < NEAR else 28 if d < 700 else 60 if d < 1300 else 110)]
     # 沒有標示、但房子密集的地方是街區
     dense = Image.new('L', (N, N), 0); dd = ImageDraw.Draw(dense)
-    for i in mine:
-        u, v = (center[i] - [x0, z0]) / CELL
+    for u, v in [(center[i] - [x0, z0]) / CELL for i in mine] + [((v[0].centroid.x - x0) / CELL, (v[0].centroid.y - z0) / CELL) for v, _ in added]:
         dd.ellipse([u - 2.5, v - 2.5, u + 2.5, v + 2.5], fill=1)
     land[(np.asarray(dense) == 1) & np.isin(land, (GRASS, SCRUB, FOREST, DRY))] = TOWN
     # 路旁 26 m 是邊坡的草
@@ -283,6 +325,14 @@ for ti, tj in tiles:
         if ring is not None:
             heads.append((kind, lv, len(ring))); verts.append(np.round((ring - [x0, z0]) * 10).astype(np.int16))
         else: boxes.append((round(cx * 10), round(cz * 10), min(65535, round(wide[i] * 10)), min(65535, round(deep[i] * 10)), int(angle[i] / 180 * 256) % 256, kind, lv))
+    for (s, kind, lv), d in added:
+        ring = shapely.get_coordinates(shapely.geometry.polygon.orient(s))[:-1]
+        floors.append((kind, lv))
+        if d < NEAR: heads.append((kind, lv, len(ring))); verts.append(np.round((ring - [x0, z0]) * 10).astype(np.int16)); continue
+        u, w = ring[1] - ring[0], ring[2] - ring[1]
+        cx, cz = ring.mean(0) - [x0, z0]
+        if not (0 <= cx < T and 0 <= cz < T): continue
+        boxes.append((round(cx * 10), round(cz * 10), round(math.hypot(*u) * 10), round(math.hypot(*w) * 10), int(math.degrees(math.atan2(u[1], u[0])) % 180 / 180 * 256) % 256, kind, lv))
     B = np.array(boxes, dtype=np.int64).reshape(-1, 7); H = np.array(heads, dtype=np.uint8).reshape(-1, 3)
     B = B[np.lexsort((B[:, 0] // 2500, B[:, 1] // 2500))]
     V = np.concatenate(verts) if verts else np.zeros((0, 2), np.int16)
@@ -290,8 +340,19 @@ for ti, tj in tiles:
     raw += b''.join(B[:, k].astype('<u2').tobytes() for k in range(4)) + b''.join(B[:, k].astype(np.uint8).tobytes() for k in range(4, 7))
     raw += b''.join(H[:, k].tobytes() for k in range(3)) + V[:, 0].astype('<i2').tobytes() + V[:, 1].astype('<i2').tobytes()
     data = gzip.compress(raw, 9, mtime=0)
-    open(f'{OUT}/{ti}_{tj}.bin', 'wb').write(data); total += len(data)
-    stat += np.bincount(land.ravel(), minlength=16)
+    open(f'{OUT}/{ti}_{tj}.bin', 'wb').write(data)
+    return len(data), np.bincount(land.ravel(), minlength=16), floors, use, len(mine), len(added), doors
+total, stat, floors, use, old, new, doors = 0, np.zeros(16, int), [], dict(實測=0, 鄰屋=0, 推估=0), 0, 0, np.zeros(3, int)
+import multiprocessing
+only = [tuple(map(int, k.split('_'))) for k in os.environ['ONLY'].split(',')] if 'ONLY' in os.environ else tiles   # 開發用：只算幾格
+only = sorted(only, key=lambda k: -np.diff(DOORS.get(k, (0, 0)))[0])
+with ProcessPoolExecutor(os.cpu_count(), mp_context=multiprocessing.get_context('fork')) as ex:
+    for n, (a, b, c_, d, e, f, h_) in enumerate(ex.map(build, only)):
+        total += a; stat += b; floors += c_; old += e; new += f
+        for k in use: use[k] += d[k]
+        if h_: doors += h_
+        if n % 40 == 39: log(f'{n + 1}/{len(only)}')
+log('原有建築', old, '補上', new, f'；門牌附近沒有房子：{1 - doors[1] / doors[0]:.1%} → {1 - doors[2] / doors[0]:.1%}')
 log('樓層來源', use)
 log('格子', len(tiles), f'{total / 1e6:.1f} MB', '土地 %', (stat / stat.sum() * 100).round(1).tolist())
 F = np.array(floors)
@@ -302,6 +363,6 @@ fx, fz, fw, fh = -88000, -128000, 1760, 3040
 big_ = np.nonzero(shapely.area(polys) > 6000)[0]
 far = paint(fx, fz, 100, fw, fh, big_)
 open(f'{OUT}/far.bin', 'wb').write(gzip.compress(far.astype(np.uint8).tobytes(), 9, mtime=0))
-json.dump({'source': ['Overture Maps Foundation（OpenStreetMap 貢獻者，ODbL；建築輪廓含 Zenodo 8174931，CC BY 4.0；地表覆蓋 ESA WorldCover，CC BY 4.0）'], 'size': T, 'cell': CELL, 'keys': [f'{i}_{j}' for i, j in tiles],
+json.dump({'source': ['Overture Maps Foundation（OpenStreetMap 貢獻者，ODbL；門牌 OpenAddresses／各縣市政府，CC BY 4.0；建築輪廓含 Zenodo 8174931，CC BY 4.0；地表覆蓋 ESA WorldCover，CC BY 4.0）'], 'size': T, 'cell': CELL, 'keys': [f'{i}_{j}' for i, j in tiles],
            'far': {'x': fx, 'z': fz, 'cell': 100, 'nx': fw, 'nz': fh}}, open(f'{OUT}/index.json', 'w'), ensure_ascii=False, separators=(',', ':'))
 log('遠景', os.path.getsize(f'{OUT}/far.bin') // 1000, 'KB')

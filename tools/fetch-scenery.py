@@ -1,6 +1,6 @@
 """
-下載國道兩旁景觀用的 Overture Maps 資料到 data/overture/highway/（建築、土地使用、水域、土地、地表覆蓋）。
-建築只留兩條路線（public/levels/highway/*.json）兩側 2.2 km 內的；其餘是整個西部。
+下載國道兩旁景觀用的 Overture Maps 資料到 data/overture/highway/（建築、門牌、土地使用、水域、土地、地表覆蓋）。
+建築與門牌只留兩條路線（public/levels/highway/*.json）兩側 2.2 km 內的；其餘是整個西部。
 需要 pip install pyarrow numpy pillow pyproj
 
 用法：python3 tools/fetch-scenery.py [種類 ...]
@@ -66,6 +66,7 @@ def fetch(theme, typ, cols, mask):
 
 KINDS = {
     'building': ('buildings', ['geometry', 'bbox', 'height', 'num_floors', 'subtype', 'class']),
+    'address': ('addresses', ['geometry', 'bbox', 'street', 'number', 'unit', 'address_levels']),
     'land_use': ('base', ['geometry', 'bbox', 'subtype', 'class', 'names', 'source_tags']),
     'water': ('base', ['geometry', 'bbox', 'subtype', 'class', 'names', 'source_tags']),
     'land': ('base', ['geometry', 'bbox', 'subtype', 'class']),
@@ -75,6 +76,6 @@ if __name__ == '__main__':
     os.makedirs(OUT, exist_ok=True)
     for k in sys.argv[1:] or KINDS:
         theme, cols = KINDS[k]; t0 = time.time()
-        r = fetch(theme, k, cols, corridor() if k == 'building' else None)
+        r = fetch(theme, k, cols, corridor() if k in ('building', 'address') else None)
         pq.write_table(r, f'{OUT}/{k}.parquet', compression='zstd')
         print(f'{k}：{r.num_rows} 筆，{time.time() - t0:.0f} 秒', flush=True)
