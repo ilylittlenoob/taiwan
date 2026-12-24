@@ -42,6 +42,8 @@ export interface CityRoads {
 export interface CityTileData {
   c: string;
   b: number[][];
+  /** 來源輪廓的棟數；之後的是 tools/infill.py 依門牌補上的 */
+  n?: number;
   m: [number, number, number][];
 }
 

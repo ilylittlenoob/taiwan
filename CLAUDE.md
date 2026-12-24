@@ -19,8 +19,9 @@
   2. `node tools/crop-dtm.mjs <城市>`：由 `data/dtm/`、`data/dsm/`（內政部 20 m，全島或分幅，解壓到子資料夾）裁出 `data/<城市>-dtm.bin.gz`（已提交，平常不用重跑）
   3. `python3 tools/build-city.py <城市>`：街區、地形、穿山隧道 → `public/levels/<城市>/`（會刪掉整個資料夾重建，之後開發伺服器要重開）與整理前的路網 `data/overture/<城市>/city-roads.json`
   4. `node tools/bake-city.mjs <城市>`：解出路網的高低關係，寫出 `roads.json`。**3、4 都要跑**；只改 `shift`、`drop`、`lift` 時跑 4 就好
-  5. `python3 tools/build-address.py <城市>`：導航搜尋用的門牌與地點 `address.txt`、`places.txt`
-  6. `npm run scan -- --level <城市>`（很久，可用 `--no-drive --part k/n` 平行、`--drive-only`）紅色要是 0
+  5. `python3 tools/infill.py <城市>`：補上輪廓資料漏掉的房子（依門牌排成街屋、DSM 量高度；約佔四成五），只改街區 `t/*.json`、`skyline.bin`，不動路網。**重跑 3 之後一定要再跑**，不然街上會空一大片
+  6. `python3 tools/build-address.py <城市>`：導航搜尋用的門牌與地點 `address.txt`、`places.txt`
+  7. `npm run scan -- --level <城市>`（很久，可用 `--no-drive --part k/n` 平行、`--drive-only`）紅色要是 0
   樓高＝DSM − DTM，量不到的小房子跟鄰屋，再不行才依地區推估
 - `node tools/crop-dsm.mjs`：由 `data/dsm/`（全島一個 tif 或各縣市分幅）算出國道兩側建築的實測高度 `data/highway-dsm.bin.gz`（已提交）。可以分批：這次沒涵蓋的格子保留原有內容。全線 419／419 格都是實測；重跑後要再跑 `build-scenery.py`
 - `python3 tools/fetch-scenery.py` 下載國道兩側的建築與土地使用，`python3 tools/build-scenery.py` 產生 `public/levels/highway/scenery/`（4 km 一格，約 3 分鐘；重建後開發伺服器要重開）。檢視時可用 `/?level=highway&month=6` 指定水田的月份
@@ -150,6 +151,7 @@ tests/
 - **城市路網**：不要手改 `roads.json`；高低不對就改 `settle.ts` 再重跑 `bake-city.mjs`（六個城市都要重跑、重掃），只有一處解不開就加進 `cities.json` 的 `shift`、`drop`、`lift`、`merge`。改 `tile.ts` 後六個城市都要重掃。
 - **城市的路寬**：`build-city.py` 的 `HALF` 是各等級下限、`WIDE` 是上限，依兩旁房子的距離決定（同一條街一致），房子跟著新的路寬切；改這兩個表要從 `build-city.py` 重跑。`settle.ts` 先用較窄的 `LEAN`、`squeeze` 解高低關係（用寬的路解會多出幾十處錯層），定案後 `widths` 才放寬到不碰高度不同的別條路為止，沿線漸變（`Edge.w` 各頂點半寬，`half` 是最寬處）。量「離路邊多遠」一律用當地的寬度：`city.at().half`、`city.nearest().half`，不要用 `edge.half`。
 - **城市的護欄**：`tile.ts` 的 `railRuns` 決定哪些里程有護欄。橋與引道、同一條路的前後段用 `through(city, node)` 配對，兩段在節點的寬度與邊緣方向（`offsets`）相同，護欄才接得起來；過了橋頭沿引道延伸，斷開的一端逐漸降低。鐵路的高度在 `rails.ts`（從橋下穿過或抬到橋上）。
+- **補上的房子**（`tools/infill.py`）：每格 `t/*.json` 的 `n` 是來源輪廓的棟數，之後的都是補的，可以重跑。離路面至少 1 m（橋 3 m），用整理後的路寬，所以要在 `bake-city.mjs` 之後；路寬改大後要重跑。
 - **公開版的起點**（`cities.json` 的 `start`）是公開地點，不可用任何人的住址。新竹是使用者指定的竹中車站正對面（車站模型是 `LandmarkModels.ts` 的 `railstation`，月台高度要配合 `CityStream.railway` 的高架軌面）；其他城市選平坦、不在學校裡、離大路近的路。只改 `start` 時，`public/levels/<城市>/city.json` 的 `home` 要一起改。
 - **城市的其他起點**：`cities.json` 的 `starts`（區域座標，只能是公開地點）加一筆，再到 `registry.ts` 加一個 `LevelEntry`（`loadTown(城市, 起點)`，`start` 是選單上的名稱）。和原本共用同一張地圖（`def.id` 不變），掃描用 `--level hsinchu-jubei`。
 - **城市的穿山隧道**（`Edge.tunnel`）：地面不為它整平（`City.ground` 會略過），洞口的地面三角形由 `tile.ts` 拿掉；路面、內壁、洞口在 `tunnel()`。覆土不到 8 m 的部分做成路塹。平地的「地下道」不是隧道，是挖深的平面道路。路邊落差 2 m 以上會自動加護欄。

@@ -1,7 +1,8 @@
 {
  "source": [
   "Overture Maps Foundation（OpenStreetMap 貢獻者，ODbL；建築輪廓含 Zenodo 8174931，CC BY 4.0）",
-  "內政部 20 公尺網格數值地形模型 DTM、DSM（2026 年版，政府資料開放授權）"
+  "內政部 20 公尺網格數值地形模型 DTM、DSM（2026 年版，政府資料開放授權）",
+  "補上的房子：各縣市門牌（OpenAddresses／Overture，CC BY 4.0）的位置、內政部 DSM 的高度"
  ],
  "id": "taichung",
  "origin": {
@@ -135,5 +136,6 @@
     329
    ]
   }
- ]
+ ],
+ "skylineBase": 6047
 }
