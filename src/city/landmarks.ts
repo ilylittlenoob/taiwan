@@ -18,6 +18,10 @@ export interface Landmark {
 export interface CitySetup {
   name: string;
   city?: string;
+  /** 區域座標的原點（TWD97 TM2） */
+  origin: [number, number];
+  /** 地名：[名稱, 緯度, 經度] */
+  places: [string, number, number][];
   landmarks: Landmark[];
   /** 其他可以選的起點（區域座標，公開地點） */
   starts?: Record<string, [number, number]>;
@@ -31,6 +35,8 @@ export interface CitySetup {
   lift?: [number, number, number][];
   /** 街道的轉折換成圓弧（smooth.ts） */
   smooth?: boolean;
+  /** 接上國道的匝道被地圖邊界切斷的地方：終點在 at 的路段，開上去就接到國道 route 的里程 s */
+  joins?: { at: [number, number]; route: string; s: number; name: string }[];
   /** 要接成同一點的兩個節點（build-city.py 用） */
   merge?: [number, number, number, number][];
 }

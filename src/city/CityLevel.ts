@@ -153,6 +153,7 @@ export class CityLevel extends Level {
       this.goal = goal;
       this.world.turns = plan.turns;
       this.world.gate = plan.gate;
+      this.world.pass = plan.pass;
       this.road = new RoadPath(plan.points, false);
       return true;
     } catch {
@@ -191,10 +192,10 @@ export class CityLevel extends Level {
     return ['國道', '快速道路', '省道', '縣道', '市區道路', '巷道', '小巷', '匝道'][q.edge.cls];
   }
 
-  /** 開上國道主線了：回傳交接的路線與里程 */
+  /** 開上國道主線了：回傳交接的路線與里程。導航路線借道的路段不算 */
   gateAt(x: number, y: number, z: number, yaw: number): NonNullable<Edge['gate']> | null {
     const q = this.world.city.nearest(x, z, y, 14, (e) => !!e.gate);
-    if (!q || q.distance > q.half) return null;
+    if (!q || q.distance > q.half || this.world.pass.has(q.edge)) return null;
     const [dx, dz] = dirAt(q.edge, true, false);
     return Math.sin(yaw) * dx + Math.cos(yaw) * dz > 0.5 ? q.edge.gate : null;
   }

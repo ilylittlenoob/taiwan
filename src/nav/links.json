@@ -1,0 +1,201 @@
+{
+ "routes": {
+  "n1s": 348816,
+  "n3n": 421352
+ },
+ "cities": {
+  "hsinchu": {
+   "on": {
+    "n3n": [327857, 341472],
+    "n1s": [65813, 74516]
+   },
+   "off": {
+    "n3n": [322673, 340648],
+    "n1s": [58846, 73724]
+   }
+  },
+  "taipei": {
+   "on": {
+    "n3n": [388893, 413291],
+    "n1s": [0, 10608]
+   },
+   "off": {
+    "n3n": [384133, 415259],
+    "n1s": [0, 9512]
+   }
+  },
+  "taoyuan": {
+   "on": {
+    "n1s": [24527, 41974],
+    "n3n": [377770, 377770]
+   },
+   "off": {
+    "n3n": [371902, 376094],
+    "n1s": [16479, 41054]
+   }
+  },
+  "taichung": {
+   "on": {
+    "n1s": [149161, 164808],
+    "n3n": [222110, 250317]
+   },
+   "off": {
+    "n3n": [220575, 250061],
+    "n1s": [142457, 166400]
+   }
+  },
+  "tainan": {
+   "on": {
+    "n1s": [290766, 305645],
+    "n3n": [85060, 85060]
+   },
+   "off": {
+    "n1s": [287646, 304277],
+    "n3n": [81166, 83414]
+   }
+  },
+  "kaohsiung": {
+   "on": {
+    "n1s": [332165, 342749],
+    "n3n": [48560, 48560]
+   },
+   "off": {
+    "n1s": [324437, 342749]
+   }
+  }
+ },
+ "towns": {
+  "北埔鄉": "hsinchu",
+  "寶山鄉": "hsinchu",
+  "峨眉鄉": "hsinchu",
+  "新埔鎮": "hsinchu",
+  "新豐鄉": "hsinchu",
+  "橫山鄉": "hsinchu",
+  "湖口鄉": "hsinchu",
+  "竹北市": "hsinchu",
+  "竹南鎮": "hsinchu",
+  "竹東鎮": "hsinchu",
+  "芎林鄉": "hsinchu",
+  "關西鎮": "hsinchu",
+  "頭份市": "hsinchu",
+  "香山區": "hsinchu",
+  "中山區": "taipei",
+  "中正區": "taipei",
+  "信義區": "taipei",
+  "內湖區": "taipei",
+  "北投區": "taipei",
+  "南港區": "taipei",
+  "士林區": "taipei",
+  "大同區": "taipei",
+  "大安區": "taipei",
+  "文山區": "taipei",
+  "松山區": "taipei",
+  "萬華區": "taipei",
+  "三峽區": "taipei",
+  "三重區": "taipei",
+  "中和區": "taipei",
+  "五股區": "taipei",
+  "八里區": "taipei",
+  "土城區": "taipei",
+  "新店區": "taipei",
+  "新莊區": "taipei",
+  "板橋區": "taipei",
+  "林口區": "taipei",
+  "樹林區": "taipei",
+  "永和區": "taipei",
+  "汐止區": "taipei",
+  "泰山區": "taipei",
+  "淡水區": "taipei",
+  "深坑區": "taipei",
+  "石碇區": "taipei",
+  "蘆洲區": "taipei",
+  "中壢區": "taoyuan",
+  "八德區": "taoyuan",
+  "大園區": "taoyuan",
+  "大溪區": "taoyuan",
+  "平鎮區": "taoyuan",
+  "新屋區": "taoyuan",
+  "桃園區": "taoyuan",
+  "楊梅區": "taoyuan",
+  "蘆竹區": "taoyuan",
+  "觀音區": "taoyuan",
+  "龜山區": "taoyuan",
+  "中區": "taichung",
+  "北屯區": "taichung",
+  "南屯區": "taichung",
+  "大肚區": "taichung",
+  "大里區": "taichung",
+  "大雅區": "taichung",
+  "太平區": "taichung",
+  "梧棲區": "taichung",
+  "沙鹿區": "taichung",
+  "潭子區": "taichung",
+  "烏日區": "taichung",
+  "神岡區": "taichung",
+  "西區": "taichung",
+  "西屯區": "taichung",
+  "豐原區": "taichung",
+  "霧峰區": "taichung",
+  "龍井區": "taichung",
+  "七股區": "tainan",
+  "中西區": "tainan",
+  "仁德區": "tainan",
+  "安南區": "tainan",
+  "安定區": "tainan",
+  "安平區": "tainan",
+  "新化區": "tainan",
+  "新市區": "tainan",
+  "歸仁區": "tainan",
+  "永康區": "tainan",
+  "西港區": "tainan",
+  "關廟區": "tainan",
+  "三民區": "kaohsiung",
+  "仁武區": "kaohsiung",
+  "前金區": "kaohsiung",
+  "前鎮區": "kaohsiung",
+  "大寮區": "kaohsiung",
+  "大樹區": "kaohsiung",
+  "大社區": "kaohsiung",
+  "小港區": "kaohsiung",
+  "岡山區": "kaohsiung",
+  "左營區": "kaohsiung",
+  "彌陀區": "kaohsiung",
+  "新興區": "kaohsiung",
+  "旗津區": "kaohsiung",
+  "梓官區": "kaohsiung",
+  "楠梓區": "kaohsiung",
+  "橋頭區": "kaohsiung",
+  "燕巢區": "kaohsiung",
+  "苓雅區": "kaohsiung",
+  "鳥松區": "kaohsiung",
+  "鳳山區": "kaohsiung",
+  "鹽埕區": "kaohsiung",
+  "鼓山區": "kaohsiung"
+ },
+ "mountain": [
+  {
+   "name": "霧社",
+   "s": 60
+  },
+  {
+   "name": "清境",
+   "s": 10012
+  },
+  {
+   "name": "翠峰",
+   "s": 17304
+  },
+  {
+   "name": "鳶峰",
+   "s": 23643
+  },
+  {
+   "name": "昆陽",
+   "s": 28698
+  },
+  {
+   "name": "武嶺",
+   "s": 30865
+  }
+ ]
+}

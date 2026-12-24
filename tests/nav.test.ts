@@ -25,6 +25,12 @@ describe('地址搜尋', () => {
     expect(r.note).toContain('沒有 99999 號');
   });
 
+  it('「台北101」是地標，不是門牌', () => {
+    const b = new AddressBook('#台北市 信義區\n台北路\t1,1\t101,0,0', '', [{ name: '台北101', at: [5, 6] }]);
+    expect(b.search('台北101').map((p) => p.name)).toEqual(['台北101']);
+    expect(b.search('台北路101號')[0].name).toBe('台北市信義區台北路101號');
+  });
+
   it('沒有這條巷子時到巷口附近', () => {
     expect(book.search('中華路二段9999巷3號')[0].note).toContain('沒有 9999 巷');
   });

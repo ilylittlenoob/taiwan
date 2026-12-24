@@ -38,3 +38,12 @@ export function straightTo(goal: { name: string; s: number }, at: number, kmh: n
   const close = remain < 2000;
   return { kind: close ? 'ramp' : 'straight', text: close ? `準備靠右　${goal.name}` : '沿著這條路直行', distance: remain, goal: goal.name, remain, minutes: Math.max(1, Math.round(remain / 1000 / kmh * 60)) };
 }
+
+/** 國道與山路接到別張地圖：via 是交流道名稱或下一條路；back 是往回開 */
+export function towards(goal: { name: string; s: number; via: string; rest: number; back?: boolean }, at: number, kmh: number): Guidance {
+  const distance = Math.abs(goal.s - at);
+  const remain = distance + goal.rest;
+  const close = distance < 2000;
+  const text = goal.back ? `往回開，${goal.via}` : close ? `準備靠右　${goal.via}` : `直行　${goal.via}`;
+  return { kind: goal.back ? 'uturn' : close ? 'ramp' : 'straight', text, distance, goal: goal.name, remain, minutes: Math.max(1, Math.round((distance / kmh + goal.rest / 70) / 1000 * 60)) };
+}

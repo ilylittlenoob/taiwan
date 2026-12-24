@@ -1,11 +1,15 @@
 /**
  * 導航的地址與地點搜尋（純計算）。資料由 tools/build-address.py 產生，全部在本機比對，不會把輸入的地址送到任何網站。
  */
+import type { Final } from '../nav/journey';
+
 export interface Place {
   name: string;
   at: [number, number];
   /** 補充說明，例如「沒有 100 號，最近的是 98 號」 */
   note?: string;
+  /** 在別張地圖上（其他城市、國道、山路）的目的地；有值時 at 不使用 */
+  to?: Final;
 }
 
 interface Street {
@@ -81,9 +85,13 @@ export class AddressBook {
       .filter((v) => v.rank < 9)
       .sort((a, b) => a.rank - b.rank || Number(!!b.p.main) - Number(!!a.p.main) || far(a.p.at) - far(b.p.at));
     // 有門牌號碼時地址在前；其他時候名稱完全相同或開頭相同的地點在前
-    const lead = /\d+(之\d+)?(號.*)?$/.test(q) && out.length ? 0 : Math.min(spots.length, spots.filter((s) => s.rank < 2).length, 6);
+    const lead = /\d+(之\d+)?(號.*)?$/.test(q) && out.length ? spots.filter((s) => s.rank === 0).length : Math.min(spots.length, spots.filter((s) => s.rank < 2).length, 6);
     const pick = (list: typeof spots) => list.map(({ p }) => ({ name: p.name, at: p.at, note: undefined }) as Place);
-    return [...pick(spots.slice(0, lead)), ...out, ...pick(spots.slice(lead, lead + limit))].slice(0, limit);
+    // 地標在一般地點裡也有一筆：同名又在附近的只留一個
+    const list: Place[] = [];
+    for (const p of [...pick(spots.slice(0, lead)), ...out, ...pick(spots.slice(lead, lead + limit))])
+      if (!list.some((o) => o.name === p.name && Math.hypot(o.at[0] - p.at[0], o.at[1] - p.at[1]) < 400)) list.push(p);
+    return list.slice(0, limit);
   }
 
   private address(q: string, far: (at: [number, number]) => number, limit: number): Place[] {
@@ -99,7 +107,8 @@ export class AddressBook {
       // 樓層不影響導航
       const m = /^(.*?[^\d之])(\d+(?:之\d+)?)(?:號.*)?$/.exec(form.replace(/(號)(之\d+|\d+樓.*|[一二三四五六七八九十]+樓.*)$/, '$1'));
       const [street, number] = m ? [m[1], m[2]] : [form, null];
-      if (!street) return [];
+      // 「台北101」不是門牌
+      if (!street || (number && /^(台北|新北|桃園|新竹|苗栗|台中|彰化|南投|台南|高雄|屏東)市?$/.test(street))) return [];
       const found = this.streets
         .map((s) => ({ s, rank: s.name === street ? 0 : s.name.startsWith(street) ? 1 : s.name.includes(street) ? 2 : 9 }))
         .filter((v) => v.rank < 9 && (!town || v.s.town === town) && (!county || !v.s.city || v.s.city === county))

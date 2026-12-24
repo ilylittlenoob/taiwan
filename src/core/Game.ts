@@ -12,14 +12,17 @@ import { neutralInput } from '../input/bindings';
 import { InputManager } from '../input/InputManager';
 import { CityLevel } from '../city/CityLevel';
 import { Level, LEVELS, loadLevel, type LevelEntry } from '../levels/Level';
-import { AddressBook, type Place } from '../city/search';
+import type { Place } from '../city/search';
+import { Finder, HOME_RANGE, scout, type Here } from '../nav/Finder';
+import { lastExit, MOUNTAIN, planJourney, routeLength, TOWN, type Final, type Hop, type Plan, type Spot } from '../nav/journey';
+import { entrance, type RouteGoal } from '../levels/cities';
 import { legId, loadById } from '../levels/registry';
 import { END_MARGIN } from '../levels/RoadCollision';
 import { loadHighwayOptions, loadHighwaySave, MotorwayTrip, saveHighway, saveHighwayOptions, type HighwaySave } from './MotorwayTrip';
-import { HIGHWAY_MODES, legAt, loadLeg, routeMaps, ROUTES } from '../levels/highway';
+import { HIGHWAY_MODES, legAt, loadLeg, ROUTES } from '../levels/highway';
 import { Traffic } from '../traffic/Traffic';
 import { CityTraffic } from '../city/CityTraffic';
-import { citySetup } from '../city/landmarks';
+import { CITY_IDS, citySetup, type CityId } from '../city/landmarks';
 import { garagePage } from '../ui/garage';
 import { TouchControls } from '../ui/TouchControls';
 import type { MenuItem, MenuPage } from '../ui/Menu';
@@ -36,7 +39,7 @@ import { metres, type UnitFrame } from '../ui/headunit/frame';
 import { HeadUnit } from '../ui/headunit/HeadUnit';
 import { Menu } from '../ui/Menu';
 import { MiniMap } from '../ui/MiniMap';
-import { guidance, straightTo, type Guidance } from '../ui/nav';
+import { guidance, straightTo, towards, type Guidance } from '../ui/nav';
 import { NavMap } from '../ui/NavMap';
 import { skyItems } from '../ui/sky';
 import { newPhoto, photoPage, type PhotoState } from '../ui/photo';
@@ -61,8 +64,8 @@ import { loadSettings, saveSettings } from './Settings';
 
 /** 目的地「最近的國道」 */
 const NEAREST: Place = { name: '最近的國道', at: [NaN, NaN] };
-/** 目的地離家這麼近就當作回家，畫面上只顯示「家」 */
-const HOME_RANGE = 60;
+/** 短版武嶺關卡的起點（鳶峰）在台14甲全程的里程 */
+const YUANFENG = MOUNTAIN.find((m) => m.name === '鳶峰')!.s;
 const RECENT = 'taiwan-mountain-roads-recent';
 const START_INDEX = 8;
 /** 95 無鉛汽油每公升價格（新台幣） */
@@ -110,9 +113,15 @@ export class Game {
   private readonly map: MiniMap;
   private readonly navMap: NavMap;
   /** 國道與山路的目的地；s 是整條路線的里程。城市的目的地在 CityLevel.goal */
-  private target: { name: string; s: number; route: string | null } | null = null;
-  private book: Promise<AddressBook> | null = null;
-  private exits: Place[] = [];
+  private target: { name: string; s: number; route: string; via?: string; rest?: number; back?: boolean; then?: Hop | 'down' } | null = null;
+  /** 導航的最後目的地，換地圖時繼續；null 是沒有目的地（城市裡預設帶到最近的國道） */
+  private journey: { name: string; to: Final; plan: Plan | null } | null = null;
+  private readonly finder = new Finder();
+  private scouting = 0;
+  /** 下國道時的行程統計，再上國道時接著算 */
+  private lastTrip: MotorwayTrip['stats'] | null = null;
+  /** 換地圖後，路面載入好時恢復的車速 */
+  private rolling = 0;
   private dark = false;
   private readonly debug: DebugPanel;
   private readonly scan: ScanOverlay;
@@ -200,7 +209,7 @@ export class Game {
       close: () => this.closeUnit(),
       tick: (confirm) => this.audio.tick(confirm),
       nav: {
-        hint: () => (this.session?.level instanceof CityLevel ? '輸入地址、路名或地點' : '搜尋前方的地點'),
+        hint: () => (this.spot() ? '輸入任何城市的地址或地點' : '搜尋前方的地點'),
         suggest: () => this.destinations(),
         search: (text) => this.findPlaces(text),
         go: (p) => this.navigateTo(p),
@@ -217,7 +226,10 @@ export class Game {
       settings: this.settings,
       input: this.input,
       menu: this.menu,
-      play: (level, mode, run) => void this.play(level, mode, run),
+      play: (level, mode, run) => {
+        this.journey = this.lastTrip = null;
+        void this.play(level, mode, run);
+      },
       resume: () => this.resume(),
       backToRoad: () => {
         this.resetCar();
@@ -243,7 +255,10 @@ export class Game {
         options: this.hwOptions,
         setOptions: () => saveHighwayOptions(this.hwOptions),
         save: () => loadHighwaySave(),
-        start: (route, mode, fromSave) => void this.startHighway(route, mode, fromSave ? loadHighwaySave() : null),
+        start: (route, mode, fromSave) => {
+          this.journey = this.lastTrip = null;
+          void this.startHighway(route, mode, fromSave ? loadHighwaySave() : null);
+        },
       },
     };
 
@@ -720,6 +735,11 @@ export class Game {
       return;
     }
     this.roadWait = 0;
+    if (this.rolling) {
+      const f = new Vector3(0, 0, 1).applyQuaternion(car.rotation).multiplyScalar(this.rolling);
+      car.body.setLinvel({ x: f.x, y: 0, z: f.z }, true);
+      this.rolling = 0;
+    }
     this.prevPos.copy(car.position);
     this.prevRot.copy(car.rotation);
     car.gripScale = this.grip();
@@ -768,6 +788,8 @@ export class Game {
 
     this.legs(road.at(q.index).s);
     this.motorway(dt, car, q.offset);
+    if (this.session !== s) return;
+    this.connect(level.road.at(this.roadIndex).s);
     const event = this.timer?.update(dt, road.at(q.index).s);
     if (event?.type === 'split')
       this.hud.toast(`${event.name}　${clock(event.time)}${event.best === null ? '' : `（最佳 ${clock(event.best)}，${event.time < event.best ? '刷新' : `慢 ${(event.time - event.best).toFixed(1)} 秒`}）`}　已存檔`);
@@ -804,6 +826,7 @@ export class Game {
     if (!this.finished && level.guiding && level.goal && Array.isArray(level.goal.to) && this.roadIndex >= level.road.samples.length - 12) {
       this.finished = true;
       level.guiding = false;
+      this.journey = null;
       this.hud.toast(`抵達${level.goal.name}`);
     }
     if (!this.leaving && Math.abs(car.speed) > 8) {
@@ -811,11 +834,9 @@ export class Game {
       if (gate) {
         this.leaving = true;
         this.hud.toast(`${gate.name}　上國道`);
-        const hour = this.session!.env.hour;
-        const gap = (m: LevelMode) => Math.min(Math.abs(m.env.hour - hour), 24 - Math.abs(m.env.hour - hour));
-        const mode = [...HIGHWAY_MODES].sort((a, b) => gap(a) - gap(b))[0];
-        const goal = level.guiding && level.goal?.to && !Array.isArray(level.goal.to) && level.goal.to.route === gate.route ? { name: level.goal.name, ...level.goal.to } : null;
-        void this.startHighway(gate.route, mode, null, { s: gate.s + 60, keep: false }).then(() => (this.target = goal)).finally(() => setTimeout(() => (this.leaving = false), this.session?.level === level ? 20000 : 0)); // 沒換成就過一會兒再試
+        const from = this.session;
+        const speed = Math.min(28, Math.abs(car.speed));
+        void this.startHighway(gate.route, this.modeNow(HIGHWAY_MODES), null, { s: gate.s + 60, keep: false }).then(() => { if (this.session !== from) this.rolling = speed; }).finally(() => setTimeout(() => (this.leaving = false), this.session === from ? 20000 : 0)); // 沒換成就過一會兒再試
       }
     }
     const lost = car.uprightness < 0.3 || (y < level.world.city.ground(x, z).y - 5 && level.shoulder(x, y, z) > 1);
@@ -839,14 +860,45 @@ export class Game {
     return place;
   }
 
+  /** 最接近現在時刻的模式 */
+  private modeNow(modes: LevelMode[]): LevelMode {
+    const hour = this.session!.env.hour;
+    const gap = (m: LevelMode) => Math.min(Math.abs(m.env.hour - hour), 24 - Math.abs(m.env.hour - hour));
+    return [...modes].sort((a, b) => gap(a) - gap(b))[0];
+  }
+
+  /** 目前在全島的哪裡；測試環道不在地圖上 */
+  private spot(): Spot | null {
+    const level = this.session?.level;
+    if (!level) return null;
+    if (level instanceof CityLevel) return { city: level.world.city.info.id as CityId };
+    const s = level.road.at(this.roadIndex).s;
+    const leg = level.def.motorway?.leg;
+    if (leg) return { route: leg.route, s: leg.from + s };
+    return level.def.id === 'wuling-full' ? { mountain: s } : level.def.id === 'wuling' ? { mountain: YUANFENG + s } : null;
+  }
+
+  private here(): Here | null {
+    const level = this.session!.level;
+    if (!(level instanceof CityLevel)) return null;
+    const { home, city, label } = level.world;
+    return { city: city.info.id as CityId, at: [this.pos.x, this.pos.z], home: [home.x, home.z], label };
+  }
+
   /** 還沒輸入文字時列出的目的地 */
   private destinations(): Place[] {
     const level = this.session?.level;
+    const spot = this.spot();
     if (!level) return [];
+    const none: [number, number] = [0, 0];
+    const cities: Place[] = CITY_IDS.filter((id) => !spot || !('city' in spot) || spot.city !== id)
+      .map((id) => (id === 'hsinchu' ? { name: '家', note: '新竹', at: none, to: { city: id, home: true } } : { name: `${citySetup(id).name}市區`, at: none, to: { city: id, home: true } }));
+    if (!spot || !('mountain' in spot)) cities.push({ name: '武嶺', note: '台14甲', at: none, to: { mountain: MOUNTAIN.at(-1)!.s } });
     if (level instanceof CityLevel) {
       const { home, city } = level.world;
-      void this.addressBook();
-      return [{ name: level.world.label, at: [home.x, home.z] }, NEAREST, ...this.recent(), ...citySetup(city.info.id).landmarks, ...city.info.places].map(({ name, at }) => ({ name, at: at as [number, number] }));
+      this.finder.warm(city.info.id as CityId);
+      const plain = ({ name, at }: { name: string; at: readonly [number, number] | [number, number] }): Place => ({ name, at: [at[0], at[1]] });
+      return [plain({ name: level.world.label, at: [home.x, home.z] }), NEAREST, ...this.recent(), ...cities, ...citySetup(city.info.id).landmarks.map(plain), ...city.info.places.map(plain)];
     }
     // 只有一條路的關卡：前方的交流道、服務區與景點
     const at = level.road.at(this.roadIndex).s;
@@ -856,46 +908,16 @@ export class Game {
     const here = at + (m?.leg.from ?? 0);
     const list = map ? [...map.exits, ...map.services] : [...(def.checkpoints ?? []), ...(def.lots ?? []), ...(def.trailheads ?? [])];
     const seen = new Set<string>();
-    return list.filter((p) => p.name && p.s > here + 300 && !seen.has(p.name) && seen.add(p.name)).sort((a, b) => a.s - b.s)
-      .map((p) => ({ name: p.name, at: [p.s, NaN], note: metres(p.s - here) }));
-  }
-
-  /** 城市的門牌與地點，第一次用到才下載 */
-  private addressBook(): Promise<AddressBook> {
-    const { base, city } = (this.session!.level as CityLevel).world;
-    if (this.bookOf !== base) [this.book, this.bookOf] = [null, base];
-    this.book ??= (async () => {
-      const [a, p, maps] = await Promise.all([...['address', 'places'].map(async (f) => {
-        const r = await fetch(`${base}${f}.txt`);
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        return r.text();
-      }), routeMaps()] as const) as [string, string, Awaited<ReturnType<typeof routeMaps>>];
-      this.exits = maps.flatMap((m) => [...m.exits, ...m.services].filter((e) => e.name).map((e) => ({ name: `${ROUTES[m.route]}　${e.name}`, at: [e.s, NaN] as [number, number], note: m.route })));
-      return new AddressBook(a, p, [...citySetup(city.info.id).landmarks, ...city.info.places].map(({ name, at }) => ({ name, at: at as [number, number] })));
-    })();
-    this.book.catch(() => (this.book = null));
-    return this.book;
+    const ahead = list.filter((p) => p.name && p.s > here + 300 && !seen.has(p.name) && seen.add(p.name)).sort((a, b) => a.s - b.s)
+      .map((p): Place => ({ name: p.name, at: [p.s, NaN], note: metres(p.s - here) }));
+    return spot ? [...this.recent(), ...ahead.slice(0, 4), ...cities, ...ahead.slice(4)] : ahead;
   }
 
   private async findPlaces(text: string): Promise<Place[]> {
-    const level = this.session!.level;
-    if (!(level instanceof CityLevel)) return this.destinations().filter((p) => p.name.includes(text));
-    const book = await this.addressBook();
-    const { home, city } = level.world;
-    const list = book.search(text, [this.pos.x, this.pos.z], 14);
-    // 家附近的地址只顯示「家」
-    const out: Place[] = [];
-    const { label } = level.world;
-    if (text === label) out.push({ name: label, at: [home.x, home.z] });
-    for (const p of list) {
-      if (Math.hypot(p.at[0] - home.x, p.at[1] - home.z) >= HOME_RANGE) out.push(p);
-      else if (!out.some((o) => o.name === label)) out.push({ name: label, at: [home.x, home.z] });
-    }
-    // 其他縣市：從這裡上國道開得到的交流道與服務區
-    if (/\d/.test(text) || text.length < 2) return out;
-    const gates = city.edges.flatMap((e) => (e.gate ? [e.gate] : []));
-    const far = this.exits.filter((e) => e.name.includes(text) && gates.some((g) => g.route === e.note && g.s < e.at[0] - 1000)).slice(0, 6);
-    return [...out.slice(0, 14 - far.length), ...far];
+    const ahead = this.session!.level instanceof CityLevel ? [] : this.destinations().filter((p) => p.name.includes(text) && !p.to);
+    if (!this.spot()) return ahead;
+    const found = await this.finder.search(text, this.here());
+    return [...ahead.slice(0, 4), ...found].slice(0, 14);
   }
 
   /** 開始導航；回傳是否找得到路線 */
@@ -904,51 +926,171 @@ export class Game {
     if (!s) return false;
     const { level, car } = s;
     this.unit.show('nav');
-    if (!(level instanceof CityLevel)) {
-      this.target = { name: p.name, s: p.at[0], route: level.def.motorway?.leg.route ?? level.def.id };
+    const spot = this.spot();
+    const before = this.journey;
+    if (!spot) {
+      this.target = { name: p.name, s: p.at[0], route: level.def.id };
       return true;
     }
-    const { home } = level.world;
-    const exit = Number.isNaN(p.at[1]) && !Number.isNaN(p.at[0]);
-    const atHome = Math.hypot(p.at[0] - home.x, p.at[1] - home.z) < HOME_RANGE;
-    const goal = p === NEAREST || Number.isNaN(p.at[0]) ? null
-      : exit ? { name: p.name, to: { route: p.note!, s: p.at[0] } }
-        : atHome ? { name: level.world.label, to: [home.x, home.z] as [number, number] } : { name: p.name, to: p.at };
-    if (!level.navigate(goal, car.position)) return false;
-    level.guiding = true;
-    this.departed = true;
-    this.finished = false;
-    this.roadIndex = level.road.nearest(car.position.x, car.position.z).index;
-    if (goal && !exit && !atHome) this.remember({ name: p.name, at: p.at });
+    if (p === NEAREST || (!p.to && Number.isNaN(p.at[0]))) {
+      if (!(level instanceof CityLevel) || !level.navigate(null, car.position)) return false;
+      this.journey = null;
+      this.depart(level);
+      return true;
+    }
+    let to: Final;
+    if (p.to) to = p.to;
+    else if ('city' in spot) {
+      const { home } = (level as CityLevel).world;
+      to = Math.hypot(p.at[0] - home.x, p.at[1] - home.z) < HOME_RANGE ? { city: spot.city, home: true } : { city: spot.city, at: p.at };
+    } else to = 'route' in spot ? { route: spot.route, s: p.at[0] } : { mountain: p.at[0] + (level.def.id === 'wuling' ? YUANFENG : 0) };
+    this.journey = { name: 'home' in to && !p.to ? (level as CityLevel).world.label : p.name, to, plan: null };
+    if (!this.follow()) {
+      this.journey = before;
+      if (before) this.follow();
+      return false;
+    }
+    if ('at' in to && p.name !== '家') this.remember({ name: p.name, at: [0, 0], note: p.note, to });
     return true;
   }
 
-  private stopGuiding(): void {
+  private depart(level: CityLevel): void {
+    const { x, z } = this.session!.car.position;
+    level.guiding = true;
+    this.departed = true;
+    this.finished = false;
+    this.roadIndex = level.road.nearest(x, z).index;
+  }
+
+  /** 依最後的目的地，決定這張地圖上要開到哪裡。換地圖、換國道後都會再算一次；skip：國道這個里程之前已經沒有路可以下去 */
+  private follow(skip = 0): boolean {
+    const j = this.journey;
+    const from = this.spot();
+    const job = ++this.scouting;
     this.target = null;
+    if (!j || !from) return false;
+    const plan = planJourney('route' in from ? { ...from, s: Math.max(from.s, skip) } : from, j.to);
+    if (!plan) return false;
+    j.plan = plan;
+    const { hop, metres: total } = plan;
+    const { level, car } = this.session!;
+    if (level instanceof CityLevel) {
+      const { home } = level.world;
+      let to: RouteGoal;
+      if (hop.kind === 'on') to = { route: hop.route, s: hop.before };
+      else if ('home' in j.to) to = j.name === '家' && level.world.label !== '家' && this.finder.garage ? this.finder.garage : [home.x, home.z];
+      else to = (j.to as { at: [number, number] }).at;
+      if (!level.navigate({ name: j.name, to }, car.position)) return false;
+      this.depart(level);
+      return true;
+    }
+    if ('route' in from) {
+      const { route, s } = from;
+      const set = (at: number, via?: string, then?: Hop) => (this.target = { name: j.name, route, s: at, via, rest: Math.max(0, total - (at - s)), then });
+      if (hop.kind === 'local') set((j.to as { s: number }).s);
+      else if (hop.kind === 'ring') set(routeLength(route), `到底接${ROUTES[LOOP[route]]}`);
+      else if (hop.kind === 'mountain') set(hop.s, `${hop.name}　往霧社`, hop);
+      else if (hop.kind === 'off') {
+        const { city } = hop;
+        // 確定從哪個交流道下去之前，先指向最後一個
+        this.target = { name: j.name, route, s: lastExit(city, route), via: `往${citySetup(city).name}`, rest: TOWN };
+        const next = 'city' in j.to && j.to.city === city ? j.to : planJourney({ city }, j.to)?.hop;
+        const goal: RouteGoal | 'home' = next && 'kind' in next ? { route: (next as { route: string }).route, s: (next as { before: number }).before } : next && 'at' in next ? next.at : 'home';
+        const more = next && 'kind' in next ? (planJourney({ city }, j.to)?.metres ?? TOWN) - TOWN : 0;
+        void this.finder.home().then((g) => scout(city, g, route, Math.max(s, skip) + 900, goal)).then((x) => {
+          if (job !== this.scouting) return;
+          const now = this.spot();
+          if (!x) this.follow(lastExit(city, route));
+          else if (now && 'route' in now && now.s > x.s) this.follow();
+          else this.target = { name: j.name, route, s: x.s, via: x.name, rest: x.length + more, then: hop };
+        }).catch((err) => {
+          console.error(err);
+          if (job !== this.scouting) return;
+          this.hud.toast('路線資料下載失敗，稍後再試');
+          setTimeout(() => job === this.scouting && this.follow(skip), 8000);
+        });
+      }
+      return true;
+    }
+    // 山路：m 是台14甲全程的里程，短版武嶺從鳶峰開始
+    const base = level.def.id === 'wuling' ? YUANFENG : 0;
+    const m = 'mountain' in from ? from.mountain : 0;
+    const goal = hop.kind === 'local' ? (j.to as { mountain: number }).mountain : 0;
+    const out = goal < base || hop.kind === 'leave'; // 要離開這一關的地圖
+    const s = out ? 0 : goal - base;
+    const via = hop.kind === 'leave' ? `到霧社接${ROUTES[hop.route]}` : `往${j.name}`;
+    this.target = { name: j.name, route: level.def.id, s: s + (out ? 60 : 0), via: goal < m ? via : undefined, back: goal < m, rest: Math.max(0, total - (m - base)), then: !out ? undefined : base ? 'down' : hop };
+    if (!out) this.target.rest = 0;
+    return true;
+  }
+
+  /** 開到接點：換到下一張地圖 */
+  private connect(at: number): void {
+    const t = this.target;
+    const s = this.session!;
+    const leg = s.level.def.motorway?.leg;
+    if (!t?.then || this.leaving || t.route !== (leg?.route ?? s.level.def.id)) return;
+    const here = at + (leg?.from ?? 0);
+    if (t.back ? here > t.s : here < t.s) return;
+    this.leaving = true;
+    void this.take(t.then, t.route, t.s, t.via ?? '').catch(console.error).finally(() => setTimeout(() => (this.leaving = false), this.session === s ? 20000 : 0));
+  }
+
+  private async take(hop: Hop | 'down', route: string, s: number, via: string): Promise<void> {
+    const speed = Math.min(28, Math.abs(this.session!.car.speed));
+    if (this.trip) this.lastTrip = this.trip.stats;
+    const open = (id: string, run?: RunPlan) => {
+      const entry = LEVELS.find((l) => l.id === id)!;
+      return this.play(entry, this.modeNow(entry.modes), run);
+    };
+    if (hop === 'down' || hop.kind === 'mountain') {
+      if (!(await open('wuling-full', { from: 0, to: MOUNTAIN.length - 1, free: true }))) return;
+      if (hop === 'down') this.jumpTo(YUANFENG);
+      this.follow();
+      if (hop !== 'down') this.hud.toast('國6 與台14 還沒有地圖，直接接到霧社');
+    } else if (hop.kind === 'leave') await this.startHighway(hop.route, this.modeNow(HIGHWAY_MODES), null, { s: hop.s, keep: false });
+    else if (hop.kind === 'off') {
+      if (!(await open(hop.city))) return;
+      const level = this.session!.level as CityLevel;
+      const p = entrance(level.world.city, route, s);
+      if (!p) return;
+      level.prepare(p.x, p.z);
+      this.teleport(p.x, p.y, p.z, p.yaw);
+      this.resetCar();
+      this.rolling = speed;
+      if (!this.follow()) this.stopGuiding();
+      this.hud.toast(`${via}　下國道，進入${citySetup(hop.city).name}`);
+    }
+  }
+
+  private stopGuiding(): void {
+    this.target = this.journey = null;
+    this.scouting++;
     if (this.session?.level instanceof CityLevel) this.session.level.guiding = false;
   }
 
-  /** 各城市的座標原點不同，分開存 */
-  private recentKey(): string {
-    const id = this.session!.level.def.id;
-    return id === 'hsinchu' ? RECENT : `${RECENT}-${id}`;
-  }
-
-  private bookOf = '';
-
-  /** 最近的目的地（不含家） */
+  /** 最近的目的地（不含家），全島共用；舊版各城市分開存的還讀得到 */
   private recent(): Place[] {
-    try {
-      const v = JSON.parse(localStorage.getItem(this.recentKey()) ?? '[]') as Place[];
-      return Array.isArray(v) ? v.filter((p) => typeof p?.name === 'string' && Array.isArray(p.at) && p.at.every(Number.isFinite)).slice(0, 5) : [];
-    } catch {
-      return [];
-    }
+    const spot = this.spot();
+    const read = (key: string): Place[] => {
+      try {
+        const v = JSON.parse(localStorage.getItem(key) ?? '[]') as Place[];
+        return Array.isArray(v) ? v.filter((p) => typeof p?.name === 'string' && Array.isArray(p.at) && p.at.every(Number.isFinite)) : [];
+      } catch {
+        return [];
+      }
+    };
+    const all = read(`${RECENT}-all`).filter((p) => p.to && 'at' in p.to && CITY_IDS.includes(p.to.city) && p.to.at.every(Number.isFinite));
+    if (!spot || !('city' in spot)) return all.slice(0, 5);
+    const old = read(spot.city === 'hsinchu' ? RECENT : `${RECENT}-${spot.city}`).filter((p) => !p.to && !all.some((o) => o.name === p.name));
+    return [...all, ...old].slice(0, 5);
   }
 
   private remember(p: Place): void {
     try {
-      localStorage.setItem(this.recentKey(), JSON.stringify([p, ...this.recent().filter((r) => r.name !== p.name)].slice(0, 5)));
+      const list = this.recent().filter((r) => r.name !== p.name && r.to);
+      const note = p.note && !p.note.startsWith('沒有') ? p.note.split('　')[0] : p.to && 'city' in p.to ? citySetup(p.to.city).name : undefined;
+      localStorage.setItem(`${RECENT}-all`, JSON.stringify([{ ...p, note }, ...list].slice(0, 5)));
     } catch {
       /* 存不了就算了 */
     }
@@ -961,20 +1103,21 @@ export class Game {
       if (!level.guiding) return null;
       const g = guidance(level.world.turns, at, level.road.length, level.goal?.name ?? NEAREST.name, 30);
       // 目的地在國道上：加上上國道之後的距離與時間
-      const { to } = level.goal ?? {};
-      const gate = level.world.gate;
-      const more = to && !Array.isArray(to) && gate ? to.s - gate.s : 0;
+      const plan = this.journey?.plan;
+      const more = plan?.hop.kind === 'on' ? Math.max(0, plan.metres - TOWN) : 0;
       return { ...g, remain: g.remain + more, minutes: g.minutes + Math.round(more / 1000 / 95 * 60) };
     }
     const t = this.target;
     if (!t) return null;
     const here = at + (level.def.motorway?.leg.from ?? 0);
-    if (here > t.s) {
-      this.target = null;
+    const kmh = level.def.motorway ? 95 : 42;
+    if (t.then || (t.via && !t.back)) return towards({ ...t, via: t.via!, rest: t.rest ?? 0 }, here, kmh);
+    if (t.back ? here < t.s : here > t.s) {
+      this.target = this.journey = null;
       if (this.state === 'driving') this.hud.toast(`到了：${t.name}`);
       return null;
     }
-    return straightTo(t, here, level.def.motorway ? 95 : 42);
+    return t.back ? towards({ ...t, via: t.via!, rest: 0 }, here, kmh) : straightTo(t, here, kmh);
   }
 
   private goalPoint(level: Level): [number, number] | null {
@@ -1284,6 +1427,7 @@ export class Game {
     s.car.body.setLinvel({ x: p.fx * speed, y: 0, z: p.fz * speed }, true);
     this.hud.flash();
     this.hud.toast(`接上 ${level.def.motorway!.route}`);
+    if (this.journey) this.follow();
   }
 
   private swapLeg(level: Level, [dx, dz]: [number, number]): void {
@@ -1375,7 +1519,9 @@ export class Game {
     const restore = save ? { trip: save.trip, fuel: save.fuel } : keep;
     if (restore?.trip) this.trip.restore(restore.trip);
     if (restore) this.status.fuel = restore.fuel;
+    else if (this.journey && this.lastTrip) this.trip.restore(this.lastTrip);
     if (where.s > 0) this.jumpTo(where.s);
+    if (this.journey) this.follow();
   }
 
   /** 暫停選單裡國道才有的項目 */
@@ -1392,6 +1538,9 @@ export class Game {
       const next = this.nextService();
       items.push({ label: '叫拖吊車', hint: `拖到${next?.name ?? '最近的服務區'}，拖吊費 NT$ 3,000，加 10 公升油`, confirm: () => void this.tow() });
     }
+    const t = this.target;
+    if (t && m.leg.from + s.level.road.at(this.roadIndex).s < t.s - 6000)
+      items.push({ label: '快轉到交流道前', hint: `直接移到「${t.via ?? t.name}」前 3 公里，導航繼續`, confirm: () => void this.startHighway(m.leg.route, s.mode, null, { s: t.s - 3000, keep: true }) });
     items.push({ label: '全島地圖', hint: '兩條國道、目前位置與前方的服務區', confirm: () => this.menu.push(() => this.mapPage()) });
     items.push({ label: '行程統計', hint: '里程、時間、平均速度、通行費、罰單、油錢', confirm: () => this.menu.push(() => ({ title: '行程統計', body: this.tripHtml(), items: [] })) });
     void ui;
@@ -1417,7 +1566,15 @@ export class Game {
       },
     });
     const { home: h, city } = level.world;
-    const spots: MenuItem[] = [go('最近的國道', null), go(level.world.label, [h.x, h.z]), ...citySetup(city.info.id).landmarks.map((l) => go(l.name, l.at)), ...(city.info.places ?? []).map((p) => go(p.name, p.at))];
+    const far = this.destinations().filter((p) => p.to && !('at' in p.to)).map((p): MenuItem => ({
+      label: p.name,
+      hint: `${p.note ? `${p.note}　` : ''}上國道，全程導航`,
+      confirm: () => {
+        this.hud.toast(this.navigateTo(p) ? `導航：${p.name}` : '找不到開得到的路線');
+        this.resume();
+      },
+    }));
+    const spots: MenuItem[] = [go('最近的國道', null), go(level.world.label, [h.x, h.z]), ...citySetup(city.info.id).landmarks.map((l) => go(l.name, l.at)), ...(city.info.places ?? []).map((p) => go(p.name, p.at)), ...far];
     items.push({ label: '導航目的地', hint: `目前：${level.goal?.name ?? '最近的國道'}`, confirm: () => this.menu.push(() => ({ title: '導航目的地', items: [{ label: '輸入地址或地點…', hint: '打開車機的導航頁', confirm: () => { this.menu.close(); this.openUnit(); this.unit.show('nav'); } }, ...spots] })) });
     return items;
   }

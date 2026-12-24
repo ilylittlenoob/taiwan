@@ -1,3 +1,4 @@
+import { citySetup } from './landmarks';
 import { City, type CityInfo, type CityRoads, type CityTileData } from './CityData';
 
 /** 城市資料的下載。主執行緒與 cityWorker 共用；base 是 public/levels/<城市>/ 的網址。 */
@@ -24,7 +25,17 @@ const u16 = (url: string): Promise<Uint16Array> => get(url, async (r) => new Uin
 
 export async function loadCity(base: string): Promise<City> {
   const [info, roads, heights] = await Promise.all([json<CityInfo>(`${base}city.json`), json<CityRoads>(`${base}roads.json`), u16(`${base}heights.bin`)]);
-  return new City(info, roads, heights);
+  return joinRoutes(new City(info, roads, heights));
+}
+
+/** 被地圖邊界切斷的匝道（cities.json 的 joins）標成國道的交接路段 */
+export function joinRoutes(city: City): City {
+  for (const { at, route, s, name } of citySetup(city.info.id).joins ?? []) {
+    const off = (e: City['edges'][number]) => Math.hypot(e.p[e.p.length - 3] - at[0], e.p[e.p.length - 2] - at[1]);
+    const e = city.edges.reduce((a, b) => (off(b) < off(a) ? b : a));
+    if (off(e) < 5 && e.oneway) e.gate = { route, s, name };
+  }
+  return city;
 }
 
 export const loadTile = (base: string, i: number, j: number): Promise<CityTileData> => json(`${base}t/${i}_${j}.json`);
