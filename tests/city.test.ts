@@ -305,4 +305,19 @@ describe('路邊的樹與停車格', () => {
     expect(hitsRoad(city, deck.x, deck.y - 8, deck.z, CROWNS.tree, 1)).toBe(false);
     expect(hitsRoad(city, deck.x, deck.y - 4, deck.z, CROWNS.tree, 1)).toBe(true);
   });
+
+  it('大路的坡度轉折是圓的：照常見車速開，路面往下彎不會讓車子離地', () => {
+    const fast = [130, 120, 100, 90, 75, 55];
+    let bad = 0;
+    for (const e of city.edges) {
+      if (e.cls >= fast.length || e.length < 24) continue;
+      const v = fast[e.cls] / 3.6;
+      // 每 6 m 一點的二次差分：往下彎的加速度
+      for (let s = 6; s < e.length - 6; s += 3) {
+        const drop = (2 * city.at(e, s).y - city.at(e, s - 6).y - city.at(e, s + 6).y) / 36;
+        if (drop * v * v > 9.81) bad++;
+      }
+    }
+    expect(bad).toBeLessThan(5);
+  });
 });

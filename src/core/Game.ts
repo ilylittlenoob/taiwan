@@ -959,6 +959,7 @@ export class Game {
     const side = clamp((x - q.x) * -q.dz + (z - q.z) * q.dx, -q.half + 1.5, q.half - 1.5);
     const height = car.position.y - (p.y + p.bank * ((car.position.x - p.x) * p.rx + (car.position.z - p.z) * p.rz));
     this.enter(a, { x: q.x - q.dz * side, y: q.y + clamp(height, 0, 0.6), z: q.z + q.dx * side }, Math.atan2(q.dx, q.dz) - Math.atan2(p.fx, p.fz));
+    if (this.trip) this.lastTrip = this.trip.stats;
     this.trip = null;
     this.roadIndex = 0;
     return true;
