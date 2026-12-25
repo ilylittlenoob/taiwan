@@ -1,5 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { CAR_GROUP, DEBRIS_GROUP, groups, ROAD_GROUP, SOLID } from '../src/levels/RoadCollision';
 import { motorway, RoadPath } from '../src/levels/RoadPath';
 import type { LevelDefinition } from '../src/levels/types';
 import { density, idm, KINDS, Traffic } from '../src/traffic/Traffic';
@@ -59,5 +60,42 @@ describe('車流', () => {
     const speeds = traffic.vehicles.filter((v) => v.dir === 1).map((v) => v.v * 3.6);
     expect(Math.max(...speeds)).toBeLessThan(130);
     traffic.dispose();
+  }, 60000);
+
+  it('撞上前車：前車被推開、開雙黃燈，後面的車停下來不穿過去；換段後收乾淨', () => {
+    const { road, traffic, world } = setup();
+    world.timestep = 1 / 60;
+    world.createCollider(RAPIER.ColliderDesc.cuboid(300, 1, 6000).setTranslation(0, -1, 5000).setCollisionGroups(groups(ROAD_GROUP, SOLID)));
+    const player = { s: 5000, offset: 9, v: 0 };
+    for (let t = 0; t < 60 * 20; t++) {
+      traffic.step(1 / 60, 8, player);
+      world.step();
+    }
+    const v = traffic.vehicles.filter((q) => q.dir === 1 && q.kind === 'car' && Math.abs(q.s - 5000) < 400 && q.pos === q.target)[0];
+    // 一顆 1.4 噸的球從後面追上來
+    const ball = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(v.at.x - Math.sin(v.at.yaw) * 5, 0.9, v.at.z - Math.cos(v.at.yaw) * 5).setGravityScale(0));
+    world.createCollider(RAPIER.ColliderDesc.ball(0.7).setMass(1400).setCollisionGroups(groups(CAR_GROUP, DEBRIS_GROUP)).setActiveEvents(RAPIER.ActiveEvents.CONTACT_FORCE_EVENTS), ball);
+    const fast = v.v + 14;
+    ball.setLinvel({ x: Math.sin(v.at.yaw) * fast, y: 0, z: Math.cos(v.at.yaw) * fast }, true);
+    const events = new RAPIER.EventQueue(true);
+    const before = v.v;
+    let top = 0;
+    let through = 0;
+    for (let t = 0; t < 60 * 12; t++) {
+      traffic.step(1 / 60, 8, player, { position: ball.translation(), velocity: ball.linvel() });
+      world.step(events);
+      const hits: number[] = [];
+      events.drainContactForceEvents((e) => hits.push(e.collider1(), e.collider2()));
+      for (const h of hits) if (traffic.handles.has(h)) traffic.hit(h);
+      if (v.crash.free) top = Math.max(top, v.v);
+      if (v.crash.free && !v.aside) for (const o of traffic.vehicles) if (o !== v && o.dir === 1 && !o.crash.free && Math.abs(o.s - v.s) < 1 && Math.abs(o.pos - v.pos) < 0.3) through++;
+      expect(Number.isFinite(v.at.x + v.s + v.v)).toBe(true);
+    }
+    expect(top).toBeGreaterThan(before + 3);
+    expect(through).toBe(0);
+    traffic.rebase(road, { motorway: { leg: { route: 'n3n' }, exits: [] } } as unknown as LevelDefinition, 0);
+    expect(traffic.vehicles.every((q) => !q.crash.free)).toBe(true);
+    traffic.dispose();
+    expect(world.bodies.len()).toBe(1);
   }, 60000);
 });

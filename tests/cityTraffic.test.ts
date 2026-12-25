@@ -43,4 +43,26 @@ describe('市區車流', () => {
     t.dispose();
     expect(world.bodies.len()).toBe(0);
   }, 60000);
+
+  it('撞機車：騎士和機車分開飛走，離遠了就收掉，不留下剛體', () => {
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+    const t = new CityTraffic(loadCityForTest(), world, null, 1);
+    const player = { x: -6134, y: -100, z: -2569, v: 0 };
+    for (let i = 0; i < 300; i++) t.step(1 / 30, 8, i / 30, player);
+    const v = t.vehicles.find((q) => q.scooter)!;
+    const bodies = world.bodies.len();
+    v.crash.follow(v.pose, 1 / 30, [{ position: v.pose, velocity: { x: 0, y: 0, z: 0 } }]);
+    v.crash.body.setLinvel({ x: 11, y: 0, z: 0 }, true);
+    expect(t.hit(v.crash.handle)).toBeGreaterThan(2.5);
+    expect(v.rider).not.toBeNull();
+    expect(world.bodies.len()).toBe(bodies + 1);
+    // 沒有地面：一路往下掉，之後要被收掉
+    for (let i = 0; i < 300; i++) {
+      t.step(1 / 30, 8, 10 + i / 30, player);
+      world.step();
+    }
+    expect(t.vehicles.includes(v)).toBe(false);
+    t.dispose();
+    expect(world.bodies.len()).toBe(0);
+  }, 60000);
 });
