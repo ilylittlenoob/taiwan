@@ -2,7 +2,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { Quaternion, Vector3 } from 'three';
 import { approach, clamp, lerp, smoothstep } from '../core/math';
 import type { DriveInput } from '../input/bindings';
-import { BARRIER_GROUP, CAR_GROUP, ROAD_GROUP, groups } from '../levels/RoadCollision';
+import { BARRIER_GROUP, CAR_GROUP, DEBRIS_GROUP, ROAD_GROUP, groups } from '../levels/RoadCollision';
 import { airDensity, Powertrain } from './Powertrain';
 import { carById, DEFAULT_CAR, groundOf, MOUNT_Y, SPRING_REST, type CarSpec, type DiffMode } from './cars';
 
@@ -80,7 +80,7 @@ export const tireCurve = (rho: number, falloff = 1.32) => Math.sin(falloff * Mat
 
 /** 射線懸吊的車。所有數值來自 CarSpec；只負責物理，不知道畫面的存在。 */
 export class VehicleSim {
-  readonly body: RAPIER.RigidBody;
+  body: RAPIER.RigidBody;
   /** 順序：左前、右前、左後、右後 */
   readonly wheels: Wheel[];
   readonly position = new Vector3();
@@ -131,10 +131,10 @@ export class VehicleSim {
   private readonly ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
 
   constructor(
-    private readonly world: RAPIER.World,
+    private world: RAPIER.World,
     readonly car: CarSpec = carById(DEFAULT_CAR),
   ) {
-    const { mass, wheelBase, shape } = car;
+    const { mass, wheelBase } = car;
     this.power = new Powertrain(car);
     this.frontShare = car.drive.awd?.front ?? 0;
     const share = [car.frontWeight, 1 - car.frontWeight];
@@ -142,27 +142,7 @@ export class VehicleSim {
     const damper = (f: number) => 2 * car.suspension.damping * Math.sqrt((spring(f) * mass * f) / 2);
     this.spring = [spring(share[0]), spring(share[1])];
     this.damper = [damper(share[0]), damper(share[1])];
-    const yaw = mass * (wheelBase / 2) ** 2 * car.yawInertia;
-    const com = { x: 0, y: car.comHeight ?? 0.03, z: (car.frontWeight - 0.5) * wheelBase };
-    const height = 0.34;
-    this.body = world.createRigidBody(
-      RAPIER.RigidBodyDesc.dynamic()
-        .setAdditionalMassProperties(mass, com, { x: yaw * 0.9, y: yaw, z: mass * 0.37 }, { x: 0, y: 0, z: 0, w: 1 })
-        .setCcdEnabled(true)
-        .setCanSleep(false),
-    );
-    const r = 0.1;
-    world.createCollider(
-      RAPIER.ColliderDesc.roundCuboid(shape.halfWidth - r, height - r, (shape.front - shape.rear) / 2 - r, r)
-        .setTranslation(0, groundOf(car) + 0.185 + height, (shape.front + shape.rear) / 2)
-        .setDensity(0)
-        .setFriction(0.15)
-        .setRestitution(0.1)
-        .setCollisionGroups(groups(CAR_GROUP, ROAD_GROUP | BARRIER_GROUP))
-        .setActiveEvents(RAPIER.ActiveEvents.CONTACT_FORCE_EVENTS)
-        .setContactForceEventThreshold(1500),
-      this.body,
-    );
+    this.body = this.create();
     // 本地 +Z 為車頭，所以左側是 +X
     this.wheels = [
       [1, 1],
@@ -185,6 +165,53 @@ export class VehicleSim {
       contact: new Vector3(),
       normal: new Vector3(0, 1, 0),
     }));
+  }
+
+  /** 剛體與碰撞體 */
+  private create(): RAPIER.RigidBody {
+    const { world, car } = this;
+    const { mass, wheelBase, shape } = car;
+    const yaw = mass * (wheelBase / 2) ** 2 * car.yawInertia;
+    const com = { x: 0, y: car.comHeight ?? 0.03, z: (car.frontWeight - 0.5) * wheelBase };
+    const height = 0.34;
+    const body = world.createRigidBody(
+      RAPIER.RigidBodyDesc.dynamic()
+        .setAdditionalMassProperties(mass, com, { x: yaw * 0.9, y: yaw, z: mass * 0.37 }, { x: 0, y: 0, z: 0, w: 1 })
+        .setCcdEnabled(true)
+        .setCanSleep(false),
+    );
+    const r = 0.1;
+    world.createCollider(
+      RAPIER.ColliderDesc.roundCuboid(shape.halfWidth - r, height - r, (shape.front - shape.rear) / 2 - r, r)
+        .setTranslation(0, groundOf(car) + 0.185 + height, (shape.front + shape.rear) / 2)
+        .setDensity(0)
+        .setFriction(0.15)
+        .setRestitution(0.1)
+        .setCollisionGroups(groups(CAR_GROUP, ROAD_GROUP | BARRIER_GROUP | DEBRIS_GROUP))
+        .setActiveEvents(RAPIER.ActiveEvents.CONTACT_FORCE_EVENTS)
+        .setContactForceEventThreshold(1500),
+      body,
+    );
+    return body;
+  }
+
+  /**
+   * 搬到另一個物理世界（換地圖）：引擎、輪胎轉速、轉向都保留，速度跟著車頭一起轉 turn。
+   * 原本的世界由呼叫的人釋放。
+   */
+  move(world: RAPIER.World, to: { x: number; y: number; z: number }, turn: number): void {
+    const old = this.body;
+    const spin = new Quaternion().setFromAxisAngle(UP, turn);
+    const v = new Vector3().copy(old.linvel() as Vector3).applyQuaternion(spin);
+    const w = new Vector3().copy(old.angvel() as Vector3).applyQuaternion(spin);
+    const q = spin.multiply(new Quaternion().copy(old.rotation() as Quaternion));
+    this.world = world;
+    this.body = this.create();
+    this.body.setTranslation(to, true);
+    this.body.setRotation(q, true);
+    this.body.setLinvel(v, true);
+    this.body.setAngvel(w, true);
+    this.sync();
   }
 
   dispose(): void {

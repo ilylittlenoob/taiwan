@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { rng } from '../core/math';
 import { weathered } from '../env/atmosphere';
 import { tint } from '../levels/geometry';
-import { BARRIER_GROUP, CAR_GROUP, groups } from '../levels/RoadCollision';
+import { BARRIER_GROUP, groups, SOLID } from '../levels/RoadCollision';
 import type { City } from './CityData';
 import { boxAt, mergeParts, rod } from './kit';
 import { citySetup, type Landmark } from './landmarks';
@@ -48,7 +48,7 @@ export class LandmarkModels {
         const p = new THREE.Vector3(x, y, z).applyAxisAngle(up, s.yaw);
         const c = world.createCollider(
           RAPIER.ColliderDesc.cuboid(w / 2, h / 2, d / 2).setTranslation(p.x + s.x, p.y + s.y, p.z + s.z)
-            .setRotation({ x: 0, y: Math.sin(s.yaw / 2), z: 0, w: Math.cos(s.yaw / 2) }).setFriction(0.15).setCollisionGroups(groups(BARRIER_GROUP, CAR_GROUP)),
+            .setRotation({ x: 0, y: Math.sin(s.yaw / 2), z: 0, w: Math.cos(s.yaw / 2) }).setFriction(0.15).setCollisionGroups(groups(BARRIER_GROUP, SOLID)),
         );
         barriers.add(c.handle);
       }

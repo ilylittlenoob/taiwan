@@ -1,7 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import { clamp, lerp, rng } from '../core/math';
-import { BARRIER_GROUP, CAR_GROUP, groups } from '../levels/RoadCollision';
+import { Crash, MASS, poseOf, SCOOTER_MASS, throwRider, WRECK_FAR, type Mover } from '../traffic/Crash';
 import { Fleet, type Pose } from '../traffic/Fleet';
 import { MODELS, pickModel, type ModelId } from '../traffic/models';
 import { density, idm } from '../traffic/Traffic';
@@ -12,7 +12,7 @@ import { clearance, lanesOf, parkable } from './tile';
 
 /**
  * 市區車流：汽車與大量機車沿著真實路網開，看紅綠燈、跟車、在路口打方向燈轉彎。
- * 沒有物理，只有運動學的碰撞體；玩家撞上會讓那台車停下來。
+ * 平常照路線開，被撞到的車交給物理引擎（traffic/Crash.ts），機車會連人帶車飛出去。
  */
 export interface CityVehicle {
   scooter: boolean;
@@ -34,10 +34,14 @@ export interface CityVehicle {
   wait: number;
   braking: boolean;
   stunned: number;
-  /** 被撞之後，到這個時間以前再碰到也不停 */
-  calm: number;
+  /** 被撞停在路上 */
+  hazard: boolean;
+  /** 撞開之後離中心線多遠；null 表示已經不在路上，後車不用等它 */
+  side: number | null;
   signal: -1 | 0 | 1;
-  body: RAPIER.RigidBody;
+  crash: Crash;
+  /** 飛出去的騎士 */
+  rider: RAPIER.RigidBody | null;
   pose: Pose;
 }
 
@@ -48,6 +52,15 @@ const PAINT = [0xf2f2f0, 0xe8e8e6, 0x24262a, 0x8c9196, 0xb9bcc0, 0x2b3d5e, 0x7a1
 const NEAR = 90;
 const FAR = 420;
 
+const UP = new THREE.Vector3(0, 1, 0);
+const turn = new THREE.Quaternion();
+/** 位置與姿態 → 矩陣 */
+function at(m: THREE.Matrix4, p: Pose): THREE.Matrix4 {
+  if (p.q) turn.set(p.q.x, p.q.y, p.q.z, p.q.w);
+  else turn.setFromAxisAngle(UP, p.yaw);
+  return m.makeRotationFromQuaternion(turn).setPosition(p.x, p.y, p.z);
+}
+
 export class CityTraffic {
   readonly root = new THREE.Group();
   readonly vehicles: CityVehicle[] = [];
@@ -56,6 +69,8 @@ export class CityTraffic {
   private readonly riders: THREE.InstancedMesh[];
   private readonly glow: THREE.InstancedMesh;
   private readonly glowMat = new THREE.MeshBasicMaterial({ toneMapped: false });
+  private movers: Mover[] = [];
+  private dt = 0;
   private readonly r = rng(4242);
   private time = 0;
   private scanned = -9;
@@ -87,21 +102,29 @@ export class CityTraffic {
     this.root.add(this.fleet.root, this.glow);
   }
 
-  hit(handle: number): void {
+  /** 這台車被撞到了。回傳撞擊改變的速度（m/s） */
+  hit(handle: number): number {
     const v = this.handles.get(handle);
-    // 停一下就繼續開：玩家油門踩著頂住它時，不可一直停在原地擋路
-    if (!v || this.time < v.calm) return;
-    v.stunned = 4;
-    v.calm = this.time + 16;
+    if (!v || v.crash.free) return 0;
+    const push = v.crash.hit();
+    v.hazard = !v.scooter;
+    v.signal = 0;
+    if (v.scooter && push > 2.5) v.rider = throwRider(this.world, v.crash.body, push);
+    return push;
   }
 
   /** clock：號誌的時間（和畫面上的燈號相同） */
-  step(dt: number, hour: number, clock: number, player: { x: number; y: number; z: number; v: number }): void {
+  step(dt: number, hour: number, clock: number, player: { x: number; y: number; z: number; v: number }, car: Mover | null = null): void {
     this.time += dt;
+    this.dt = dt;
+    // 會撞到車流的：玩家，和已經被撞飛的車
+    this.movers = car ? [car] : [];
+    for (const v of [...this.vehicles]) if (v.crash.free) this.tumble(v, player);
     this.spawn(hour, player);
     // 每條路段、每個方向一條隊伍，由後往前
     const lines = new Map<number, CityVehicle[]>();
     for (const v of this.vehicles) {
+      if (v.crash.free && v.side === null) continue;
       const key = v.edge.id * 2 + (v.forward ? 1 : 0);
       const l = lines.get(key);
       if (l) l.push(v);
@@ -109,6 +132,7 @@ export class CityTraffic {
     }
     for (const l of lines.values()) l.sort((a, b) => a.s - b.s);
     for (const v of [...this.vehicles]) {
+      if (v.crash.free) continue;
       const { edge: e } = v;
       let gap = 300;
       let dv = 0;
@@ -117,7 +141,8 @@ export class CityTraffic {
         if (g < gap) [gap, dv] = [Math.max(0.05, g), v.v - o.v];
       };
       const mine = this.offset(v, e);
-      const blocks = (o: CityVehicle) => Math.abs(this.offset(o, o.edge) - mine) < (v.scooter && o.scooter ? 0.8 : v.scooter || o.scooter ? 1.3 : 1.8);
+      const beside = (o: CityVehicle) => (o.crash.free ? o.side! : this.offset(o, o.edge));
+      const blocks = (o: CityVehicle) => Math.abs(beside(o) - mine) < (o.crash.free ? 0.7 : 0) + (v.scooter && o.scooter ? 0.8 : v.scooter || o.scooter ? 1.3 : 1.8);
       for (const o of lines.get(e.id * 2 + (v.forward ? 1 : 0))!) if (o !== v && (o.s > v.s || (o.s === v.s && this.vehicles.indexOf(o) > this.vehicles.indexOf(v))) && blocks(o)) see(o, o.s - v.s);
       const end = e.length - v.s;
       const node = v.forward ? e.b : e.a;
@@ -189,16 +214,18 @@ export class CityTraffic {
     let g = 0;
     const put = (v: CityVehicle, x: number, y: number, z: number, color: THREE.Color) => {
       if (g >= 180) return;
-      const [fx, fz] = [Math.sin(v.pose.yaw), Math.cos(v.pose.yaw)];
-      m.makeRotationY(v.pose.yaw).setPosition(v.pose.x + fx * z + fz * x, v.pose.y + y, v.pose.z + fz * z - fx * x);
+      at(m, v.pose);
+      m.multiply(new THREE.Matrix4().makeTranslation(x, y, z));
       this.glow.setMatrixAt(g, m);
       this.glow.setColorAt(g++, color);
     };
     for (const v of this.vehicles) {
       if (!v.scooter || n >= 90) continue;
       const lean = clamp(v.signal * v.v * 0.03, -0.25, 0.25);
-      m.makeRotationZ(lean).premultiply(new THREE.Matrix4().makeRotationY(v.pose.yaw)).setPosition(v.pose.x, v.pose.y, v.pose.z);
+      at(m, v.pose);
+      if (!v.pose.q && lean) m.multiply(new THREE.Matrix4().makeRotationZ(lean));
       for (const o of this.riders) o.setMatrixAt(n, m);
+      if (v.rider) this.riders[2].setMatrixAt(n, at(m, poseOf(v.rider)));
       this.riders[0].setColorAt(n, v.color);
       this.riders[1].setColorAt(n, white);
       this.riders[2].setColorAt(n, c.setHSL(((v.v0 * 97) % 10) / 10, 0.25, 0.62));
@@ -287,20 +314,36 @@ export class CityTraffic {
     return (v.last && corner(v.last, now, v.s, true)) || (v.next && corner(now, v.next, v.s, false)) || this.on(v, v.edge, v.forward, Math.min(v.s, v.edge.length));
   }
 
+  /** 被撞開的車：位置由物理決定，換算回路段上的里程，後車才會停下來；站得好好的就開回車道 */
+  private tumble(v: CityVehicle, player: { x: number; z: number }): void {
+    const p = (v.pose = v.crash.tumble(this.dt));
+    const far = Math.hypot(p.x - player.x, p.z - player.z);
+    const { edge: e } = v;
+    const k = v.forward ? 1 : -1;
+    const c = this.city.at(e, v.forward ? v.s : e.length - v.s);
+    const [dx, dz] = [p.x - c.x, p.z - c.z];
+    v.s = clamp(v.s + (dx * c.dx + dz * c.dz) * k, 0, e.length - 0.5);
+    const side = (dz * c.dx - dx * c.dz) * k;
+    v.side = Math.abs(side) < c.half + 0.6 && Math.abs(p.y - c.y) < 4 ? side : null;
+    const w = v.crash.velocity;
+    v.v = Math.max(0, (w.x * c.dx + w.z * c.dz) * k);
+    if (Math.hypot(w.x, w.z) > 2) this.movers.push({ position: p, velocity: w });
+    if (far > WRECK_FAR || (far > 40 && v.crash.since > 45) || v.crash.fallen(c.y) || !Number.isFinite(p.x)) return this.remove(v);
+    const lane = this.locate(v);
+    if (v.rider || !v.crash.recovers(p, lane)) return;
+    v.crash.recover(p, lane);
+    v.v = 0;
+    v.stunned = 1.5;
+    v.hazard = false;
+  }
+
   private place(v: CityVehicle, teleport = false): void {
     const p = (v.pose = this.locate(v));
     v.s += 0.4;
     const q = this.locate(v);
     v.s -= 0.4;
     v.rate = clamp(0.4 / Math.max(0.05, Math.hypot(q.x - p.x, q.z - p.z)), 0.2, 2);
-    const rot = { x: 0, y: Math.sin(p.yaw / 2), z: 0, w: Math.cos(p.yaw / 2) };
-    if (teleport) {
-      v.body.setTranslation(p, false);
-      v.body.setRotation(rot, false);
-    } else {
-      v.body.setNextKinematicTranslation(p);
-      v.body.setNextKinematicRotation(rot);
-    }
+    v.pose = v.crash.follow(p, this.dt, this.movers, teleport);
   }
 
   // ── 路線、生成與回收 ───────────────────────────
@@ -371,23 +414,23 @@ export class CityTraffic {
     const model: ModelId = scooter ? 'hatch' : pickModel(q < 0.7 ? 'car' : q < 0.93 ? 'suv' : edge.cls <= 3 ? (q < 0.965 ? 'truck' : 'bus') : 'suv', this.r());
     const look = MODELS[model];
     const [w, h, l] = scooter ? [0.6, 1.7, 1.8] : [look.width, look.height, look.length];
-    const body = this.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased());
-    const c = this.world.createCollider(RAPIER.ColliderDesc.cuboid(w / 2, h / 2 - 0.1, l / 2).setTranslation(0, h / 2 + 0.1, 0).setCollisionGroups(groups(BARRIER_GROUP, CAR_GROUP)), body);
+    const crash = new Crash(this.world, { width: w, height: h, length: l, mass: scooter ? SCOOTER_MASS : MASS[look.kind], light: scooter });
     const paints = scooter ? SCOOTER_PAINT : PAINT;
     const v: CityVehicle = {
       scooter, model, length: l, color: new THREE.Color((!scooter && look.paint) || paints[Math.floor(this.r() * paints.length)]), edge, forward, s, next: this.choose(edge, forward), last: null,
       lane: scooter ? Math.floor(this.r() * 2) : Math.floor(this.r() * lanesOf(edge)), v: (SPEED[edge.cls] / 3.6) * 0.7, v0: (SPEED[edge.cls] / 3.6) * (0.85 + this.r() * 0.35),
-      rate: 1, wait: 0, braking: false, stunned: 0, calm: 0, signal: 0, body, pose: { x: 0, y: 0, z: 0, yaw: 0 },
+      rate: 1, wait: 0, braking: false, stunned: 0, hazard: false, side: null, signal: 0, crash, rider: null, pose: { x: 0, y: 0, z: 0, yaw: 0 },
     };
     v.v0 = Math.max(v.v0, 9 + this.r() * 5);
-    this.handles.set(c.handle, v);
+    this.handles.set(crash.handle, v);
     this.vehicles.push(v);
     this.place(v, true);
   }
 
   private remove(v: CityVehicle): void {
-    for (let i = 0; i < v.body.numColliders(); i++) this.handles.delete(v.body.collider(i).handle);
-    this.world.removeRigidBody(v.body);
+    this.handles.delete(v.crash.handle);
+    this.world.removeRigidBody(v.crash.body);
+    if (v.rider) this.world.removeRigidBody(v.rider);
     this.vehicles.splice(this.vehicles.indexOf(v), 1);
   }
 }

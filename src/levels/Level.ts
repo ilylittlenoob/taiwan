@@ -11,8 +11,8 @@ import { buildFlatGround, buildRoadMesh, embankmentGeometries } from './RoadMesh
 import type { RoadPath, RoadQuery } from './RoadPath';
 import { planProps, type EdgePlan, type Side } from './roadside';
 import { shadedIce, TerrainField } from './TerrainField';
-import { buildTerrain, farGeometry, planTiles, terrainMaterials, terrainMesh, vergeGeometries } from './TerrainMesh';
-import { LevelStream } from './Stream';
+import { buildTerrain, farGeometry, tileSteps, terrainMaterials, terrainMesh, vergeGeometries } from './TerrainMesh';
+import { streamParts, LevelStream } from './Stream';
 import { landCover } from './scenery/ground';
 import { SceneryView } from './scenery/SceneryView';
 import { buildGroundCollision, buildRoadCollision } from './RoadCollision';
@@ -20,7 +20,8 @@ import type RAPIER from '@dimforge/rapier3d-compat';
 import { buildTunnels } from './Tunnel';
 import type { LevelDefinition } from './types';
 import { buildVegetation } from './Vegetation';
-import { levelCore } from './registry';
+import { coreSteps, type LevelCore } from './registry';
+import { drain } from '../core/pause';
 
 export { LEVELS, loadLevel, type LevelEntry } from './registry';
 
@@ -40,6 +41,27 @@ export interface WorldStream {
   update(camera: Vector3, car: Vector3 | null): void;
   stats(): { loaded: number; total: number; bytes: number; physics: number };
   dispose(): void;
+}
+
+interface LevelParts extends LevelCore {
+  block: CameraBlock;
+  ice: Float32Array;
+  echo: Float32Array;
+  streams: [number, number, number][];
+}
+
+/** 建立 Level 需要的計算。開車時在背景準備下一段路，每步之間讓出主執行緒，畫面才不會頓 */
+export function* levelParts(def: LevelDefinition): Generator<void, LevelParts> {
+  const core = yield* coreSteps(def);
+  yield;
+  const { road, terrain, edges, corridor } = core;
+  const block = new CameraBlock(road, corridor, edges, def.tunnels);
+  yield;
+  const ice = shadedIce(road, terrain);
+  yield;
+  const echo = enclosure(road, terrain);
+  yield;
+  return { ...core, block, ice, echo, streams: streams(road, terrain) };
 }
 
 /** 由 LevelDefinition 組出道路與場景。road、terrain、ice 不依賴畫質，scene 可重建。 */
@@ -67,12 +89,12 @@ export class Level {
   /** 長路線的分段載入；一般關卡為 null */
   stream: WorldStream | null = null;
 
-  constructor(readonly def: LevelDefinition) {
-    ({ road: this.road, terrain: this.terrain, edges: this.edges, corridor: this.corridor } = levelCore(def));
-    this.block = new CameraBlock(this.road, this.corridor, this.edges, def.tunnels);
-    this.ice = shadedIce(this.road, this.terrain);
-    this.echo = enclosure(this.road, this.terrain);
-    this.streams = streams(this.road, this.terrain);
+  constructor(readonly def: LevelDefinition, parts = drain(levelParts(def))) {
+    ({ road: this.road, terrain: this.terrain, edges: this.edges, corridor: this.corridor } = parts);
+    this.block = parts.block;
+    this.ice = parts.ice;
+    this.echo = parts.echo;
+    this.streams = parts.streams;
   }
 
   /** 取樣點的結冰程度與回聲。導航會換路線，索引可能超出原本的長度，不可直接讀陣列（讀到空值，車子的位置會變成 NaN） */
@@ -169,12 +191,14 @@ export class Level {
   private *buildStreamed(q: Quality, gl: WebGLRenderer): Generator<void> {
     const { road, terrain, corridor, def, root } = this;
     const { ground, verge } = terrainMaterials(q);
-    const plan = planTiles(def, corridor!, q);
+    yield;
+    const plan = yield* tileSteps(def, corridor!, q);
     yield;
     let cover: ReturnType<typeof landCover> | null = null;
     if (def.scenery) {
       cover = landCover(def.scenery, today());
       cover.apply(ground);
+      yield;
       const view = (this.view = new SceneryView(def.scenery, terrain!, q));
       root.add(view.root);
       this.release = () => {
@@ -183,15 +207,19 @@ export class Level {
         cover!.dispose();
       };
       yield* view.steps();
+      yield;
     }
     const far = terrainMesh(farGeometry(def, corridor!, q, plan, 30), def, ground, verge);
     far.userData.timer = '遠山';
     verge.dispose();
     root.add(far);
-    this.stream = new LevelStream(this, q, gl, {
+    yield;
+    const made = yield* streamParts(this, q, gl, cover?.apply);
+    yield;
+    this.stream = new LevelStream(this, q, {
       add: (o) => this.cull(o as InstancedMesh),
       remove: (o) => (this.culled = this.culled.filter((c) => c.mesh !== o)),
-    }, plan, cover && { view: this.view!, cover: cover.apply });
+    }, plan, made, cover && this.view!);
     root.add(this.stream.root);
     yield;
     if (def.tunnels?.length) root.add(buildTunnels(road, def.tunnels));

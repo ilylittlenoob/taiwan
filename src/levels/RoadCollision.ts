@@ -8,6 +8,10 @@ export const END_MARGIN = 3;
 export const ROAD_GROUP = 1;
 export const BARRIER_GROUP = 2;
 export const CAR_GROUP = 4;
+/** 車流、電線桿、樹：撞得飛的東西 */
+export const DEBRIS_GROUP = 8;
+/** 路面、護欄與牆要擋住的對象 */
+export const SOLID = CAR_GROUP | DEBRIS_GROUP;
 /** Rapier 的碰撞群組：高 16 位是自己所屬，低 16 位是可碰對象 */
 export const groups = (member: number, filter: number) => ((member << 16) | filter) >>> 0;
 
@@ -83,7 +87,7 @@ export function buildGroundCollision(world: RAPIER.World, geometries: BufferGeom
     out.push(world.createCollider(
       RAPIER.ColliderDesc.trimesh(new Float32Array(g.getAttribute('position').array), new Uint32Array(g.index.array))
         .setFriction(0.7)
-        .setCollisionGroups(groups(ROAD_GROUP, CAR_GROUP)),
+        .setCollisionGroups(groups(ROAD_GROUP, SOLID)),
     ));
   }
   return out;
@@ -95,7 +99,7 @@ export function buildRoadCollision(world: RAPIER.World, road: RoadPath, span: Sp
   made.push(world.createCollider(
     RAPIER.ColliderDesc.trimesh(verts, idx, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
       .setFriction(0.5)
-      .setCollisionGroups(groups(ROAD_GROUP, CAR_GROUP)),
+      .setCollisionGroups(groups(ROAD_GROUP, SOLID)),
   ));
   const barriers = new Set<number>();
   for (const b of barrierBoxes(road, span, edges)) {
@@ -104,7 +108,7 @@ export function buildRoadCollision(world: RAPIER.World, road: RoadPath, span: Sp
         .setTranslation(...b.center)
         .setRotation({ x: 0, y: Math.sin(b.yaw / 2), z: 0, w: Math.cos(b.yaw / 2) })
         .setFriction(0.15)
-        .setCollisionGroups(groups(BARRIER_GROUP, CAR_GROUP)),
+        .setCollisionGroups(groups(BARRIER_GROUP, SOLID)),
     );
     barriers.add(c.handle);
     made.push(c);

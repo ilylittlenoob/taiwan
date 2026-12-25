@@ -189,7 +189,7 @@ function simplify(e: Edge): void {
       for (let k = a + 1; k < c && ok; k++) {
         const t = (e.s[k] - e.s[a]) / (e.s[c] - e.s[a]);
         const off = (q: number) => Math.abs(e.p[k * 3 + q] - e.p[a * 3 + q] - (e.p[c * 3 + q] - e.p[a * 3 + q]) * t);
-        ok = off(0) < 0.08 && off(1) < 0.08 && off(2) < 0.04 && Math.abs(e.bank[k] - e.bank[a] - (e.bank[c] - e.bank[a]) * t) < 0.006 && Math.abs(e.w[k] - e.w[a] - (e.w[c] - e.w[a]) * t) < 0.03;
+        ok = off(0) < 0.08 && off(1) < 0.08 && off(2) < 0.02 && Math.abs(e.bank[k] - e.bank[a] - (e.bank[c] - e.bank[a]) * t) < 0.006 && Math.abs(e.w[k] - e.w[a] - (e.w[c] - e.w[a]) * t) < 0.03;
       }
       if (!ok) break;
       b = c;
@@ -213,6 +213,7 @@ const GAP = 5.2;
 interface Pair { e: Edge; o: Edge; at: number; i: number; j0: number; j1: number; t: number; h: number; sign: number }
 
 function solve(city: City, rounds: number, banked: boolean, log: (s: string) => void): void {
+  soften(city);
   // 有重疊的路段先補點
   for (const e of city.edges) {
     let hit = false;
@@ -241,6 +242,9 @@ function solve(city: City, rounds: number, banked: boolean, log: (s: string) => 
       Y[k] = e.p[i * 3 + 2];
       W[k] = Math.min(W[k], e.cls === 0 ? 0.15 : e.cls === 1 ? 0.4 : 1);
     }
+  // 坡度的轉折磨圓：之後的約束都以磨過的高度為準
+  const rolls = chains(city, id);
+  for (const c of rolls) roll(c, Y, new Set());
   const Y0 = Y.slice();
   // 節點與隔著很短一段路的鄰居：同一個路口
   const near = (node: number) => {
@@ -365,7 +369,10 @@ function solve(city: City, rounds: number, banked: boolean, log: (s: string) => 
     return worst;
   };
   let worst = 0;
+  const held = new Set(pairs.flatMap((p) => [p.i, p.j0, p.j1]));
   for (let round = 0; round < rounds; round++) {
+    // 抬高、壓低的地方也要圓順；最後幾輪只收尾，不再動
+    if (round && round % 20 === 0 && round < rounds * 0.9) for (const c of rolls) roll(c, Y, held);
     if (round < rounds * 0.7) {
       sum.fill(0);
       for (let k = 0; k < A.length; k++) {
@@ -381,6 +388,8 @@ function solve(city: City, rounds: number, banked: boolean, log: (s: string) => 
     worst = apart();
     slope();
   }
+  // 坡度上限、上下層的約束會留下小折角：最後再磨一次，貼齊的地方幾乎不動
+  for (let k = 0; k < 3; k++) for (const c of rolls) roll(c, Y, held, 60);
   for (const e of city.edges) for (let i = 0; i < e.s.length; i++) e.p[i * 3 + 2] = Y[id(e, i)];
   for (let k = 0; k < city.links.length; k++) city.node[k * 3 + 2] = Y[k];
   if (banked) {
@@ -398,6 +407,204 @@ function solve(city: City, rounds: number, banked: boolean, log: (s: string) => 
   let moved = 0;
   for (let k = 0; k < n; k++) if (Math.abs(Y[k] - Y0[k]) > 0.3) moved++;
   log(`約束：同高 ${same}、上下層 ${over}；剩餘誤差最大 ${worst.toFixed(2)} m；移動 ${moved}/${n} 點`);
+}
+
+/**
+ * 各等級常見的「開很快」（km/h）與豎曲線的曲率上限：這個車速下，路面往下彎的加速度不超過 0.35 g，
+ * 再快 1.6 倍輪胎才會離地。
+ */
+const FAST = [130, 120, 100, 90, 75, 55, 40, 80];
+const CURVE = FAST.map((v) => (0.35 * 9.81) / (v / 3.6) ** 2);
+
+/** 節點上直直接下去的路段：主要的一對，十字路口再加上橫街的那一對 */
+export function straights(city: City, node: number): [Edge, Edge][] {
+  const main = through(city, node);
+  if (!main) return [];
+  const rest = [...new Set(city.links[node])].map((k) => city.edges[k]).filter((e) => e.a !== e.b && !main.includes(e));
+  const out = rest.map((e) => {
+    const p = city.at(e, e.a === node ? Math.min(3, e.length / 2) : Math.max(e.length - 3, e.length / 2));
+    return e.a === node ? [p.dx, p.dz] : [-p.dx, -p.dz];
+  });
+  let best = -0.9;
+  let cross: [Edge, Edge] | null = null;
+  for (let i = 0; i < rest.length; i++)
+    for (let j = i + 1; j < rest.length; j++) {
+      const dot = out[i][0] * out[j][0] + out[i][1] * out[j][1];
+      if (dot < best) [best, cross] = [dot, [rest[i], rest[j]]];
+    }
+  return cross ? [main, cross] : [main];
+}
+
+/** 前後接續的路段串成一條線 */
+function lines(city: City): { e: Edge; forward: boolean }[][] {
+  const next = city.links.map((l, n) => (l.length > 1 ? straights(city, n) : []));
+  const go = (e: Edge, n: number) => {
+    const p = next[n].find((q) => q.includes(e));
+    return p ? (p[0] === e ? p[1] : p[0]) : null;
+  };
+  const used = new Set<Edge>();
+  const out: { e: Edge; forward: boolean }[][] = [];
+  for (const start of city.edges) {
+    if (used.has(start) || start.a === start.b) continue;
+    let [e, f] = [start, true];
+    const seen = new Set([e]);
+    for (;;) {
+      const n = f ? e.a : e.b;
+      const o = go(e, n);
+      if (!o || seen.has(o) || used.has(o)) break;
+      seen.add(o);
+      [e, f] = [o, o.b === n];
+    }
+    const line: { e: Edge; forward: boolean }[] = [];
+    for (;;) {
+      line.push({ e, forward: f });
+      used.add(e);
+      const n = f ? e.b : e.a;
+      const o = go(e, n);
+      if (!o || used.has(o)) break;
+      [e, f] = [o, o.a === n];
+    }
+    out.push(line);
+  }
+  return out;
+}
+
+/** 坡度轉折太急的地方，前後約 60 m 的路段每 6 m 補一點，才有圓弧可以做 */
+function soften(city: City): void {
+  const dense = new Set<Edge>();
+  for (const line of lines(city)) {
+    const pts: { e: Edge; s: number; y: number }[] = [];
+    let base = 0;
+    for (const { e, forward } of line) {
+      const n = e.s.length;
+      for (let q = pts.length ? 1 : 0; q < n; q++) {
+        const i = forward ? q : n - 1 - q;
+        pts.push({ e, s: base + (forward ? e.s[i] : e.length - e.s[i]), y: e.p[i * 3 + 2] });
+      }
+      base += e.length;
+    }
+    const bad: number[] = [];
+    for (let i = 1; i < pts.length - 1; i++) {
+      const [a, b, c] = [pts[i - 1], pts[i], pts[i + 1]];
+      const [h, k] = [Math.max(0.3, b.s - a.s), Math.max(0.3, c.s - b.s)];
+      const turn = Math.abs((c.y - b.y) / k - (b.y - a.y) / h);
+      if (turn > Math.min(CURVE[a.e.cls], CURVE[c.e.cls]) * clamp((h + k) / 2, 4, 6)) bad.push(b.s);
+    }
+    if (!bad.length) continue;
+    let at = 0;
+    for (const { e } of line) {
+      const [from, to] = [at - 60, at + e.length + 60];
+      if (bad.some((s) => s > from && s < to)) dense.add(e);
+      at += e.length;
+    }
+  }
+  for (const e of dense) city.refine(e, 6, 0, e.length);
+  city.index();
+}
+
+interface Chain {
+  /** 各頂點在解題陣列裡的編號、間距與曲率上限 */
+  k: Int32Array;
+  h: Float64Array;
+  limit: Float64Array;
+  /** 貼在橫街路面上的頂點，不可以動 */
+  fixed: Uint8Array;
+}
+
+function chains(city: City, id: (e: Edge, i: number) => number): Chain[] {
+  const mains = city.links.map((l, n) => (l.length > 1 ? through(city, n) : null));
+  return lines(city).flatMap((line) => {
+    const k: number[] = [];
+    const h: number[] = [];
+    const limit: number[] = [];
+    const fixed: number[] = [];
+    for (const { e, forward } of line) {
+      const n = e.s.length;
+      // 支線：路口範圍內貼著主要道路的坡面
+      const hold = (node: number, d: number) => city.links[node].length > 2 && !mains[node]?.includes(e) && d < Math.min(city.span[node] + 1.2, e.length * 0.7) + 0.1;
+      for (let q = k.length ? 1 : 0; q < n; q++) {
+        const i = forward ? q : n - 1 - q;
+        const s = e.s[i];
+        if (k.length) h.push(Math.max(0.3, Math.abs(s - e.s[forward ? i - 1 : i + 1])));
+        k.push(id(e, i));
+        limit.push(CURVE[e.cls]);
+        fixed.push(hold(e.a, s) || hold(e.b, e.length - s) ? 1 : 0);
+      }
+    }
+    return k.length > 2 ? [{ k: Int32Array.from(k), h: Float64Array.from(h), limit: Float64Array.from(limit), fixed: Uint8Array.from(fixed) }] : [];
+  });
+}
+
+/**
+ * 把一條線的縱斷面磨圓：最小化「離原本高度的距離² + μ × 曲率²」，曲率還超過上限的地方把 μ 加大再解一次。
+ * 原本就平順的地方 μ 是 0，完全不動。held：和別條路貼齊或錯開的頂點，要抓緊一點。
+ */
+function roll(c: Chain, Y: Float64Array, held: Set<number>, grip = 3): void {
+  const { k, h, limit, fixed } = c;
+  const n = k.length;
+  const y0 = Float64Array.from(k, (q) => Y[q]);
+  const over = (y: Float64Array, i: number) => {
+    const [a, b] = [h[i - 1], h[i]];
+    const mid = (a + b) / 2;
+    return Math.abs((y[i + 1] - y[i]) / b - (y[i] - y[i - 1]) / a) / mid / (Math.min(limit[i - 1], limit[i + 1]) * Math.max(1, 4 / mid));
+  };
+  const mu = new Float64Array(n);
+  let y: Float64Array = y0;
+  for (let round = 0; round < 10; round++) {
+    const bad: number[] = [];
+    for (let i = 1; i < n - 1; i++) if (over(y, i) > 1.05) bad.push(i);
+    if (!bad.length) break;
+    const level = 300 * 3 ** round;
+    // 往兩側逐漸放鬆：一下子放開的話，交界處會出現台階
+    const reach = 4 * level ** 0.25;
+    const ease = (d: number) => level * (1 - d / reach) ** 4;
+    for (const i of bad) {
+      for (let q = i, d = 0; q > 0 && d < reach; d += h[--q]) mu[q] = Math.max(mu[q], ease(d));
+      for (let q = i, d = 0; q < n - 1 && d < reach; d += h[q++]) mu[q] = Math.max(mu[q], ease(d));
+    }
+    y = band(y0, h, mu, (i) => (fixed[i] ? 400 : held.has(k[i]) ? grip : 1));
+  }
+  if (y !== y0) for (let i = 0; i < n; i++) if (Math.abs(y[i] - y0[i]) > 1e-4) Y[k[i]] = y[i];
+}
+
+/** 解五對角方程式（LDLᵀ） */
+function band(y0: Float64Array, h: Float64Array, mu: Float64Array, weight: (i: number) => number): Float64Array {
+  const n = y0.length;
+  const [d, e, f, r] = [new Float64Array(n), new Float64Array(n), new Float64Array(n), new Float64Array(n)];
+  for (let i = 0; i < n; i++) {
+    const w = weight(i) * (((i ? h[i - 1] : h[0]) + (i < n - 1 ? h[i] : h[n - 2])) / 2);
+    d[i] = w;
+    r[i] = w * y0[i];
+  }
+  for (let i = 1; i < n - 1; i++) {
+    if (!mu[i]) continue;
+    const m = (h[i - 1] + h[i]) / 2;
+    const [a, c] = [1 / h[i - 1] / m, 1 / h[i] / m];
+    const b = -a - c;
+    const w = mu[i] * m;
+    d[i - 1] += w * a * a;
+    d[i] += w * b * b;
+    d[i + 1] += w * c * c;
+    e[i - 1] += w * a * b;
+    e[i] += w * b * c;
+    f[i - 1] += w * a * c;
+  }
+  for (let i = 0; i < n; i++) {
+    if (i > 0) {
+      const l = e[i - 1] / d[i - 1];
+      d[i] -= l * e[i - 1];
+      if (i < n - 1) e[i] -= l * f[i - 1];
+      r[i] -= l * r[i - 1];
+      if (i < n - 1) {
+        const q = f[i - 1] / d[i - 1];
+        d[i + 1] -= q * f[i - 1];
+        r[i + 1] -= q * r[i - 1];
+      }
+    }
+  }
+  const y = new Float64Array(n);
+  for (let i = n - 1; i >= 0; i--) y[i] = (r[i] - (i < n - 1 ? e[i] * y[i + 1] : 0) - (i < n - 2 ? f[i] * y[i + 2] : 0)) / d[i];
+  return y;
 }
 
 /** 和這一點的路面重疊的其他路段，每條取最近的一處 */
@@ -531,6 +738,27 @@ function widths(city: City, full: Float32Array): void {
   city.index();
 }
 
+/** 推開之後前後點的順序不可以顛倒（路會折回來）：倒退的點放回前後兩點之間 */
+function unfold(p: Float32Array, old: Float32Array): void {
+  const n = p.length / 3;
+  for (let round = 0; round < 12; round++) {
+    let any = false;
+    for (let i = 1; i < n; i++) {
+      const [ux, uz] = [old[i * 3] - old[i * 3 - 3], old[i * 3 + 1] - old[i * 3 - 2]];
+      const [vx, vz] = [p[i * 3] - p[i * 3 - 3], p[i * 3 + 1] - p[i * 3 - 2]];
+      if (ux * vx + uz * vz > 0.3 * (ux * ux + uz * uz)) continue;
+      any = true;
+      for (const k of [i - 1, i]) {
+        if (k < 1 || k > n - 2) continue;
+        const l = Math.hypot(old[k * 3] - old[k * 3 - 3], old[k * 3 + 1] - old[k * 3 - 2]);
+        const t = l / (l + Math.hypot(old[k * 3 + 3] - old[k * 3], old[k * 3 + 4] - old[k * 3 + 1]) || 1);
+        for (const c of [0, 1]) p[k * 3 + c] += (p[k * 3 - 3 + c] * (1 - t) + p[k * 3 + 3 + c] * t - p[k * 3 + c]) * 0.9;
+      }
+    }
+    if (!any) return;
+  }
+}
+
 /** 縮窄後還是重疊、而且一高一低的並行路段：低等級的那條往旁邊挪，最多 5 m；路口的位置不動 */
 function spread(city: City, least: number): boolean {
   const moves = new Map<Edge, Float32Array>();
@@ -562,10 +790,12 @@ function spread(city: City, least: number): boolean {
           const near = (push[(i - 1) * 2 + c] + push[(i + 1) * 2 + c]) / 2;
           if (Math.abs(push[i * 2 + c]) < Math.abs(near)) push[i * 2 + c] = near;
         }
+    const old = e.p.slice();
     for (let i = 1; i < n - 1; i++) {
       e.p[i * 3] += push[i * 2];
       e.p[i * 3 + 1] += push[i * 2 + 1];
     }
+    unfold(e.p, old);
     for (let i = 1; i < n; i++) e.s[i] = e.s[i - 1] + Math.hypot(e.p[i * 3] - e.p[i * 3 - 3], e.p[i * 3 + 1] - e.p[i * 3 - 2]);
     e.length = e.s[n - 1];
   }

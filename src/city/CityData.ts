@@ -131,12 +131,21 @@ export class City {
     readonly info: CityInfo,
     roads: CityRoads,
     private readonly heights: Uint16Array,
+    /** 省略時立刻建好；給 'later' 時由呼叫的人用 fill 分步建（開車中載入城市，畫面不可頓） */
+    when: 'now' | 'later' = 'now',
   ) {
+    this.edges = [];
     this.links = Array.from({ length: roads.nodes }, () => []);
     this.node = new Float32Array(roads.nodes * 3);
     this.span = new Float32Array(roads.nodes);
     this.signals = new Set(roads.signals);
-    this.edges = roads.edges.map((r, id) => {
+    if (when === 'now') for (const _ of this.fill(roads));
+  }
+
+  *fill(roads: CityRoads): Generator<void> {
+    for (let id = 0; id < roads.edges.length; id++) {
+      if (id % 200 === 199) yield;
+      const r = roads.edges[id];
       const [a, b, cls, flags, name, q, gate] = r;
       const n = q.length / 3;
       const p = new Float32Array(q.length);
@@ -158,30 +167,38 @@ export class City {
       this.node.set(p.subarray(n * 3 - 3), b * 3);
       this.span[a] = Math.max(this.span[a], half);
       this.span[b] = Math.max(this.span[b], half);
-      return { id, a, b, cls, oneway: !!(flags & 1), bridge: !!(flags & 2), tunnel: !!(flags & 4), mouths: [false, false] as [boolean, boolean], name: roads.names[name] ?? '', half, p, s, bank, w, length: s[n - 1], gate: gate ? { route: gate[0], s: gate[1], name: gate[2] } : null };
-    });
+      this.edges.push({ id, a, b, cls, oneway: !!(flags & 1), bridge: !!(flags & 2), tunnel: !!(flags & 4), mouths: [false, false] as [boolean, boolean], name: roads.names[name] ?? '', half, p, s, bank, w, length: s[n - 1], gate: gate ? { route: gate[0], s: gate[1], name: gate[2] } : null });
+    }
     const dark = (n: number) => this.links[n].some((id) => this.edges[id].tunnel);
     for (const e of this.edges) if (!e.tunnel && !e.bridge) e.mouths = [dark(e.a), dark(e.b)];
-    this.index();
+    yield;
+    this.bins.clear();
+    for (const e of this.edges) {
+      if (e.id % 200 === 199) yield;
+      this.register(e);
+    }
   }
 
   /** 依位置找路段用的格子 */
   index(): void {
     this.bins.clear();
-    for (const e of this.edges)
-      for (let i = 0; i < e.s.length - 1; i++) {
-        const k = i * 3;
-        const r = e.half + REACH;
-        const [i0, i1] = [Math.floor((Math.min(e.p[k], e.p[k + 3]) - r) / BIN), Math.floor((Math.max(e.p[k], e.p[k + 3]) + r) / BIN)];
-        const [j0, j1] = [Math.floor((Math.min(e.p[k + 1], e.p[k + 4]) - r) / BIN), Math.floor((Math.max(e.p[k + 1], e.p[k + 4]) + r) / BIN)];
-        for (let j = j0; j <= j1; j++)
-          for (let m = i0; m <= i1; m++) {
-            const key = (m + 2000) * 4096 + j + 2000;
-            const list = this.bins.get(key);
-            if (list) list.push(e.id, i);
-            else this.bins.set(key, [e.id, i]);
-          }
-      }
+    for (const e of this.edges) this.register(e);
+  }
+
+  private register(e: Edge): void {
+    for (let i = 0; i < e.s.length - 1; i++) {
+      const k = i * 3;
+      const r = e.half + REACH;
+      const [i0, i1] = [Math.floor((Math.min(e.p[k], e.p[k + 3]) - r) / BIN), Math.floor((Math.max(e.p[k], e.p[k + 3]) + r) / BIN)];
+      const [j0, j1] = [Math.floor((Math.min(e.p[k + 1], e.p[k + 4]) - r) / BIN), Math.floor((Math.max(e.p[k + 1], e.p[k + 4]) + r) / BIN)];
+      for (let j = j0; j <= j1; j++)
+        for (let m = i0; m <= i1; m++) {
+          const key = (m + 2000) * 4096 + j + 2000;
+          const list = this.bins.get(key);
+          if (list) list.push(e.id, i);
+          else this.bins.set(key, [e.id, i]);
+        }
+    }
   }
 
   /** 在 from～to 之間補點，間隔約 step 公尺；形狀不變 */

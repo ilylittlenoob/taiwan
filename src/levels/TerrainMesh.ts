@@ -1,3 +1,4 @@
+import { drain } from '../core/pause';
 import * as THREE from 'three';
 import { fbm, lerp, smoothstep } from '../core/math';
 import type { Quality } from '../core/quality';
@@ -150,7 +151,10 @@ export function farGeometry(def: LevelDefinition, corridor: Corridor, q: Terrain
 }
 
 /** 依離路距離決定每塊近景網格的格數 */
-export function planTiles(def: LevelDefinition, corridor: Corridor, q: TerrainQuality): TilePlan {
+export const planTiles = (def: LevelDefinition, corridor: Corridor, q: TerrainQuality): TilePlan => drain(tileSteps(def, corridor, q));
+
+/** 分步：每算完一列讓出一次 */
+export function* tileSteps(def: LevelDefinition, corridor: Corridor, q: TerrainQuality): Generator<void, TilePlan> {
   const cfg = def.terrain!;
   const { road } = corridor;
   const xs = road.samples.map((p) => p.x);
@@ -198,7 +202,8 @@ export function planTiles(def: LevelDefinition, corridor: Corridor, q: TerrainQu
   };
   // 格數都取 48 的因數，相鄰兩塊的邊才能對齊（細的一邊貼著粗的一邊內插）
   const tiles: TilePlan['tiles'] = new Map();
-  for (let j = 0; j < nz; j++)
+  for (let j = 0; j < nz; j++) {
+    yield;
     for (let i = 0; i < nx; i++) {
       const cx = x0 + (i + 0.5) * TILE;
       const cz = z0 + (j + 0.5) * TILE;
@@ -207,6 +212,7 @@ export function planTiles(def: LevelDefinition, corridor: Corridor, q: TerrainQu
       if (d > reach) continue;
       tiles.set(`${i},${j}`, { i, j, d, n: d < 40 ? 48 : snapSegments((d < 300 ? 16 : 8) / q.terrainCell), owner: near.owner });
     }
+  }
   return { x0, z0, nx, nz, tiles };
 }
 

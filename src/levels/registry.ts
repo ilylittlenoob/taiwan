@@ -1,3 +1,4 @@
+import { drain } from '../core/pause';
 import { Corridor } from './Corridor';
 import { motorway, RoadPath } from './RoadPath';
 import { HIGHWAY_MODES, legId, loadLeg } from './highway';
@@ -124,10 +125,14 @@ export async function loadById(id: string): Promise<LevelDefinition> {
 }
 export { legId };
 
-export function levelCore(def: LevelDefinition): LevelCore {
+export function* coreSteps(def: LevelDefinition): Generator<void, LevelCore> {
   const road = new RoadPath(def.points, def.closed, def.motorway ? motorway(def.motorway.lanes) : undefined);
+  yield;
   const terrain = def.macro ? new TerrainField(road, def) : null;
   const side = (s: Side) => (def.motorway ? planMotorwayEdges(road, s, def.motorway.walls, def.lots) : planEdges(road, terrain, s, def.highway));
   const edges = { [-1]: side(-1), 1: side(1) } as Record<Side, EdgePlan>;
+  yield;
   return { road, terrain, edges, corridor: terrain ? new Corridor(road, terrain, edges, def.fixes) : null };
 }
+
+export const levelCore = (def: LevelDefinition): LevelCore => drain(coreSteps(def));

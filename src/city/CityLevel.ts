@@ -7,7 +7,8 @@ import { planRoute, type CityWorld, type RouteGoal } from '../levels/cities';
 import { BARRIER_GROUP, CAR_GROUP, groups, ROAD_GROUP } from '../levels/RoadCollision';
 import { RoadPath, type RoadQuery } from '../levels/RoadPath';
 import type { LevelDefinition } from '../levels/types';
-import { dirAt, type Edge } from './CityData';
+import type { Edge } from './CityData';
+import type { Breakables } from './Breakables';
 import { CityStream } from './CityStream';
 import { HomeModel } from './HomeModel';
 import { LandmarkModels } from './LandmarkModels';
@@ -35,8 +36,8 @@ export class CityLevel extends Level {
   private wait = 0;
   private readonly ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 1, z: 0 });
 
-  constructor(def: LevelDefinition) {
-    super(def);
+  constructor(def: LevelDefinition, parts?: ConstructorParameters<typeof Level>[1]) {
+    super(def, parts);
     this.world = def.city!;
     this.streets = new StreetPaths(this.world.city);
     this.block = { clear: (a, b) => this.sight(a, b) };
@@ -45,8 +46,11 @@ export class CityLevel extends Level {
   override *steps(q: Quality, _gl: WebGLRenderer): Generator<void> {
     this.clear();
     const w = this.world;
-    this.stream = new CityStream(w.city, q, w.base, w.at, w.far, w.seed);
+    const stream = (this.stream = new CityStream(w.city, q, w.seed));
+    yield* stream.build(w.base, w.at, w.far);
+    yield;
     this.home = new HomeModel(w.home, w.style, q);
+    yield;
     this.sights = new LandmarkModels(w.city);
     this.root.add(this.stream.root, this.home.root, this.sights.root);
     this.root.updateMatrixWorld(true);
@@ -79,6 +83,11 @@ export class CityLevel extends Level {
     (this.stream as CityStream | null)?.setNight(night);
     this.home?.setNight(night);
     this.sights?.setNight(night);
+  }
+
+  /** 撞得斷的電線桿、樹、號誌、停著的車 */
+  get props(): Breakables | null {
+    return (this.stream as CityStream | null)?.props ?? null;
   }
 
   get kit(): CityKit | null {
@@ -192,12 +201,28 @@ export class CityLevel extends Level {
     return ['國道', '快速道路', '省道', '縣道', '市區道路', '巷道', '小巷', '匝道'][q.edge.cls];
   }
 
-  /** 開上國道主線了：回傳交接的路線與里程。導航路線借道的路段不算 */
-  gateAt(x: number, y: number, z: number, yaw: number): NonNullable<Edge['gate']> | null {
+  /** 開上國道主線了：回傳交接的路線、目前里程、這裡的方向與路面高度。導航路線借道的路段不算 */
+  gateAt(x: number, y: number, z: number, yaw: number): (NonNullable<Edge['gate']> & { dir: number; y: number }) | null {
     const q = this.world.city.nearest(x, z, y, 14, (e) => !!e.gate);
     if (!q || q.distance > q.half || this.world.pass.has(q.edge)) return null;
-    const [dx, dz] = dirAt(q.edge, true, false);
-    return Math.sin(yaw) * dx + Math.cos(yaw) * dz > 0.5 ? q.edge.gate : null;
+    if (Math.sin(yaw) * q.dx + Math.cos(yaw) * q.dz < 0.5) return null;
+    const gate = q.edge.gate!;
+    const p = this.world.city.at(q.edge, q.s);
+    const side = (x - q.x) * -q.dz + (z - q.z) * q.dx;
+    return { ...gate, s: gate.s + q.s, dir: Math.atan2(q.dx, q.dz), y: q.y + p.bank * side };
+  }
+
+  /** 快要開上國道：導航的路線接國道而且剩不到 3.5 km，或附近就有交接的路段。用來提早在背景準備 */
+  gateNear(x: number, y: number, z: number, index: number): NonNullable<Edge['gate']> | null {
+    const { city, gate, pass } = this.world;
+    if (this.guiding && gate && ((this.road.segments - index) / this.road.segments) * this.road.length < 3500) return gate;
+    // 導航到這座城市裡：旁邊的國道不是要去的
+    if (this.guiding && !gate) return null;
+    const here = city.nearest(x, z, y, 25);
+    // 在快速道路、匝道上看遠一點；平面道路只看旁邊
+    const reach = here && (here.edge.cls <= 1 || here.edge.cls === 7) ? 700 : 260;
+    const q = city.nearest(x, z, null, reach, (e) => !!e.gate && !pass.has(e));
+    return q ? { ...q.edge.gate!, s: q.edge.gate!.s + q.s } : null;
   }
 
   /** 鏡頭與車子之間：對真正的碰撞體做射線（建築、橋、車庫），不含會動的車 */

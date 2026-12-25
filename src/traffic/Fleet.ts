@@ -9,12 +9,16 @@ export interface Drawn {
   braking: boolean;
   stunned: number;
   signal: -1 | 0 | 1;
+  /** 雙黃燈：被撞停在路上 */
+  hazard?: boolean;
 }
 export interface Pose {
   x: number;
   y: number;
   z: number;
   yaw: number;
+  /** 被撞開時的完整姿態；平常只有 yaw */
+  q?: { x: number; y: number; z: number; w: number };
 }
 
 /** 車流的畫面：每個車款兩個 InstancedMesh（車身色、固定色），加上共用的車燈。國道與市區共用。 */
@@ -82,13 +86,11 @@ export class Fleet {
       const p = pose(v);
       const k = counts[v.model]++;
       pos.set(p.x, p.y, p.z);
-      this.q.setFromAxisAngle(this.up, p.yaw);
+      if (p.q) this.q.set(p.q.x, p.q.y, p.q.z, p.q.w);
+      else this.q.setFromAxisAngle(this.up, p.yaw);
       this.m.compose(pos, this.q, scale);
       paint.setMatrixAt(k, this.m);
       paint.setColorAt(k, v.color);
-      // 車頭朝 +Z，右方是 -X
-      const fx = Math.sin(p.yaw);
-      const fz = Math.cos(p.yaw);
       // 夜間遠處的車燈放大才看得到；近處維持實際大小，貼在車身上
       const grow = night && eye ? 1 + clamp((Math.hypot(p.x - eye.x, p.z - eye.z) - 60) / 200, 0, 1) * 0.8 : 1;
       /** 在燈座上放一個燈：side 是哪一側；outer 只亮外側三分之一（方向燈，再凸出 1 cm） */
@@ -96,7 +98,8 @@ export class Fleet {
         if (lamps >= this.lamps.instanceMatrix.count) return;
         const x = side * (outer ? l.x + l.w / 3 : l.x);
         const z = l.z + (outer ? Math.sign(l.z) * 0.01 : 0);
-        pos.set(p.x + fx * z + fz * x, p.y + l.y, p.z + fz * z - fx * x);
+        pos.set(x, l.y, z).applyQuaternion(this.q);
+        pos.set(pos.x + p.x, pos.y + p.y, pos.z + p.z);
         this.m.compose(pos, this.q, size.set((outer ? l.w / 3 : l.w) * grow, l.h * grow, l.d));
         this.lamps.setMatrixAt(lamps, this.m);
         this.lamps.setColorAt(lamps++, c);
@@ -106,10 +109,10 @@ export class Fleet {
         lamp(mounts.tail, side, tail);
         if (night) lamp(mounts.head, side, white);
       }
-      if (v.signal && blink) {
-        // 方向燈：前後各一，右轉是 -X 側
-        lamp(mounts.tail, -v.signal, amber, true);
-        lamp(mounts.head, -v.signal, amber, true);
+      // 方向燈：前後各一，右轉是 -X 側（車頭朝 +Z）
+      if (blink) for (const side of v.hazard ? [-1, 1] : v.signal ? [-v.signal] : []) {
+        lamp(mounts.tail, side, amber, true);
+        lamp(mounts.head, side, amber, true);
       }
     }
     for (const k of MODEL_LIST) {

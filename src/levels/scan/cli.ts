@@ -24,10 +24,13 @@ function localFetch(): void {
 }
 
 /** 城市：part 是 'k/n'（分成 n 份平行跑，每份只掃一部分的格子與路線）；still 是靜態檢查，--drive-only 時不做 */
-async function scanTown(def: LevelDefinition, drive: boolean, part: string | null, still: boolean): Promise<ScanReport> {
+async function scanTown(def: LevelDefinition, drive: boolean, part: string | null, still: boolean, spots: string | null): Promise<ScanReport> {
   const w = def.city!;
   const [k, n] = part ? part.split('/').map(Number) : [1, 1];
-  const all = allTiles(w.city);
+  // --spots 'x,z;x,z'：只掃這些位置所在的格子，修路網時快速確認用
+  const { bounds, tile } = w.city.info;
+  const only = spots?.split(';').map((v) => v.split(',').map(Number));
+  const all = allTiles(w.city).filter(({ i, j }) => !only || only.some(([x, z]) => Math.floor((x - bounds[0]) / tile) === i && Math.floor((z - bounds[1]) / tile) === j));
   const load = async (i: number, j: number) => {
     const f = path.join('public/levels', w.city.info.id, 't', `${i}_${j}.json`);
     return fs.existsSync(f) ? (JSON.parse(fs.readFileSync(f, 'utf8')) as CityTileData) : null;
@@ -47,9 +50,9 @@ async function scanTown(def: LevelDefinition, drive: boolean, part: string | nul
   return { ...result, city: true, path: def.points.map(([x, y, z], i) => [x, z, y, i] as [number, number, number, number]), date: new Date().toLocaleString('zh-TW', { hour12: false }), drives, diff: null };
 }
 
-async function scanEntry(entry: LevelEntry, drive: boolean, part: string | null = null, still = true): Promise<ScanReport> {
+async function scanEntry(entry: LevelEntry, drive: boolean, part: string | null = null, still = true, spots: string | null = null): Promise<ScanReport> {
   const def = await loadLevel(entry);
-  if (def.city) return scanTown(def, drive, part, still);
+  if (def.city) return scanTown(def, drive, part, still, spots);
   const level = new Level(def);
   const result = scanLevel(def, { road: level.road, terrain: level.terrain, edges: level.edges, corridor: level.corridor });
   const drives: DriveRun[] = [];
@@ -115,7 +118,7 @@ export async function main(argv: string[]): Promise<number> {
   for (const e of entries) {
     console.log(`\n${e.name}`);
     const part = arg('part') || null;
-    let report = await scanEntry(e, drive, part, arg('drive-only') === null);
+    let report = await scanEntry(e, drive, part, arg('drive-only') === null, arg('spots'));
     if (arg('fix') !== null && !report.city) {
       for (let round = 1; round <= 3; round++) {
         const n = applyFixes(report.level, report.issues);

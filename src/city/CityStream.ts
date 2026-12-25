@@ -2,11 +2,12 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import type { Quality } from '../core/quality';
 import { railHeights } from './rails';
-import { BARRIER_GROUP, CAR_GROUP, groups, ROAD_GROUP } from '../levels/RoadCollision';
+import { BARRIER_GROUP, groups, ROAD_GROUP, SOLID } from '../levels/RoadCollision';
 import { MODEL_LIST, type ModelId } from '../traffic/models';
 import { signal, type City, type CityTileData } from './CityData';
 import type { CityReply, CityRequest } from './cityWorker';
 import { BOX, Skyline } from './boxes';
+import { Breakables, propKey, type BreakKind, type PropTag } from './Breakables';
 import { boxAt, CityKit, mergeParts, patch, SIGNAL_LAMPS } from './kit';
 import type { CityFar } from './load';
 import { buildTile, CHUNK, LAND, owned, type Chunk, type Mesh, type SpotKind, type Spots, type TileMeshes } from './tile';
@@ -41,6 +42,8 @@ export class CityStream {
   readonly kit: CityKit;
   private readonly bodies = new Map<string, RAPIER.Collider[]>();
   private physics: { world: RAPIER.World; barriers: Set<number> } | null = null;
+  /** 撞得斷的電線桿、樹、號誌、停著的車；接上物理之後才有 */
+  props: Breakables | null = null;
   private worker: Worker | null = null;
   private ready = false;
   private inflight = 0;
@@ -49,17 +52,14 @@ export class CityStream {
   private readonly nx: number;
   private readonly nz: number;
   private readonly near: number;
-  private readonly skyline: Skyline;
-  private readonly coarse: { mesh: THREE.Mesh; stamp: string };
+  private skyline!: Skyline;
+  private coarse!: { mesh: THREE.Mesh; stamp: string };
   private time = 0;
   private tick = 0;
 
   constructor(
     private readonly city: City,
     private readonly q: Quality,
-    base: string,
-    home: [number, number],
-    far: CityFar,
     /** 起點附近幾格先下載好，開始時不必等 worker */
     private readonly seed: Map<string, CityTileData>,
   ) {
@@ -68,13 +68,22 @@ export class CityStream {
     this.nz = (bounds[3] - bounds[1]) / tile;
     this.near = q.streetRange;
     this.kit = new CityKit(q);
+  }
+
+  /** 遠景、鐵路、天際線，分步建；做完才能 update */
+  *build(base: string, home: [number, number], far: CityFar): Generator<void> {
+    const { city } = this;
+    yield;
     this.coarse = { mesh: new THREE.Mesh(this.overview(far.cover), this.kit.ground), stamp: '-' };
     this.coarse.mesh.receiveShadow = false;
     this.coarse.mesh.userData.timer = '遠山';
     this.coarse.mesh.position.y = -0.8;
+    yield;
     const land = new THREE.Mesh(this.land(far.far), this.kit.ground);
     land.userData.timer = '遠山';
+    yield;
     this.root.add(this.coarse.mesh, land, this.railway(far.rails));
+    yield;
     this.skyline = new Skyline(far.skyline, patch(this.kit.plain(), BOX), (x, z) => city.terrain(x, z));
     this.root.add(this.skyline.root);
     this.start(base, home);
@@ -100,6 +109,9 @@ export class CityStream {
 
   attach(world: RAPIER.World): Set<number> {
     this.physics = { world, barriers: this.physics?.barriers ?? new Set() };
+    this.props?.dispose();
+    this.props = new Breakables(world, (x, z) => this.nearby(x, z), (x, z) => this.cut(x, z));
+    this.root.add(this.props.root);
     return this.physics.barriers;
   }
 
@@ -150,6 +162,8 @@ export class CityStream {
     this.worker?.terminate();
     this.worker = null;
     if (this.physics) for (const key of [...this.bodies.keys()]) this.drop(key);
+    this.props?.dispose();
+    this.props = null;
     for (const t of this.tiles.values()) this.unload(t, true);
     this.tiles.clear();
     this.root.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
@@ -306,15 +320,15 @@ export class CityStream {
     add(m.rails, kit.detail, true, '道路');
     add(m.glow, kit.lampGlow, false, '道路');
     add(m.walls, kit.walls, true, '建築');
-    const far = this.spots(this.thin(m.spots.tree), kit.geo.far, kit.plants);
+    const far = this.spots(this.thin(m.spots.tree), kit.geo.far, kit.plants, undefined, 'far');
     if (far) g.add(far);
     for (const k of ['bamboo', 'palm'] as const) {
-      const o = this.spots(this.thin(m.spots[k]), kit.geo[k], kit.plants);
+      const o = this.spots(this.thin(m.spots[k]), kit.geo[k], kit.plants, undefined, k);
       if (o) g.add(o);
     }
     const s = m.spots.signal;
     if (s?.length) {
-      g.add(this.spots(s, kit.geo.signal, kit.props)!);
+      g.add(this.spots(s, kit.geo.signal, kit.props, undefined, 'signal')!);
       const bulbs = new THREE.InstancedMesh(kit.geo.bulb, kit.bulbs, s.length / 5);
       bulbs.setColorAt(0, new THREE.Color());
       g.add(bulbs);
@@ -349,9 +363,9 @@ export class CityStream {
       g.add(new THREE.LineSegments(w, kit.wires));
     }
     const put = (k: SpotKind, geo: THREE.BufferGeometry, mat: THREE.Material, colors?: number[]) => {
-      this.street(g, m.spots[k], geo, mat, colors);
+      this.street(g, m.spots[k], geo, mat, colors, k as BreakKind);
     };
-    for (const k of ['tree', 'palm', 'bamboo'] as const) this.street(g, this.thin(m.spots[k]), kit.geo[k], kit.plants);
+    for (const k of ['tree', 'palm', 'bamboo'] as const) this.street(g, this.thin(m.spots[k]), kit.geo[k], kit.plants, undefined, k);
     put('pole', kit.geo.pole, kit.props);
     put('lamp', kit.geo.lamp, kit.props);
     put('lamp', kit.geo.lampHead, kit.lampGlow);
@@ -369,8 +383,8 @@ export class CityStream {
         for (let i = 0; i < cars.length; i += 5) if (cars[i + 4] % CARS.length === k) mine.push(...cars.subarray(i, i + 5));
         const list = new Float32Array(mine);
         const model = kit.cars[id]!;
-        this.street(g, list, model.paint, kit.props, id === 'taxi' ? [0xf2c21c] : PAINT);
-        this.street(g, list, model.trim, kit.props, [0xffffff]);
+        this.street(g, list, model.paint, kit.props, id === 'taxi' ? [0xf2c21c] : PAINT, 'car', id);
+        this.street(g, list, model.trim, kit.props, [0xffffff], 'car', id);
       });
     g.updateMatrixWorld(true);
     t.detail = g;
@@ -393,9 +407,9 @@ export class CityStream {
     return [...cells.values()].map((v) => new Float32Array(v));
   }
 
-  private street(g: THREE.Group, s: Spots | undefined, geo: THREE.BufferGeometry, mat: THREE.Material, colors?: number[]): void {
+  private street(g: THREE.Group, s: Spots | undefined, geo: THREE.BufferGeometry, mat: THREE.Material, colors?: number[], kind?: BreakKind, model?: ModelId): void {
     for (const part of this.split(s)) {
-      const o = this.spots(part, geo, mat, colors)!;
+      const o = this.spots(part, geo, mat, colors, kind, model)!;
       o.userData.near = true;
       g.add(o);
     }
@@ -411,7 +425,7 @@ export class CityStream {
   }
 
   /** 每 5 個數一個實例；有 colors 時第 5 個數是顏色編號，否則是大小 */
-  private spots(s: Spots | undefined, geo: THREE.BufferGeometry, mat: THREE.Material, colors?: number[]): THREE.InstancedMesh | null {
+  private spots(s: Spots | undefined, geo: THREE.BufferGeometry, mat: THREE.Material, colors?: number[], kind?: BreakKind, model?: ModelId): THREE.InstancedMesh | null {
     if (!s?.length) return null;
     geo.userData.shared = true;
     const n = s.length / 5;
@@ -420,7 +434,7 @@ export class CityStream {
     const c = new THREE.Color();
     for (let i = 0; i < n; i++) {
       const [x, y, z, yaw, v] = s.subarray(i * 5, i * 5 + 5);
-      const k = colors ? 1 : v;
+      const k = kind && this.props?.broken.has(propKey(kind, x, z)) ? 0 : colors ? 1 : v;
       m.makeRotationY(yaw).scale(new THREE.Vector3(k, k, k)).setPosition(x, y, z);
       o.setMatrixAt(i, m);
       if (colors) o.setColorAt(i, c.set(colors[Math.floor(v) % colors.length]));
@@ -429,14 +443,48 @@ export class CityStream {
     o.receiveShadow = true;
     o.computeBoundingSphere();
     o.userData.timer = '街景';
+    if (kind) {
+      o.userData.prop = { kind, at: s, model } satisfies PropTag;
+      o.userData.flat = mat === this.kit.pool;
+    }
     return o;
+  }
+
+  /** 車子附近、撞得斷的那些實例網格 */
+  private *nearby(x: number, z: number): Generator<THREE.InstancedMesh> {
+    for (const t of this.tiles.values()) {
+      if (!t.base || this.distance(t, x, z) > 30) continue;
+      for (const g of [t.base, t.detail])
+        for (const o of g?.children ?? []) {
+          const ball = o.userData.prop && (o as THREE.InstancedMesh).boundingSphere;
+          if (ball && Math.hypot(ball.center.x - x, ball.center.z - z) < ball.radius + 25) yield o as THREE.InstancedMesh;
+        }
+    }
+  }
+
+  /** 電線桿倒了：接在桿頂的電線（每段四個頂點）收成一點，就看不到了 */
+  private cut(x: number, z: number): void {
+    for (const t of this.tiles.values()) {
+      if (!t.detail || this.distance(t, x, z) > 60) continue;
+      for (const o of t.detail.children) {
+        if (!(o instanceof THREE.LineSegments)) continue;
+        const a = o.geometry.getAttribute('position') as THREE.BufferAttribute;
+        const p = a.array as Float32Array;
+        const near = (i: number) => Math.hypot(p[i] - x, p[i + 2] - z) < 1.3;
+        for (let i = 0; i < p.length; i += 12) if (near(i) || near(i + 9)) {
+          p.fill(0, i, i + 12);
+          a.needsUpdate = true;
+        }
+      }
+    }
   }
 
   /** 號誌燈號：狀態改變才重寫 */
   private lights(s: NonNullable<Tile['signals']>): void {
     const n = s.data.length / 5;
     const states = Array.from({ length: n }, (_, i) => signal(s.data[i * 5], s.data[i * 5 + 2], -Math.sin(s.data[i * 5 + 3]), -Math.cos(s.data[i * 5 + 3]), this.time));
-    const key = states.map((v) => v[0]).join('');
+    const gone = states.map((_, i) => !!this.props?.broken.has(propKey('signal', s.data[i * 5], s.data[i * 5 + 2])));
+    const key = states.map((v, i) => (gone[i] ? '-' : v[0])).join('');
     if (key === s.state) return;
     s.state = key;
     const m = new THREE.Matrix4();
@@ -445,7 +493,8 @@ export class CityStream {
       const [x, y, z, yaw] = s.data.subarray(i * 5, i * 5 + 4);
       const [lx, ly, lz] = SIGNAL_LAMPS[v];
       m.makeRotationY(yaw);
-      m.scale(new THREE.Vector3(1, 1, 0.35));
+      if (gone[i]) m.makeScale(0, 0, 0);
+      else m.scale(new THREE.Vector3(1, 1, 0.35));
       m.setPosition(x + lx * Math.cos(yaw) + lz * Math.sin(yaw), y + ly, z - lx * Math.sin(yaw) + lz * Math.cos(yaw));
       s.bulbs.setMatrixAt(i, m);
       s.bulbs.setColorAt(i, c.set(v === 'red' ? 0xff2414 : v === 'yellow' ? 0xffb010 : 0x18f070).multiplyScalar(2.2));
@@ -568,7 +617,7 @@ export class CityStream {
           if (c.key !== key) continue;
           const wall = c.kind === 'wall';
           const col = p.world.createCollider(
-            RAPIER.ColliderDesc.trimesh(c.verts, c.idx).setFriction(wall ? 0.15 : 0.6).setCollisionGroups(groups(wall ? BARRIER_GROUP : ROAD_GROUP, CAR_GROUP)),
+            RAPIER.ColliderDesc.trimesh(c.verts, c.idx).setFriction(wall ? 0.15 : 0.6).setCollisionGroups(groups(wall ? BARRIER_GROUP : ROAD_GROUP, SOLID)),
           );
           if (wall) p.barriers.add(col.handle);
           made.push(col);

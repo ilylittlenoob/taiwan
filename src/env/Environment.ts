@@ -78,7 +78,7 @@ export class Environment {
     private readonly scene: THREE.Scene,
     private readonly renderer: THREE.WebGLRenderer,
     /** 關卡原本的設定 */
-    readonly base: EnvironmentPreset,
+    public base: EnvironmentPreset,
     quality: Quality,
   ) {
     const preset = (this.preset = { ...base });
@@ -101,6 +101,12 @@ export class Environment {
     this.tint = [yellow, bloom, quality.aerial ? (preset.cloudSea ? 2.4 : 1.6) : 0];
     ATMO[19] = quality.fogWall ? quality.viewDistance : 0;
     this.applyLight();
+  }
+
+  /** 開到另一張地圖：天空、太陽、雲繼續，霧與色調由 SkyControl 慢慢變過去 */
+  rebase(base: EnvironmentPreset): void {
+    this.base = { ...base, hour: this.base.hour, timeScale: this.base.timeScale };
+    this.preset.valleyFog = base.valleyFog;
   }
 
   update(dt: number, f: FrameInfo): void {

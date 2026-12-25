@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { approach, rng, smoothstep } from '../core/math';
 import type { Quality } from '../core/quality';
 import { weathered } from '../env/atmosphere';
-import { BARRIER_GROUP, CAR_GROUP, groups, ROAD_GROUP } from '../levels/RoadCollision';
+import { BARRIER_GROUP, groups, ROAD_GROUP, SOLID } from '../levels/RoadCollision';
 import { HOUSE, type HomePlan, type HomeStyle } from './home';
 import { boxAt, mergeParts, rod } from './kit';
 
@@ -112,7 +112,7 @@ export class HomeModel {
       const p = new THREE.Vector3(x, y, z).applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw).add(this.root.position);
       const c = world.createCollider(
         RAPIER.ColliderDesc.cuboid(w / 2, h / 2, d / 2).setTranslation(p.x, p.y, p.z).setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) })
-          .setFriction(ground ? 0.6 : 0.15).setCollisionGroups(groups(ground ? ROAD_GROUP : BARRIER_GROUP, CAR_GROUP)),
+          .setFriction(ground ? 0.6 : 0.15).setCollisionGroups(groups(ground ? ROAD_GROUP : BARRIER_GROUP, SOLID)),
       );
       if (!ground) barriers.add(c.handle);
       this.made.push(c);

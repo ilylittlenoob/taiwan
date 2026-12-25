@@ -11,7 +11,7 @@ import { Headlights } from '../env/Headlights';
 import { neutralInput } from '../input/bindings';
 import { InputManager } from '../input/InputManager';
 import { CityLevel } from '../city/CityLevel';
-import { Level, LEVELS, loadLevel, type LevelEntry } from '../levels/Level';
+import { Level, levelParts, LEVELS, loadLevel, type LevelEntry } from '../levels/Level';
 import type { Place } from '../city/search';
 import { Finder, HOME_RANGE, scout, type Here } from '../nav/Finder';
 import { lastExit, MOUNTAIN, planJourney, routeLength, TOWN, type Final, type Hop, type Plan, type Spot } from '../nav/journey';
@@ -53,6 +53,7 @@ import { FreeCamera } from '../vehicle/FreeCamera';
 import { ChaseCamera } from '../vehicle/ChaseCamera';
 import { Turntable } from '../vehicle/Turntable';
 import { VehicleSim } from '../vehicle/VehicleSim';
+import { Ahead } from './Ahead';
 import { FpsProbe } from './autoQuality';
 import { cheapen } from './cheapen';
 import { STEP, startLoop } from './Loop';
@@ -151,6 +152,9 @@ export class Game {
   /** 國道的下一段：開到換段點前先在背景建好（浮動原點） */
   private nextLeg: { id: string; level: Level | null; delta: [number, number]; failed?: boolean; transfer?: boolean; at?: [number, number]; tick: number; warm: boolean; upload?: Object3D[] } | null = null;
   /** 有檢查點的關卡：分段計時 */
+  /** 快到交流道時在背景準備的下一張地圖 */
+  private ahead: Ahead | null = null;
+  private gateScan = 0;
   private timer: RouteTimer | null = null;
   /** 國道：通行費、罰單、行程統計 */
   private trip: MotorwayTrip | null = null;
@@ -390,6 +394,7 @@ export class Game {
     if (this.nextLeg?.level) this.scene.remove(this.nextLeg.level.root);
     this.nextLeg?.level?.clear();
     this.nextLeg = null;
+    this.dropAhead();
     s.env.dispose();
     s.lamps.root.removeFromParent();
     s.lamps.dispose();
@@ -579,7 +584,7 @@ export class Game {
     this.smoke?.dispose();
     this.smoke = new Smoke(this.quality.particles);
     this.scene.add(this.smoke.mesh);
-    this.session!.env.sun.movers = () => [this.visual.root, this.traffic?.root];
+    this.session!.env.sun.movers = () => [this.visual.root, this.traffic?.root, this.session?.level instanceof CityLevel ? this.session.level.props?.root : undefined];
   }
 
   /** force：顯示卡重設後，烘焙出來的貼圖都不見了，整個場景要重建 */
@@ -591,6 +596,7 @@ export class Game {
     const s = this.session;
     if (!s) return;
     const hour = s.env.hour;
+    this.dropAhead(); // 用舊的畫質建的
     s.env.dispose();
     s.env = new Environment(this.scene, this.renderer.gl, { ...s.mode.env, hour }, next);
     s.lamps.root.removeFromParent();
@@ -752,14 +758,21 @@ export class Game {
 
     let impact = 0;
     let wall = -1;
-    s.events.drainContactForceEvents((e) => {
-      const other = [e.collider1(), e.collider2()].find((h) => this.traffic?.handles.has(h));
-      if (other !== undefined) this.traffic!.hit(other);
-      const hit = [e.collider1(), e.collider2()].find((h) => s.barriers.has(h) || this.traffic?.handles.has(h));
-      if (hit === undefined || e.totalForceMagnitude() <= impact) return;
-      impact = e.totalForceMagnitude();
+    const mine = car.body.collider(0).handle;
+    const props = level instanceof CityLevel ? level.props : null;
+    const hits: { pair: number[]; force: number }[] = [];
+    s.events.drainContactForceEvents((e) => hits.push({ pair: [e.collider1(), e.collider2()], force: e.totalForceMagnitude() }));
+    for (const { pair, force } of hits) {
+      // 被撞到的車從這一刻起交給物理引擎；撞飛的車再撞到別台也一樣
+      for (const h of pair) if (this.traffic?.handles.has(h)) this.traffic.hit(h);
+      if (!pair.includes(mine)) continue;
+      for (const h of pair) if (props?.handles.has(h)) props.hit(h, car);
+      const hit = pair.find((h) => s.barriers.has(h) || this.traffic?.handles.has(h) || props?.handles.has(h));
+      if (hit === undefined || force <= impact) continue;
+      impact = force;
       wall = hit;
-    });
+    }
+    props?.step(car);
     this.lastImpact = impact > 0;
     this.hitCooldown -= dt;
     const touch = wall >= 0 ? this.sense.contact(car, s.world.getCollider(wall)) : null;
@@ -790,6 +803,7 @@ export class Game {
     this.motorway(dt, car, q.offset);
     if (this.session !== s) return;
     this.connect(level.road.at(this.roadIndex).s);
+    if (s.level !== level) return;
     const event = this.timer?.update(dt, road.at(q.index).s);
     if (event?.type === 'split')
       this.hud.toast(`${event.name}　${clock(event.time)}${event.best === null ? '' : `（最佳 ${clock(event.best)}，${event.time < event.best ? '刷新' : `慢 ${(event.time - event.best).toFixed(1)} 秒`}）`}　已存檔`);
@@ -821,7 +835,7 @@ export class Game {
       this.departed = false;
     }
     const { x, y, z } = car.position;
-    if (this.traffic instanceof CityTraffic) this.traffic.step(dt, this.session!.env.hour, level.clock, { x, y, z, v: Math.abs(car.speed) });
+    if (this.traffic instanceof CityTraffic) this.traffic.step(dt, this.session!.env.hour, level.clock, { x, y, z, v: Math.abs(car.speed) }, car);
     const f = new Vector3(0, 0, 1).applyQuaternion(car.rotation);
     if (!this.finished && level.guiding && level.goal && Array.isArray(level.goal.to) && this.roadIndex >= level.road.samples.length - 12) {
       this.finished = true;
@@ -829,19 +843,172 @@ export class Game {
       this.journey = null;
       this.hud.toast(`抵達${level.goal.name}`);
     }
-    if (!this.leaving && Math.abs(car.speed) > 8) {
-      const gate = level.gateAt(x, y, z, Math.atan2(f.x, f.z));
-      if (gate) {
-        this.leaving = true;
-        this.hud.toast(`${gate.name}　上國道`);
-        const from = this.session;
-        const speed = Math.min(28, Math.abs(car.speed));
-        void this.startHighway(gate.route, this.modeNow(HIGHWAY_MODES), null, { s: gate.s + 60, keep: false }).then(() => { if (this.session !== from) this.rolling = speed; }).finally(() => setTimeout(() => (this.leaving = false), this.session === from ? 20000 : 0)); // 沒換成就過一會兒再試
-      }
-    }
+    this.gateway(level, car, Math.atan2(f.x, f.z));
+    if (this.session!.level !== level) return;
     const lost = car.uprightness < 0.3 || (y < level.world.city.ground(x, z).y - 5 && level.shoulder(x, y, z) > 1);
     this.stuckTime = lost ? this.stuckTime + dt : 0;
     if (this.stuckTime > 1.5) this.resetCar();
+  }
+
+  /** 城市接國道：快到交流道時先在背景準備國道，開上主線就直接接過去 */
+  private gateway(level: CityLevel, car: VehicleSim, yaw: number): void {
+    const { x, y, z } = car.position;
+    this.ahead?.step();
+    this.gateScan -= STEP;
+    const gate = level.gateAt(x, y, z, yaw);
+    if (this.gateScan <= 0) {
+      this.gateScan = 0.7;
+      const near = gate ?? level.gateNear(x, y, z, this.roadIndex);
+      if (near) void this.prepareLeg(near.route, near.s).catch(console.error);
+    }
+    if (!gate || this.leaving || Math.abs(car.speed) < 8) return;
+    if (this.ahead?.ready && this.enterHighway(this.ahead, level, gate)) return;
+    // 還沒準備好：城市地圖上也有國道，先繼續開；快到地圖邊緣還沒好才用載入畫面
+    const { bounds } = level.world.city.info;
+    const edge = Math.min(x - bounds[0], bounds[2] - x, z - bounds[1], bounds[3] - z);
+    if (edge > 160 && !this.ahead?.failed) return;
+    this.leaving = true;
+    this.hud.toast(`${gate.name}　上國道`);
+    const from = this.session;
+    const speed = Math.min(28, Math.abs(car.speed));
+    void this.startHighway(gate.route, this.modeNow(HIGHWAY_MODES), null, { s: gate.s + 60, keep: false }).then(() => { if (this.session !== from) this.rolling = speed; }).finally(() => setTimeout(() => (this.leaving = false), this.session === from ? 20000 : 0)); // 沒換成就過一會兒再試
+  }
+
+  private host() {
+    return {
+      quality: this.quality, gl: this.renderer.gl, traffic: this.hwOptions.traffic,
+      prime: (l: Level) => this.prime(l), upload: (list: Object3D[], l: Level) => this.upload(list, l),
+    };
+  }
+
+  private dropAhead(): void {
+    this.ahead?.dispose();
+    this.ahead = null;
+  }
+
+  /** 在背景準備國道 route 里程 s 所在的那一段 */
+  private async prepareLeg(route: string, s: number): Promise<void> {
+    const from = this.session;
+    const { leg } = await legAt(route, s);
+    if (this.session !== from || !(from?.level instanceof CityLevel)) return;
+    const landing = (level: Level) => {
+      const { road, def } = level;
+      const i = road.nearestS(s - def.motorway!.leg.from);
+      const [x, y, z] = road.point(i, road.w.spawn);
+      return { x, y, z, yaw: Math.atan2(road.at(i).fx, road.at(i).fz) };
+    };
+    const ready = this.ahead?.level?.def.motorway?.leg;
+    // 每一段前後重疊：已經準備好的那一段還夠用就不換，只把建好的範圍往前移
+    if (ready?.route === route && s > ready.from + 50 && s < ready.from + this.ahead!.level!.road.length - 1500) return this.ahead!.aim(landing(this.ahead!.level!));
+    const key = legId(route, leg);
+    if (this.ahead?.key === key) return;
+    this.dropAhead();
+    const entry: LevelEntry = { id: key, name: `國道：${ROUTES[route] ?? route}`, description: '', modes: HIGHWAY_MODES, route, load: () => loadLeg(route, leg) };
+    this.ahead = new Ahead(key, entry, this.modeNow(HIGHWAY_MODES), this.host(), landing);
+  }
+
+  /** 快要下國道：在背景準備那座城市 */
+  private prepareCity(id: CityId, route: string, s: number): void {
+    const key = `${id}:${route}`;
+    if (this.ahead?.key === key) return;
+    this.dropAhead();
+    const entry = LEVELS.find((l) => l.id === id)!;
+    this.ahead = new Ahead(key, entry, this.modeNow(entry.modes), this.host(), (level) => entrance((level as CityLevel).world.city, route, s));
+  }
+
+  /** 從城市開上國道：里程照實際位置，橫向位置、車速、車頭方向都不變 */
+  private enterHighway(a: Ahead, from: CityLevel, gate: { route: string; s: number; name: string; dir: number; y: number }): boolean {
+    const { road, def } = a.level!;
+    const m = def.motorway!;
+    const s = gate.s - m.leg.from;
+    if (s < 30 || s > road.length - 400) return false;
+    const { car } = this.session!;
+    const o = from.world.city.info.origin;
+    const [x, z] = [o.x + car.position.x - 250000 - m.leg.origin[0], 2650000 - o.y + car.position.z - m.leg.origin[1]];
+    const i = road.nearestS(s);
+    const near = road.nearest(x, z, i);
+    const p = Math.hypot(near.sample.x - x, near.sample.z - z) < 40 ? near.sample : road.at(i);
+    const lanes = road.w.lanes ?? [road.w.spawn];
+    const side = clamp((x - p.x) * p.rx + (z - p.z) * p.rz, lanes[0] - 0.4, lanes[lanes.length - 1] + 0.4);
+    // 沿路的位置用投影，不要對齊取樣點，車子才不會往前後跳
+    const along = clamp((x - p.x) * p.fx + (z - p.z) * p.fz, -1.5, 1.5);
+    const turn = Math.atan2(p.fx, p.fz) - gate.dir;
+    this.enter(a, { x: p.x + p.rx * side + p.fx * along, y: p.y + p.bank * side + car.position.y - gate.y, z: p.z + p.rz * side + p.fz * along }, turn);
+    this.trip = new MotorwayTrip();
+    if (this.journey && this.lastTrip) this.trip.restore(this.lastTrip);
+    this.roadIndex = road.nearest(car.position.x, car.position.z, i).index;
+    this.hud.toast(`${gate.name}　上${ROUTES[gate.route] ?? '國道'}`);
+    if (this.journey) this.follow();
+    return true;
+  }
+
+  /** 從國道開進城市地圖（還在國道主線上，之後由導航帶下匝道） */
+  private enterCity(a: Ahead, route: string, s: number): boolean {
+    const old = this.session!.level;
+    const m = old.def.motorway!;
+    const level = a.level as CityLevel;
+    const { city } = level.world;
+    const at = entrance(city, route, s);
+    if (!at) return false;
+    const { car } = this.session!;
+    const o = city.info.origin;
+    const [x, z] = [250000 + m.leg.origin[0] + car.position.x - o.x, o.y - 2650000 + m.leg.origin[1] + car.position.z];
+    const q = city.nearest(x, z, null, 40, (e) => e.gate?.route === route) ?? city.nearest(at.x, at.z, null, 40, (e) => e.gate?.route === route);
+    if (!q || !level.ready(q.x, q.z)) return false;
+    const p = old.road.at(this.roadIndex);
+    const side = clamp((x - q.x) * -q.dz + (z - q.z) * q.dx, -q.half + 1.5, q.half - 1.5);
+    const height = car.position.y - (p.y + p.bank * ((car.position.x - p.x) * p.rx + (car.position.z - p.z) * p.rz));
+    this.enter(a, { x: q.x - q.dz * side, y: q.y + clamp(height, 0, 0.6), z: q.z + q.dx * side }, Math.atan2(q.dx, q.dz) - Math.atan2(p.fx, p.fz));
+    this.trip = null;
+    this.roadIndex = 0;
+    return true;
+  }
+
+  /** 換到準備好的地圖：車子（引擎、輪胎、車速）、天空、鏡頭都延續，只有路和景物換掉 */
+  private enter(a: Ahead, to: { x: number; y: number; z: number }, turn: number): void {
+    const s = this.session!;
+    const { car } = s;
+    const [old, world, traffic] = [s.level, s.world, this.traffic];
+    this.ahead = null;
+    const [dx, dy, dz] = [to.x - car.position.x, to.y - car.position.y, to.z - car.position.z];
+    this.scan.reset();
+    this.scene.remove(old.root);
+    if (traffic) this.scene.remove(traffic.root);
+    if (this.nextLeg?.level) this.scene.remove(this.nextLeg.level.root);
+    this.nextLeg?.level?.clear();
+    this.nextLeg = null;
+    const level = a.level!;
+    Object.assign(s, { entry: a.entry, mode: a.mode, level, world: a.world!, barriers: a.barriers });
+    level.root.visible = true; // 預先上傳時隱藏
+    this.scene.add(level.root);
+    this.traffic = a.traffic;
+    if (this.traffic) this.scene.add(this.traffic.root);
+    level.prepare(to.x, to.z);
+    car.move(s.world, to, turn);
+    s.world.step(); // 建立射線查詢結構
+    car.sync();
+    const spin = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), turn);
+    this.prevPos.copy(car.position);
+    this.pos.add(new Vector3(dx, dy, dz));
+    this.prevRot.premultiply(spin);
+    this.chase.shift(dx, dy, dz);
+    this.smoke?.shift(dx, dy, dz);
+    s.env.rebase(a.mode.env);
+    this.map.setRoad(level.road);
+    this.navRoad = this.firstRoad = level.road;
+    this.audio.setStreams(level.streams);
+    this.timer = null;
+    this.target = null;
+    this.service = null;
+    this.finished = false;
+    this.stuckTime = this.roadWait = 0;
+    this.sense.reset(car);
+    // 舊地圖過幾幀再釋放，換圖那一幀才不會卡
+    setTimeout(() => {
+      traffic?.dispose();
+      old.clear();
+      world.free();
+    }, 600);
   }
 
   private departed = false;
@@ -1031,6 +1198,15 @@ export class Game {
     const leg = s.level.def.motorway?.leg;
     if (!t?.then || this.leaving || t.route !== (leg?.route ?? s.level.def.id)) return;
     const here = at + (leg?.from ?? 0);
+    if (leg && typeof t.then === 'object' && t.then.kind === 'off') {
+      // 下國道：先在背景準備城市。還沒好就多開一小段再換（離匝道還有 1.4 km）
+      const { city } = t.then;
+      if (here > t.s - 4500) this.prepareCity(city, t.route, t.s);
+      this.ahead?.step();
+      if (here < t.s) return;
+      if (this.ahead?.ready && this.enterCity(this.ahead, t.route, here)) return this.arrived(city, t.via ?? '');
+      if (here < t.s + 700 && !this.ahead?.failed) return;
+    }
     if (t.back ? here > t.s : here < t.s) return;
     this.leaving = true;
     void this.take(t.then, t.route, t.s, t.via ?? '').catch(console.error).finally(() => setTimeout(() => (this.leaving = false), this.session === s ? 20000 : 0));
@@ -1058,9 +1234,13 @@ export class Game {
       this.teleport(p.x, p.y, p.z, p.yaw);
       this.resetCar();
       this.rolling = speed;
-      if (!this.follow()) this.stopGuiding();
-      this.hud.toast(`${via}　下國道，進入${citySetup(hop.city).name}`);
+      this.arrived(hop.city, via);
     }
+  }
+
+  private arrived(city: CityId, via: string): void {
+    if (!this.follow()) this.stopGuiding();
+    this.hud.toast(`${via}　下國道，進入${citySetup(city).name}`);
   }
 
   private stopGuiding(): void {
@@ -1189,6 +1369,7 @@ export class Game {
     s.lamps.update(this.visual.headlights, env.mist, env.light.night);
     if (level instanceof CityLevel) level.setNight(env.light.night);
     this.traffic?.render(env.light.night > 0.4, this.chase.camera.position);
+    if (this.session?.level instanceof CityLevel) this.session.level.props?.render();
 
     if (running)
       this.chase.update(dt, this.pos, this.rot, car.velocity, car.speed, {
@@ -1312,8 +1493,14 @@ export class Game {
           // 分好幾個工作建，每個之間讓出主執行緒，不要卡住畫面
           const alive = () => this.nextLeg === next && this.session === s;
           const later = (f: () => void) => setTimeout(() => alive() && f(), 16);
-          later(() => {
-            const level = new Level(def);
+          const parts = levelParts(def);
+          const plan = () => {
+            const p = parts.next();
+            if (!p.done) {
+              later(plan);
+              return;
+            }
+            const level = new Level(def, p.value);
             const steps = level.steps(this.quality, this.renderer.gl);
             const step = () => {
               if (!steps.next().done) {
@@ -1329,7 +1516,8 @@ export class Game {
               next.level = level;
             };
             later(step);
-          });
+          };
+          later(plan);
         })
         .catch((err) => {
           console.error(err);
@@ -1340,14 +1528,17 @@ export class Game {
     // 每 8 步（約 15 Hz）預建換段點附近一點
     if (next?.level && next.at && !next.warm && ++next.tick % 8 === 0) {
       next.warm = next.level.warm(next.at[0], next.at[1]);
-      if (next.warm) next.upload = this.prime(next.level);
-    } else if (next?.upload?.length && ++next.tick % 4 === 0) this.upload(next.upload);
+      if (next.warm) {
+        const { list, compiled } = this.prime(next.level);
+        void compiled.then(() => (next.upload = list));
+      }
+    } else if (next?.upload?.length && next.level && ++next.tick % 4 === 0) this.upload(next.upload, next.level);
     if (next?.level && next.transfer && at >= end) this.transfer(next.level);
     else if (next?.level && !next.transfer && at >= leg.handoff) this.swapLeg(next.level, next.delta);
   }
 
   /** 換段前先編譯新一段的 shader、上傳貼圖，換段那一幀才不會卡 */
-  private prime(level: Level): Object3D[] {
+  private prime(level: Level): { list: Object3D[]; compiled: Promise<void> } {
     const gl = this.renderer.gl;
     const seen = new Set<unknown>();
     level.root.traverse((o) => {
@@ -1360,10 +1551,14 @@ export class Game {
         }
       }
     });
-    void gl.compileAsync(level.root, this.chase.camera, this.scene).catch(() => undefined);
+    // 要在離屏畫布的設定下編譯：直接畫到螢幕用的是另一種輸出，編好了也用不到
+    const prev = gl.getRenderTarget();
+    gl.setRenderTarget(this.uploader.target);
+    const compiled = gl.compileAsync(level.root, this.chase.camera, this.scene).then(() => undefined, () => undefined);
+    gl.setRenderTarget(prev);
     const list: Object3D[] = [];
     level.root.traverse((o) => (o as Mesh).geometry && list.push(o));
-    return list;
+    return { list, compiled };
   }
 
   private readonly uploader = { target: new WebGLRenderTarget(64, 64), camera: new PerspectiveCamera() };
@@ -1372,9 +1567,8 @@ export class Game {
    * 用真正的材質與燈光把一批網格畫到 64×64 的畫布：顯示卡驅動程式（ANGLE）要到第一次真的畫才轉換頂點資料，
    * 不先畫一次，換段那一幀會卡 0.3 秒。新的一段平常隱藏；畫的時候只有這一批在圖層 5，鏡頭只看圖層 5。
    */
-  private upload(list: Object3D[]): void {
+  private upload(list: Object3D[], next: Level): void {
     const { target, camera } = this.uploader;
-    const next = this.nextLeg!.level!;
     if (!next.root.parent) {
       this.scene.add(next.root);
       this.scene.traverse((o) => (o as Light).isLight && o.layers.enable(5));
@@ -1466,7 +1660,7 @@ export class Game {
     const base = m.leg.from;
     const local = road.at(this.roadIndex).s;
     const kmh = Math.abs(car.speed) * 3.6;
-    if (this.traffic instanceof Traffic) this.traffic.step(dt, s.env.hour, { s: local, offset, v: Math.abs(car.speed) });
+    if (this.traffic instanceof Traffic) this.traffic.step(dt, s.env.hour, { s: local, offset, v: Math.abs(car.speed) }, car);
     const events = this.trip.update(
       dt, base + local, kmh,
       m.gantries.map((g) => ({ s: g.s + base })),

@@ -27,6 +27,7 @@
 - `python3 tools/fetch-scenery.py` 下載國道兩側的建築與土地使用，`python3 tools/build-scenery.py` 產生 `public/levels/highway/scenery/`（4 km 一格，約 9 分鐘；輪廓資料漏掉的房子依門牌補上，規則和城市共用 `tools/infill_core.py`；`ONLY=格子,格子` 加上輸出資料夾可以只試幾格。景觀沒有碰撞體，掃描可用 `--no-drive`；重建後開發伺服器要重開）。檢視時可用 `/?level=highway&month=6` 指定水田的月份
 
 - `npm run scan-cars`：車輛模型穿模檢查（Node）：輪胎壓縮 3 cm（紅）／8 cm（黃）含前輪打滿、排氣管露出與噴火節點、內裝穿出車身、後照鏡貼合。改 `cars/` 的外型或 `buildCar.ts` 後要紅 0（`tests/carCheck.test.ts` 也會檢查）。AI 車款一起檢查（`src/traffic/modelCheck.ts`）：網格封口、面朝外（反了會看穿）、z-fighting、車尾牌照、車燈懸空
+- `npm run scan -- --level taipei --no-drive --spots 'x,z;x,z'`：城市只掃這些位置所在的格子（約半分鐘），修路網時快速確認；定案前仍要整座掃
 - 開發用車輛檢視：`/debug/cars.html?view=front|rear|side|top|nose|tail|inside|cabin|wheel&car=id,id`；`&traffic=1` 看 AI 車款（`&double=1` 兩面都畫，破圖因此消失就是面方向反了；`&lit=1` 亮燈）
 
 - `npm run scan -- --level <id|all|highway-n1s|highway-n1s-3> [--no-drive] [--fix]`：關卡品質掃描（`all` 只掃國道第一段；`highway-<路線>` 掃全部分段）（Node，不用瀏覽器）。第一層每 1 m 九個橫向點做靜態檢查，第二層用真正的車輛物理以 40、80 km/h 自動駕駛。報告在 `reports/scan-<關卡>-<日期>.html` 與 `.json`，會和上一次（`-latest.json`）比較新增與修好；新竹（`--level hsinchu`）沿著每條街檢查，再自動駕駛六條路線；`--part k/n` 只跑其中一份（可平行），`--drive-only` 只跑自動駕駛。`--fix` 把地形穿出與浮空、埋入的設施寫進 `public/levels/<id>/fixes.json` 再重掃。遊戲裡按 F4 跑同一份靜態檢查並在畫面上標出；報告的「在遊戲中開啟」連到 `/?level=<id>&at=<公尺>&scan=1`
@@ -60,6 +61,7 @@
 | 國道第二批：對向車道、高架橋墩、雙孔隧道、國3 北上（18 段）與南北環線、服務區（停車場、餐廳、加油站；加油、存檔、換車、快速移動）、AI 車流（小客車、休旅、貨車、聯結車、客運；方向燈換道、超車、下匝道、尖峰與湖口塞車）、油量與拖吊、守法模式安全分數、全島地圖、行程統計、換段不卡頓 | 完成，待試玩 |
 | 車輛外觀：各車依真實車款的燈組、格柵、進氣口、尾燈（`shape.graphics`）、輪拱外擴、後照鏡、依年代的內裝（`shape.interior`）；AI 車改成台灣常見車款（掀背、房車、計程車、跨界休旅、休旅）；穿模檢查 `npm run scan-cars` 紅 0 | 完成，待試玩 |
 | 「從家裡出發」：真實新竹縣市（竹東、竹科、新竹市、竹北）的街道、建築、招牌、電線、地標；家與車庫的開場；市區車流、機車、紅綠燈；導航與轉彎提示；從交流道接上國道 | 完成，待試玩（紅 0、黃 8：地下道引道與陡坡路口）。地形是內政部 20 m DTM（路堤、堤防、溪谷都是實測），樓高由 DSM 量出，遠方有天際線。改裝還沒做 |
+| 不跳載入畫面上下國道、城市道路豎曲線（不再起飛）、撞擊物理（車流彈開、機車與騎士飛出、電線桿與樹撞斷） | 完成，待試玩 |
 | 國道兩旁真實景觀：兩側 2 km 的土地使用（水田、魚塭、甘蔗、香蕉、果園、街區、工業區、次生林、河川）、200 m 內完整建築、2 km 內方塊建築與天際線、遠方夜燈、水田依月份變化 | 完成，待試玩。全線（419／419 格）的樓高都由 DSM 量出，量不到的小房子跟鄰屋；漏掉的房子已依門牌補上（多 28 萬棟） |
 | 開車逛城市：臺北＋新北、桃園、臺中、臺南、高雄（和新竹同一套：真實街道、建築、門牌搜尋、車流、紅綠燈、接國道），臺北的穿山隧道、101、中正紀念堂、高雄 85 大樓 | 完成，待試玩。沒有捷運高架列車、過港隧道 |
 | 全島導航：任何城市、國道、山路之間都能導航（新竹→台北、台北→台中、高雄→武嶺…），自動接國道、下交流道、換城市地圖；搜尋涵蓋六個城市；「快轉到交流道前」 | 完成，待試玩。國6、台14（霧峰→霧社）沒有地圖，直接接過去 |
@@ -86,6 +88,8 @@ src/
     Loop.ts            固定步長（120 Hz）物理 + 可變更新率畫面、FPS 上限
     quality.ts         全部畫質數值、自訂項目（只有內容與精細度，不含解析度）
     resolution.ts      渲染像素比、銳化強度、動態解析度
+    Ahead.ts           快到交流道時在背景準備下一張地圖（關卡、物理世界、車流），開到了直接換過去
+    pause.ts           分步工作：drain 一次做完、gently 讓出主執行緒慢慢做
     autoQuality.ts     detect-gpu 判斷起始畫質、開場 5 秒實測
     Renderer.ts        WebGLRenderer + 後製、車身即時反射
     effects.ts volumetrics.ts  自製後製效果
@@ -125,11 +129,12 @@ src/
   city/                城市關卡：路線只是導航用，街道另外由路網產生
     cities.json landmarks.ts  各城市的設定；citySetup、CITY_IDS
     CityData.ts        路網、地面高度、找路、轉彎提示、號誌時相（純計算）
-    settle.ts          只給 tools/bake-city.mjs 用：國道縱坡、上下層淨空、路口接平
+    settle.ts          只給 tools/bake-city.mjs 用：國道縱坡、上下層淨空、路口接平、豎曲線（坡度轉折磨圓）
     smooth.ts          只給 tools/bake-city.mjs 用：街道的轉折換成圓弧（cities.json 的 smooth: true，目前只有新竹）
     search.ts          地址與地點搜尋（純計算，全在本機比對）
     rails.ts           高架鐵路的軌面高度（純計算）
     tile.ts cityWorker.ts CityStream.ts  500 m 一格的街道與建築網格（worker 產生）、依距離載入
+    Breakables.ts      撞得斷的電線桿、路燈、號誌、樹、路邊停的車
     CityLevel.ts CityTraffic.ts navMap.ts cityScan.ts  關卡、市區車流、導航地圖、掃描
     home.ts HomeModel.ts  家的配置與外觀參數（HOME_STYLE）
     kit.ts landmarks.ts LandmarkModels.ts  共用材質與模型、地標
@@ -151,6 +156,7 @@ tests/
 - **新增或修改車輛（玩家的車與 AI 車）之後，必須執行 npm run scan-cars，紅色必須為 0。**
 - **隱私**：家的住址與座標只能放在 `config/home.local.json`（已在 .gitignore），不可提交，也不可出現在畫面、存檔、報告、測試或註解；畫面只顯示「家」。
 - **城市路網**：不要手改 `roads.json`；高低不對就改 `settle.ts` 再重跑 `bake-city.mjs`（六個城市都要重跑、重掃），只有一處解不開就加進 `cities.json` 的 `shift`、`drop`、`lift`、`merge`。改 `tile.ts` 後六個城市都要重掃。
+- **城市的坡度**：`settle.ts` 的 `CURVE` 依各等級常見車速限制路面往下彎的曲率（0.35 g），開快車才不會起飛；磨圓後高架疊得近的地方可能差幾十公分，用 `cities.json` 的 `lift` 逐點調。
 - **城市的路寬**：`build-city.py` 的 `HALF` 是各等級下限、`WIDE` 是上限，依兩旁房子的距離決定（同一條街一致），房子跟著新的路寬切；改這兩個表要從 `build-city.py` 重跑。`settle.ts` 先用較窄的 `LEAN`、`squeeze` 解高低關係（用寬的路解會多出幾十處錯層），定案後 `widths` 才放寬到不碰高度不同的別條路為止，沿線漸變（`Edge.w` 各頂點半寬，`half` 是最寬處）。量「離路邊多遠」一律用當地的寬度：`city.at().half`、`city.nearest().half`，不要用 `edge.half`。
 - **城市的護欄**：`tile.ts` 的 `railRuns` 決定哪些里程有護欄。橋與引道、同一條路的前後段用 `through(city, node)` 配對，兩段在節點的寬度與邊緣方向（`offsets`）相同，護欄才接得起來；過了橋頭沿引道延伸，斷開的一端逐漸降低。鐵路的高度在 `rails.ts`（從橋下穿過或抬到橋上）。
 - **補上的房子**（`tools/infill.py`）：每格 `t/*.json` 的 `n` 是來源輪廓的棟數，之後的都是補的，可以重跑。離路面至少 1 m（橋 3 m），用整理後的路寬，所以要在 `bake-city.mjs` 之後；路寬改大後要重跑。
@@ -190,6 +196,8 @@ tests/
 - **道路斷面**：一律讀 `road.w`（`lane`、`rail`、`edge`、`spawn`、`markings`），不要用全域的 `ROAD`（那只是山路的預設值）。國道用 `motorway(車道數)`：單一行車方向，中心線在鋪面中央，左側是中央分隔。
 - **國道的景觀**：土地代號 `Land`（`scenery/data.ts`）要和 `tools/build-scenery.py` 一致。植物依 `Scenery.at` 種在對的土地上（`Vegetation.ts` 的 `planted`）。地面圖案在 shader 裡以公尺計算，換材質時由 `material.userData.patch` 重新套用（`cheapen.ts`）。建築離路緣至少 7 m，沒有碰撞體。
 - **國道的橋與隧道**：高架段（`TerrainField.deck`）地形不墊高，橋墩由 `Bridges.ts` 依路廊高度擺；隧道（`TerrainField.tunnel`）山體保留在隧道上方，國道用 `tunnelBores` 雙孔。服務區是 `Lot`（kind 'service'），那一側的護欄改成 'open'，停車場地面用 `lotSurfaces`（畫面與碰撞同一份）。國道各段的修正檔在 `public/levels/highway-<路線>-<段>/fixes.json`。
+- **撞擊**：車流平常是運動學，`src/traffic/Crash.ts` 在快撞上時換成動態剛體，讓 Rapier 依質量（`MASS`）交換動量，兩邊都會彈開；撞開後由 `tumble` 換算回里程，後車會停下來，站得好好的就開回車道。機車連人帶車飛出去（`throwRider`）。會動的碎片用 `DEBRIS_GROUP`，靜態碰撞體的篩選一律用 `SOLID`。街上的東西由 `Breakables` 在車子靠近時才建碰撞體，撞斷後從實例網格拿掉並記在 `broken`；新增撞得斷的東西＝`CityStream.spots` 給 `kind`，再到 `BODY` 填尺寸與質量。武嶺與國道的樹在護欄外，碰不到。看 `tests/crash.test.ts`。
+- **換地圖不可跳載入畫面**：城市→國道（`Game.gateway`、`enterHighway`）、國道→城市（`enterCity`）都先由 `Ahead` 在背景準備，換過去時車子用 `VehicleSim.move` 搬到新的物理世界，天空與鏡頭延續（`Game.enter`）。還沒準備好就繼續開，快到地圖邊緣才退回載入畫面。背景要做的重工作一律寫成 generator 分步做，一步不可超過幾十毫秒。
 - **國道玩法**：`MotorwayTrip`（純計算、有測試）管通行費、罰單、守法模式扣分與存檔格式；油量用 `CarStatus.floor`（國道開油量系統時為 0）。車流在 `src/traffic/Traffic.ts`（車款外型在 `models.ts`：橫切面組成，分成 `paint` 車身色與 `trim` 固定顏色兩個網格，共用矩陣；車燈是獨立方塊，位置由 `lamps` 依車身表面算出）：IDM 跟車、沒有物理（運動學碰撞體），換段用 `rebase`、換路線用 `reset`；行為看 `tests/traffic.test.ts`。
 - **國道換段不可卡**：下一段用 `Level.steps` 分成好幾個工作建，`Level.warm` 每幾步預建換段點附近一段，最後用 `Game.upload` 分批以真材質畫到 64×64 的畫布（ANGLE 第一次真的畫才轉換頂點資料）。改這裡要在瀏覽器量換段那一幀（窗格要看得到）。
 - **國道的浮動原點**：`highway.ts` 把路線切成 24 km 一段（前後重疊 3 km），每段的座標原點在該段中心。開到換段點前 3 km 在背景建好下一段，到換段點時 `Game.swapLeg` 換掉關卡並用 `VehicleSim.shift`、`ChaseCamera.shift` 平移車子與鏡頭。跨段的資料（通行費、罰單）一律用路線里程 `leg.from + s`（`MotorwayTrip`）。

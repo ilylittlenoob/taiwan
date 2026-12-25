@@ -62,7 +62,7 @@ describe('AI 車模型', () => {
     const m = new THREE.Matrix4();
     lamps.getMatrixAt(0, m);
     const at = new THREE.Vector3().setFromMatrixPosition(m);
-    const t = v.body!.translation();
+    const t = v.crash.body.translation();
     const l = modelGeometry(v.model).lamps.tail;
     expect(Math.hypot(at.x - t.x, at.z - t.z)).toBeCloseTo(Math.hypot(l.x, l.z), 1);
     expect((at.z - t.z) * v.dir).toBeLessThan(0);

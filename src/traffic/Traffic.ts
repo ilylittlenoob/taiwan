@@ -1,16 +1,16 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import { clamp, rng } from '../core/math';
-import { BARRIER_GROUP, CAR_GROUP, groups } from '../levels/RoadCollision';
 import type { RoadPath } from '../levels/RoadPath';
 import { kmAt, type LevelDefinition } from '../levels/types';
-import { Fleet } from './Fleet';
+import { Crash, MASS, WRECK_FAR, type Mover } from './Crash';
+import { Fleet, type Pose } from './Fleet';
 import { MODELS, pickModel, type ModelId } from './models';
 
 /**
  * 國道車流：小客車、休旅車、貨車、聯結車、客運。跟車用 IDM（智慧駕駛模型），
  * 換車道先打方向燈；大型車只走外側兩線；交流道附近有車下匝道、從匝道併入。
- * 車子沒有物理，只是運動學的碰撞體，玩家撞上會讓那台車停下來。
+ * 平常照路線開；被撞到的車交給物理引擎（Crash.ts），兩邊都會彈開，還能開的會慢慢回到車道。
  */
 
 export type VehicleKind = 'car' | 'suv' | 'truck' | 'semi' | 'bus';
@@ -64,7 +64,12 @@ export interface Vehicle {
   stunned: number;
   braking: boolean;
   color: THREE.Color;
-  body: RAPIER.RigidBody | null;
+  crash: Crash;
+  /** 目前位置 */
+  at: Pose;
+  /** 撞開後滑出路面，後車不用等它 */
+  aside: boolean;
+  hazard: boolean;
   think: number;
 }
 
@@ -94,6 +99,8 @@ export class Traffic {
   /** 這些碰撞體被玩家撞到時，Game 呼叫 hit() */
   readonly handles = new Map<number, Vehicle>();
   private readonly r = rng(9090);
+  private movers: Mover[] = [];
+  private dt = 0;
   private next = 1;
   private time = 0;
   private road: RoadPath;
@@ -118,6 +125,8 @@ export class Traffic {
   rebase(road: RoadPath, def: LevelDefinition, ds: number): void {
     this.road = road;
     this.def = def;
+    // 撞開的車留在舊的座標，直接收掉
+    for (const v of [...this.vehicles]) if (v.crash.free) this.remove(v);
     for (const v of this.vehicles) {
       v.s += ds;
       v.exitAt += ds;
@@ -132,15 +141,21 @@ export class Traffic {
     this.def = def;
   }
 
-  /** 玩家撞到這台車 */
-  hit(handle: number): void {
+  /** 這台車被撞到了。回傳撞擊改變的速度（m/s） */
+  hit(handle: number): number {
     const v = this.handles.get(handle);
-    if (v) v.stunned = 6;
+    if (!v || v.crash.free) return 0;
+    v.hazard = true;
+    v.signal = 0;
+    return v.crash.hit();
   }
 
   /** player：玩家的里程、橫向位置與速度（同方向） */
-  step(dt: number, hour: number, player: { s: number; offset: number; v: number }): void {
+  step(dt: number, hour: number, player: { s: number; offset: number; v: number }, car: Mover | null = null): void {
     this.time += dt;
+    this.dt = dt;
+    this.movers = car ? [car] : [];
+    for (const v of [...this.vehicles]) if (v.crash.free) this.tumble(v, car);
     this.spawn(hour, player);
     const lanes = this.lanes;
     const LANE = lanes.length > 1 ? lanes[1] - lanes[0] : 3.75;
@@ -149,9 +164,10 @@ export class Traffic {
     const playerDir = player.offset > 0 ? 1 : -1;
     // 依方向與里程排序，找前車
     for (const dir of [1, -1] as const) {
-      const list = this.vehicles.filter((v) => v.dir === dir).sort((a, b) => dir * (a.s - b.s));
+      const list = this.vehicles.filter((v) => v.dir === dir && !v.aside).sort((a, b) => dir * (a.s - b.s));
       for (let k = 0; k < list.length; k++) {
         const me = list[k];
+        if (me.crash.free) continue;
         const spec = KINDS[me.kind];
         // 同車道（含換道中佔到的車道）最近的前車
         let gap = 400;
@@ -283,25 +299,17 @@ export class Traffic {
     const look = MODELS[model];
     const v: Vehicle = {
       id: this.next++, kind, model, dir, s, v: v0 * this.jam(s) * (merging ? 0.7 : 1), v0, lane, pos: merging ? lane + 0.75 : lane, target: lane,
-      signal: merging ? -1 : 0, signalTime: merging ? 1.5 : 0, exiting: false, exitAt: 0, stunned: 0, braking: false,
-      color: new THREE.Color(look.paint ?? paints[Math.floor(this.r() * paints.length)]), body: null, think: this.r() * 2,
+      signal: merging ? -1 : 0, signalTime: merging ? 1.5 : 0, exiting: false, exitAt: 0, stunned: 0, braking: false, aside: false, hazard: false, at: { x: 0, y: 0, z: 0, yaw: 0 },
+      color: new THREE.Color(look.paint ?? paints[Math.floor(this.r() * paints.length)]), crash: new Crash(this.world, { width: look.width, height: look.height, length: look.length, mass: MASS[look.kind] }), think: this.r() * 2,
     };
-    const body = this.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased());
-    const c = this.world.createCollider(
-      RAPIER.ColliderDesc.cuboid(look.width / 2, look.height / 2, look.length / 2).setTranslation(0, look.height / 2 + 0.25, 0).setCollisionGroups(groups(BARRIER_GROUP, CAR_GROUP)),
-      body,
-    );
-    v.body = body;
-    this.handles.set(c.handle, v);
+    this.handles.set(v.crash.handle, v);
     this.vehicles.push(v);
     this.place(v, true);
   }
 
   private remove(v: Vehicle): void {
-    if (v.body) {
-      for (let i = 0; i < v.body.numColliders(); i++) this.handles.delete(v.body.collider(i).handle);
-      this.world.removeRigidBody(v.body);
-    }
+    this.handles.delete(v.crash.handle);
+    this.world.removeRigidBody(v.crash.body);
     this.vehicles.splice(this.vehicles.indexOf(v), 1);
   }
 
@@ -314,7 +322,7 @@ export class Traffic {
   }
 
   /** 世界座標與朝向 */
-  private pose(v: Vehicle): { x: number; y: number; z: number; yaw: number } {
+  private pose(v: Pick<Vehicle, 's' | 'dir' | 'pos' | 'target' | 'signalTime'>): Pose {
     const road = this.road;
     const per = road.length / road.segments;
     const f = clamp(v.s / per, 0, road.segments - 1.001);
@@ -331,23 +339,43 @@ export class Traffic {
   }
 
   private place(v: Vehicle, teleport = false): void {
-    const p = this.pose(v);
-    const rot = { x: 0, y: Math.sin(p.yaw / 2), z: 0, w: Math.cos(p.yaw / 2) };
-    if (teleport) {
-      v.body!.setTranslation({ x: p.x, y: p.y, z: p.z }, false);
-      v.body!.setRotation(rot, false);
-    } else {
-      v.body!.setNextKinematicTranslation({ x: p.x, y: p.y, z: p.z });
-      v.body!.setNextKinematicRotation(rot);
-    }
+    v.at = v.crash.follow(this.pose(v), this.dt, this.movers, teleport);
   }
 
   private bodies(): void {
-    for (const v of this.vehicles) this.place(v);
+    for (const v of this.vehicles) if (!v.crash.free) this.place(v);
+  }
+
+  /** 被撞開的車：位置由物理決定，換算回里程與車道，後車才會停下來 */
+  private tumble(v: Vehicle, car: Mover | null): void {
+    const p = (v.at = v.crash.tumble(this.dt));
+    const { road, lanes } = this;
+    const q = road.at(Math.round(clamp(v.s / road.length, 0, 1) * road.segments));
+    const [dx, dz] = [p.x - q.x, p.z - q.z];
+    v.s = clamp(q.s + dx * q.fx + dz * q.fz, 21, road.length - 21);
+    const offset = dx * q.rx + dz * q.rz;
+    v.pos = v.target = (offset * v.dir - lanes[0]) / (lanes.length > 1 ? lanes[1] - lanes[0] : 3.75);
+    v.lane = clamp(Math.round(v.pos), 0, lanes.length - 1);
+    v.aside = Math.abs(offset) > road.w.edge || Math.abs(p.y - q.y) > 4;
+    const w = v.crash.velocity;
+    v.v = Math.max(0, (w.x * q.fx + w.z * q.fz) * v.dir);
+    if (Math.hypot(w.x, w.z) > 2) this.movers.push({ position: p, velocity: w });
+    const far = car ? Math.hypot(p.x - car.position.x, p.z - car.position.z) : 0;
+    // 國道的碰撞體範圍比較大，後面的車要看得到前方的事故
+    if (far > WRECK_FAR * 3 || (far > 120 && v.crash.since > 45) || v.crash.fallen(q.y) || !Number.isFinite(p.x)) return this.remove(v);
+    if (v.aside) return;
+    const lane = { ...v, pos: v.lane, target: v.lane };
+    const home = this.pose(lane);
+    if (!v.crash.recovers(p, home)) return;
+    v.crash.recover(p, home);
+    v.pos = v.target = v.lane;
+    v.v = 0;
+    v.exiting = v.hazard = false;
+    v.stunned = 1.5;
   }
 
   render(night: boolean, eye?: THREE.Vector3): void {
-    this.fleet.draw(this.vehicles, (v) => this.pose(v), this.time, night, eye);
+    this.fleet.draw(this.vehicles, (v) => v.at, this.time, night, eye);
   }
 
   dispose(): void {

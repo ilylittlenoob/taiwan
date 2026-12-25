@@ -1,3 +1,4 @@
+import { gently } from '../core/pause';
 import { citySetup } from './landmarks';
 import { City, type CityInfo, type CityRoads, type CityTileData } from './CityData';
 
@@ -25,7 +26,9 @@ const u16 = (url: string): Promise<Uint16Array> => get(url, async (r) => new Uin
 
 export async function loadCity(base: string): Promise<City> {
   const [info, roads, heights] = await Promise.all([json<CityInfo>(`${base}city.json`), json<CityRoads>(`${base}roads.json`), u16(`${base}heights.bin`)]);
-  return joinRoutes(new City(info, roads, heights));
+  const city = new City(info, roads, heights, 'later');
+  await gently(city.fill(roads));
+  return joinRoutes(city);
 }
 
 /** 被地圖邊界切斷的匝道（cities.json 的 joins）標成國道的交接路段 */
