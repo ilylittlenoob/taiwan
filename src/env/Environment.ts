@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { clamp, damp, lerp, noise2, smoothstep } from '../core/math';
 import type { Quality } from '../core/quality';
+import { freeMaterial } from '../levels/geometry';
 import { ATMO } from './atmosphere';
 import { CloudSea } from './CloudSea';
 import { lightAt, type LightState } from './lighting';
@@ -186,6 +187,12 @@ export class Environment {
 
   dispose(): void {
     this.scene.remove(this.root);
+    // 天空、星星、雲海、雨雪
+    this.root.traverse((o) => {
+      const { geometry, material } = o as THREE.Mesh;
+      geometry?.dispose();
+      for (const m of [material ?? []].flat()) freeMaterial(m);
+    });
     this.scene.environment = null;
     this.envMap?.dispose();
     this.pmrem.dispose();

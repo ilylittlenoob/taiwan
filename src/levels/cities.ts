@@ -1,6 +1,6 @@
 import { guide, SPEED, type City, type CityTileData, type Edge, type Gate, type Near, type Turn } from '../city/CityData';
 import { HOME_STYLE, layoutHome, tm2, type HomePlan, type HomeStyle } from '../city/home';
-import { citySetup, cityTitle, type CityId } from '../city/landmarks';
+import { citySetup, cityTitle, isRegion, type CityId } from '../city/landmarks';
 import { loadCity, loadFar, loadTile, type CityFar } from '../city/load';
 import { BASE, type EnvironmentPreset } from '../env/presets';
 import type { LevelDefinition, LevelMode } from './types';
@@ -118,9 +118,10 @@ export function entrance(city: City, route: string, s: number): { x: number; y: 
 }
 
 /** start 是 cities.json 的 starts 其中一個；省略就是城市的主要起點 */
-export async function loadTown(id: CityId, start?: string): Promise<LevelDefinition> {
+/** have：快速傳送的地圖已經讀過的路網，不用再讀一次 */
+export async function loadTown(id: CityId, start?: string, have?: Promise<City> | null): Promise<LevelDefinition> {
   const base = cityBase(id);
-  const [city, far, mine] = await Promise.all([loadCity(base), loadFar(base), id === 'hsinchu' && !start ? localHome() : null]);
+  const [city, far, mine] = await Promise.all([have ?? loadCity(base), loadFar(base), id === 'hsinchu' && !start ? localHome() : null]);
   const { bounds, tile } = city.info;
   let at = garageOf(city, mine);
   if (start) {
@@ -135,11 +136,25 @@ export async function loadTown(id: CityId, start?: string): Promise<LevelDefinit
   for (let j = cj - 1; j <= cj + 1; j++) for (let i = ci - 1; i <= ci + 1; i++) jobs.push(loadTile(base, i, j).then((d) => void seed.set(`${i}_${j}`, d)));
   await Promise.all(jobs);
 
-  const plan = planRoute(city, home, null);
+  const plan = isRegion(id) ? roam(city, home) : planRoute(city, home, null);
   return {
     id, name: cityTitle(id), points: plan.points, closed: false, baseAltitude: city.info.base, modes: CITY_MODES,
     city: { city, base, at, home, label: id === 'hsinchu' && !start ? '家' : '車庫', style: { ...HOME_STYLE, ...mine?.style }, far, seed, turns: plan.turns, gate: plan.gate, pass: plan.pass },
   };
+}
+
+/** 下載的區域沒有國道：路線只是給車機用的，隨便帶到遠一點的地方 */
+function roam(city: City, home: HomePlan): ReturnType<typeof planRoute> {
+  const far = city.edges.filter((e) => e.cls >= 2 && e.cls <= 5).map((e) => ({ e, d: Math.hypot(e.p[0] - home.x, e.p[1] - home.z) })).sort((a, b) => b.d - a.d);
+  for (let k = 0; k < far.length; k += Math.max(1, Math.floor(far.length / 40))) {
+    const { e } = far[k];
+    try {
+      return planRoute(city, home, null, [e.p[0], e.p[1]]);
+    } catch {
+      // 開不到，換下一個
+    }
+  }
+  throw new Error('這個區域沒有連在一起的道路');
 }
 
 /** 導航的終點：座標、指定的國道方向（開到某個里程之前的交流道），null 是最近的國道 */

@@ -104,6 +104,12 @@ export async function routeMaps(): Promise<RouteMap[]> {
   );
 }
 
+/** 整條路線的中心線（全島區域座標，每 step 公尺一點）：地圖點選時找最近的里程 */
+export async function routeLine(route: string): Promise<{ step: number; points: [number, number, number][] }> {
+  const r = await json<HighwayRoute>(`${route}.json`);
+  return { step: r.step, points: r.points };
+}
+
 /** 路線里程在第幾段、段內里程多少 */
 export async function legAt(route: string, s: number): Promise<{ leg: number; s: number }> {
   const count = await legCount(route);

@@ -5,6 +5,8 @@ import { clamp, smoothstep } from '../core/math';
  * 資料由 tools/build-city.py 產生（public/levels/<城市>/）。
  */
 export interface CityInfo {
+  /** 沒有 DTM、用平地代替（玩家下載的區域） */
+  flat?: boolean;
   /** cities.json 的代號 */
   id: string;
   source: string[];

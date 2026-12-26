@@ -21,8 +21,10 @@
   4. `node tools/bake-city.mjs <城市>`：解出路網的高低關係，寫出 `roads.json`。**3、4 都要跑**；只改 `shift`、`drop`、`lift` 時跑 4 就好
   5. `python3 tools/infill.py <城市>`：補上輪廓資料漏掉的房子（依門牌排成街屋、DSM 量高度；約佔四成五），只改街區 `t/*.json`、`skyline.bin`，不動路網。**重跑 3 之後一定要再跑**，不然街上會空一大片
   6. `python3 tools/build-address.py <城市>`：導航搜尋用的門牌與地點 `address.txt`、`places.txt`
-  7. `npm run scan -- --level <城市>`（很久，可用 `--no-drive --part k/n` 平行、`--drive-only`）紅色要是 0
+  7. `python3 tools/build-nocar.py <城市>`：禁止汽車的路段 `nocar.json`（傳送時避開）。**重跑 4 之後一定要再跑**（測試會比對路段數）
+  8. `npm run scan -- --level <城市>`（很久，可用 `--no-drive --part k/n` 平行、`--drive-only`）紅色要是 0
   樓高＝DSM − DTM，量不到的小房子跟鄰屋，再不行才依地區推估
+- `node tools/fetch-region.mjs <緯度> <經度>`：下載還沒有地圖的地方（Overpass，半徑 2 km），`tools/region.py` 轉成 Overture 的欄位後沿用城市的建置工具，存到 `data/regions/region-…/`（不提交、不打包）。遊戲裡「下載此區域」經由 `vite.config.ts` 的 `/__regions` 執行它；缺 DTM 時用平地並標示「地形非真實」
 - `node tools/crop-dsm.mjs`：由 `data/dsm/`（全島一個 tif 或各縣市分幅）算出國道兩側建築的實測高度 `data/highway-dsm.bin.gz`（已提交）。可以分批：這次沒涵蓋的格子保留原有內容。全線 419／419 格都是實測；重跑後要再跑 `build-scenery.py`
 - `python3 tools/fetch-scenery.py` 下載國道兩側的建築與土地使用，`python3 tools/build-scenery.py` 產生 `public/levels/highway/scenery/`（4 km 一格，約 9 分鐘；輪廓資料漏掉的房子依門牌補上，規則和城市共用 `tools/infill_core.py`；`ONLY=格子,格子` 加上輸出資料夾可以只試幾格。景觀沒有碰撞體，掃描可用 `--no-drive`；重建後開發伺服器要重開）。檢視時可用 `/?level=highway&month=6` 指定水田的月份
 
@@ -66,6 +68,7 @@
 | 開車逛城市：臺北＋新北、桃園、臺中、臺南、高雄（和新竹同一套：真實街道、建築、門牌搜尋、車流、紅綠燈、接國道），臺北的穿山隧道、101、中正紀念堂、高雄 85 大樓 | 完成，待試玩。沒有捷運高架列車、過港隧道 |
 | 全島導航：任何城市、國道、山路之間都能導航（新竹→台北、台北→台中、高雄→武嶺…），自動接國道、下交流道、換城市地圖；搜尋涵蓋六個城市；「快轉到交流道前」 | 完成，待試玩。國6、台14（霧峰→霧社）沒有地圖，直接接過去 |
 | 導航：車機導航頁輸入地址、路名、地點（各城市的門牌，國道與山路選前方的交流道、服務區、景點）；駕駛畫面的小地圖、中控台螢幕、車機都有轉彎箭頭、距離、預估時間；抵達、結束導航、偏離重新規劃 | 完成，待試玩 |
+| 快速傳送、選擇出發地點：全螢幕地圖（點選、拖圖釘、搜尋地址、常用與最近地點）、車道與方向預覽、返回上一個位置、重置到最近道路、下載還沒有地圖的區域（只有本機開發伺服器） | 完成，待試玩（搖桿以模擬訊號測過；下載的區域建築較少，因為 OSM 的輪廓不全） |
 | 服務區建築內部（加油車道、換車車庫） | 進行中（`levels/serviceArea.ts` 配置寫好，還沒接上） |
 | 改車與賺錢 | 未開始 |
 | 天氣與時間：十種天氣、Open-Meteo 即時同步（十四個固定觀測點）、台灣現在時間、自訂時刻、時間流速到 600 倍；真實的太陽、月亮（月相）、星空；路面逐漸濕、乾、積雪；雷雨 | 完成，待試玩 |
@@ -140,13 +143,14 @@ src/
     kit.ts landmarks.ts LandmarkModels.ts  共用材質與模型、地標
     boxes.ts           方塊建築（國道兩旁共用）、新竹天際線 Skyline
   nav/                 跨城市導航：journey.ts（規劃）、links.json（接點）、Finder.ts（全島搜尋）、scoutWorker.ts（下哪個交流道）
+                       spawn.ts（出生點：車道、方向、坡度，純計算）、atlas.ts（經緯度 → 哪張地圖）、geocode.ts（地址查詢介面與 Nominatim）、localGeocoder.ts（內建門牌）、history.ts（最近地點與快取）
   env/
     presets.ts lighting.ts  環境數值；各時刻的光線
     atmosphere.ts      改寫 three 共用 shader：高度霧、多級陰影、雲影、濕／雪／冰
     SkyControl.ts      天氣與時間的設定 → 套到 Environment；conditions.ts 各種天氣的數值與漸變；solar.ts 太陽月亮；stations.ts 觀測點
     WeatherService.ts  Open-Meteo 即時天氣，每個觀測點各存一份
     Environment.ts SunShadows.ts skyDome.ts stars.ts CloudSea.ts Precipitation.ts Headlights.ts
-  ui/                  Menu.ts（通用選單）、pages.ts（各頁內容）、garage.ts（車庫）、photo.ts（照片模式）、Hud.ts、MiniMap.ts（F3）、NavMap.ts（駕駛時的導航小地圖）、nav.ts（轉彎指引，純計算）、sky.ts（天氣與時間的選項）、DebugPanel.ts、glyphs.ts
+  ui/                  Menu.ts（通用選單）、pages.ts（各頁內容）、garage.ts（車庫）、photo.ts（照片模式）、Hud.ts、MiniMap.ts（F3）、NavMap.ts（駕駛時的導航小地圖）、nav.ts（轉彎指引，純計算）、sky.ts（天氣與時間的選項）、DebugPanel.ts、glyphs.ts、StartMap.ts（選擇出發地點、快速傳送的全螢幕地圖）
     headunit/          HeadUnit.ts（2D 介面）、screen.ts（中控台貼圖、地圖、開機動畫）、frame.ts（GPS 與純計算）
 tests/
 ```
@@ -166,7 +170,9 @@ tests/
 - **城市的樹與停車格**：樹一律經過 `hitsRoad`（樹冠不可伸進車道、不可穿出橋面），`CROWNS` 要和 `kit.ts` 的模型一致；停車格一律用 `parkingSlots`（橋、隧道、橋頭、引道沒有），標線、停著的車與車流的靠邊距離都讀它。掃描會檢查樹（紅色）。山路與國道的植物用 `Vegetation.ts` 的 `REACH`。
 - **城市的路線會變**：導航後 `level.road` 會換成別的長度，不可直接用 `roadIndex` 去讀關卡建立時的陣列（`ice`、`echo` 要用 `iceAt`、`echoAt`）；曾經讀到 undefined，抓地力變成 NaN，畫面全黑卡死。下載失敗的格子要放開並重試，不然車子會一直等路面。
 - **跨城市導航**：`src/nav/journey.ts`（純計算）由最後的目的地決定這張地圖上要開到哪裡（`Hop`），`Game.follow` 每次換地圖都重算，`Game.connect` 在接點換地圖。城市與國道的接點在 `src/nav/links.json`，改了路網、`cities.json` 的 `joins`（被地圖邊界切斷的匝道）或國道後要跑 `node tools/build-links.mjs`。從國道哪裡下去由 `scoutWorker.ts` 在背景算（要載入整座城市的街道，不可在主執行緒）；換到城市後車子還在國道上，路線經過的國道路段在 `CityWorld.pass`，不會又跳回國道關卡。搜尋在 `Finder.ts`。`tests/journey.test.ts` 檢查三十種城市組合。
-- **導航**：目的地離家 60 m 內一律當作「家」，不可顯示地址，也不可存進最近的目的地。輸入的文字不可送到任何網站。目的地在路的中間：`planRoute` 算到那裡為止（`tests/city.test.ts`）。
+- **導航**：目的地離家 60 m 內一律當作「家」，不可顯示地址，也不可存進最近的目的地。車機導航輸入的文字不可送到任何網站。目的地在路的中間：`planRoute` 算到那裡為止（`tests/city.test.ts`）。
+- **傳送**：所有傳送（出發地點、快速傳送、返回、重置）都走 `Game.spawnAt(lat, lng, heading?, 選項)` 或它底下的 `travel`，不可自己搬車。出生點由 `nav/spawn.ts` 決定（車道中央、行車方向、離路口 15 m、避開橋、隧道、國道主線與禁止汽車的路，`special` 才放行），路面碰撞體載入後才放車，15 秒（`Budget`）沒好就回原位。改路網、`spawn.ts` 後看 `tests/spawn.test.ts`（30 個出生點用真正的車輛物理）。
+- **地址查詢**：只有「選擇出發地點／快速傳送」按下「搜尋」時才會送到 Nominatim（內建門牌找不到才送），不可邊打字邊查，每秒最多一次，結果存快取；換別家就實作 `Geocoder` 並改 `StartMap` 的 `Chain`。搜尋與最近地點只存在 localStorage，不進存檔；家附近（`HIDE`）的一律不存，只顯示「家」。
 - **天氣**：場景一律讀 `env.preset`（每幀會變），不要讀 `mode.env`（關卡原本的設定）。天氣服務只能送 `stations.ts` 的固定座標。加法混色的 ShaderMaterial 不可寫入 alpha，畫面會出現暗斑。
 - **DTM 保留路堤、不含橋面**：從路堤下穿過的路，`build-city.py` 用兩側地面的高度（箱涵）；橋頭凹陷會填平。改這些規則後要重跑 `bake-city.mjs` 與新竹掃描（靜態＋六條自動駕駛）。
 - **座標**：公尺、Y 向上。車頭朝本地 +Z，所以本地右方是 **-X**。`steer > 0` 是右轉；道路曲率 `k > 0` 是右彎；橫向偏移 `offset > 0` 是道路右側。台灣靠右行駛。

@@ -1,5 +1,5 @@
 import RAPIER from '@dimforge/rapier3d-compat';
-import { Quaternion, Vector3 } from 'three';
+import { Matrix4, Quaternion, Vector3 } from 'three';
 import { approach, clamp, lerp, smoothstep } from '../core/math';
 import type { DriveInput } from '../input/bindings';
 import { BARRIER_GROUP, CAR_GROUP, DEBRIS_GROUP, ROAD_GROUP, groups } from '../levels/RoadCollision';
@@ -218,10 +218,15 @@ export class VehicleSim {
     this.world.removeRigidBody(this.body);
   }
 
-  /** 放到路面上。yaw 為繞 Y 軸的角度，0 朝 +Z。 */
-  place(x: number, roadY: number, z: number, yaw: number): void {
-    this.body.setTranslation({ x, y: roadY - groundOf(this.car) + 0.05, z }, true);
-    this.body.setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }, true);
+  /** 放到路面上。yaw 為繞 Y 軸的角度，0 朝 +Z；grade、bank 是往車頭、往右方每公尺升高多少，車身會跟著路面傾斜 */
+  place(x: number, roadY: number, z: number, yaw: number, grade = 0, bank = 0): void {
+    const [dx, dz] = [Math.sin(yaw), Math.cos(yaw)];
+    const front = new Vector3(dx, grade, dz).normalize();
+    const up = new Vector3(dz, -bank, -dx).cross(front).multiplyScalar(-1).normalize();
+    const turn = new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(new Vector3().crossVectors(up, front), up, front));
+    const lift = 0.05 - groundOf(this.car);
+    this.body.setTranslation({ x: x + up.x * lift, y: roadY + up.y * lift, z: z + up.z * lift }, true);
+    this.body.setRotation(turn, true);
     this.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
     this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
     this.power.reset();

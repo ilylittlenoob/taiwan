@@ -3,7 +3,9 @@ import CITIES from './cities.json';
 /** 各城市的設定（範圍、起點、地區、地標、手動挪開的節點）都在 cities.json，tools/ 的建置程式讀同一份 */
 export type CityId = keyof typeof CITIES;
 export const CITY_IDS = Object.keys(CITIES) as CityId[];
-export const cityTitle = (id: CityId): string => (id === 'hsinchu' ? '新竹：從家裡出發' : `${CITIES[id].name}市區`);
+export const cityTitle = (id: CityId): string => (id === 'hsinchu' ? '新竹：從家裡出發' : isRegion(id) ? '下載的區域' : `${CITIES[id].name}市區`);
+/** 玩家在本機下載的區域（tools/fetch-region.mjs），不在 cities.json 裡 */
+export const isRegion = (id: string): boolean => id.startsWith('region-');
 
 /** 地標：取代該處的一般建築。位置取自 Overture 的建築輪廓；yaw 是模型 +Z 的朝向。外型在 LandmarkModels.ts。 */
 export interface Landmark {
@@ -20,6 +22,8 @@ export interface CitySetup {
   city?: string;
   /** 區域座標的原點（TWD97 TM2） */
   origin: [number, number];
+  /** 區域座標的範圍 [x0, z0, x1, z1] */
+  bounds: [number, number, number, number];
   /** 地名：[名稱, 緯度, 經度] */
   places: [string, number, number][];
   landmarks: Landmark[];
@@ -40,6 +44,7 @@ export interface CitySetup {
   /** 要接成同一點的兩個節點（build-city.py 用） */
   merge?: [number, number, number, number][];
 }
-export const citySetup = (id: string): CitySetup => CITIES[id as CityId] as unknown as CitySetup;
+const PLAIN: CitySetup = { name: '下載的區域', origin: [0, 0], bounds: [0, 0, 0, 0], places: [], landmarks: [], drives: [], shift: [] };
+export const citySetup = (id: string): CitySetup => (CITIES[id as CityId] as unknown as CitySetup | undefined) ?? PLAIN;
 
 export const replaced = (id: string, x: number, z: number): boolean => citySetup(id).landmarks.some((l) => Math.hypot(x - l.at[0], z - l.at[1]) < l.skip);

@@ -13,6 +13,8 @@ import type { CityFar } from './load';
 import { buildTile, CHUNK, LAND, owned, type Chunk, type Mesh, type SpotKind, type Spots, type TileMeshes } from './tile';
 
 /** 碰撞體只建在車子附近（公尺） */
+/** 車身伸出去的長度 */
+const MARGIN = 5;
 const PHYSICS = 110;
 const HYSTERESIS = 250;
 /** 同時交給 worker 的格數 */
@@ -115,9 +117,10 @@ export class CityStream {
     return this.physics.barriers;
   }
 
-  /** 路面已經有碰撞體，車子可以放上去 */
+  /** 路面已經有碰撞體，車子可以放上去。離小格邊界很近時旁邊那格也要好了，不然有幾個輪子會踩空 */
   solid(x: number, z: number): boolean {
-    return this.bodies.has(`${Math.floor(x / CHUNK)},${Math.floor(z / CHUNK)}`);
+    for (const dx of [-MARGIN, MARGIN]) for (const dz of [-MARGIN, MARGIN]) if (!this.bodies.has(`${Math.floor((x + dx) / CHUNK)},${Math.floor((z + dz) / CHUNK)}`)) return false;
+    return true;
   }
 
   warm(): boolean {

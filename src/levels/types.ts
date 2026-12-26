@@ -68,6 +68,8 @@ export interface LevelDefinition {
   /** 起點里程（公里），有值時沿路放里程牌 */
   kmStart?: number;
   route?: string;
+  /** 區域座標 (0, 0) 的 TWD97 TM2（東、北）；城市與國道有自己的原點，不用填 */
+  origin?: [number, number];
   lots?: Lot[];
   /** 登山口指示牌的里程 */
   trailheads?: { name: string; s: number }[];

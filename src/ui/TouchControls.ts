@@ -28,7 +28,7 @@ export class TouchControls {
     this.el.hidden = true;
     this.el.innerHTML = `
       <div class="tc-top">
-        ${button('diff', '差速器', '四驅', 'awd')}${button('reset', '回到路上', '回路')}${button('lights', '車燈')}${button('camera', '視角')}${button('unit', '車機')}
+        ${button('diff', '差速器', '四驅', 'awd')}${button('reset', '回到路上', '回路')}${button('teleport', '快速傳送', '傳送')}${button('lights', '車燈')}${button('camera', '視角')}${button('unit', '車機')}
         ${button('pause', '暫停', svg('M8 5v14M16 5v14'))}
       </div>
       <div class="tc-left">${button('steerLeft', '左轉', svg('M15 4l-8 8 8 8'), 'big')}${button('steerRight', '右轉', svg('M9 4l8 8-8 8'), 'big')}</div>

@@ -103,6 +103,7 @@ export function buildWulingFull(data: WulingFullRoad, chunks: Map<string, Uint16
     macro,
     terrain: { margin: 1300, blend: [35, 110], rough: 3, far: { size: 13000, cell: 100, height: far } },
     baseAltitude: data.origin.elevation,
+    origin: [data.origin.x, data.origin.y],
     kmStart: data.kmStart,
     kms: data.kms,
     route: '台14甲',

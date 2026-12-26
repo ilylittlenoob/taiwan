@@ -76,6 +76,7 @@ export function buildWuling(data: WulingRoad, heights: Uint16Array): LevelDefini
       far: { size: 13500, cell: 100, height: far },
     },
     baseAltitude: base,
+    origin: [data.origin.x, data.origin.y],
     kmStart: data.kmStart,
     route: '台14甲',
     lots: [lot('viewpoint', places.yuanfeng, 50, 15), lot('rest', places.kunyang, 46, 14), lot('summit', summit, 74, 24)],

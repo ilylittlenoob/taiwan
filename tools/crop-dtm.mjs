@@ -12,16 +12,17 @@ import { loadDtm, sampleDtm } from './dtm.mjs';
 
 const { values: opt, positionals } = parseArgs({ allowPositionals: true, options: { dtm: { type: 'string', default: 'data/dtm' }, dsm: { type: 'string', default: 'data/dsm' }, out: { type: 'string' } } });
 const id = positionals[0] ?? 'hsinchu';
-opt.out ??= `data/${id}-dtm.bin.gz`;
+const local = id.startsWith('region-') ? `data/regions/${id}/` : null; // 玩家下載的區域（tools/fetch-region.mjs）
+opt.out ??= local ? `${local}dtm.bin.gz` : `data/${id}-dtm.bin.gz`;
 
 // 範圍（TWD97 TM2）：近處多 600 m，遠景多 20.2 km
-const { origin: [OX, OY], bounds: [X0, Z0, X1, Z1] } = JSON.parse(fs.readFileSync(new URL('../src/city/cities.json', import.meta.url), 'utf8'))[id];
+const { origin: [OX, OY], bounds: [X0, Z0, X1, Z1] } = local ? JSON.parse(fs.readFileSync(`${local}setup.json`, 'utf8')) : JSON.parse(fs.readFileSync(new URL('../src/city/cities.json', import.meta.url), 'utf8'))[id];
 const grid = (name, cell, pad, more = 0) => ({ name, x: OX + X0 - pad, y: OY - Z0 + pad + more, cell, nx: (X1 - X0 + 2 * pad) / cell + 1, nz: (Z1 - Z0 + 2 * (pad + more)) / cell + 1 });
 const grids = [grid('near', 20, 600), grid('surface', 20, 600), grid('far', 100, 20200, 100)]; // surface 是 DSM：含建築與樹的表面高度
 const [far] = grids.slice(-1);
 const box = { x0: far.x - 100, x1: far.x + far.nx * far.cell + 100, y0: far.y - far.nz * far.cell - 100, y1: far.y + 100 };
 const tiles = await loadDtm(opt.dtm, box);
-if (!tiles.length) {
+if (!tiles.length && !local) {
   console.error(`${opt.dtm}/ 裡沒有涵蓋這個城市的 DTM（.tif .asc .grd .xyz .csv，TWD97 TM2）。`);
   process.exit(1);
 }
@@ -47,6 +48,7 @@ function mosaic(list) {
 const source = { ground: mosaic(tiles), surface: mosaic(surface) };
 
 const parts = [Buffer.from(`${JSON.stringify({ crs: 'EPSG:3826', unit: 0.1, none: -32768, grids })}\n`)];
+let covered = 1;
 for (const g of grids) {
   const z = new Int16Array(g.nx * g.nz);
   let none = 0;
@@ -59,7 +61,10 @@ for (const g of grids) {
       z[j * g.nx + i] = Number.isFinite(v) ? Math.round(v * 10) : -32768;
     }
   console.log(`${g.name}：${g.nx}×${g.nz}，海拔 ${lo.toFixed(1)}～${hi.toFixed(1)} m，無資料 ${((none / z.length) * 100).toFixed(1)}%`);
+  if (g.name === 'near') covered = 1 - none / z.length;
   parts.push(Buffer.from(z.buffer));
 }
 fs.writeFileSync(opt.out, gzipSync(Buffer.concat(parts), { level: 9 }));
 console.log(`${opt.out}：${(fs.statSync(opt.out).size / 1e6).toFixed(1)} MB`);
+// 沒有 DTM（或只蓋到一小角）：全部當成平地，遊戲裡會標示「地形非真實」。這一行給 fetch-region.mjs 看
+if (local) console.log(`DTM 涵蓋 ${(covered * 100).toFixed(0)}%`);

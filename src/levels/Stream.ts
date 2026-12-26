@@ -2,6 +2,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { bridgeKit, bridgeSection, type BridgeKit } from './Bridges';
 import { lotSurfaces } from './Landmarks';
 import * as THREE from 'three';
+import { freeMaterial } from './geometry';
 import { cheapen } from '../core/cheapen';
 import type { Quality } from '../core/quality';
 import { buildingKit, buildingSection, type BuildingKit } from './Buildings';
@@ -214,7 +215,7 @@ export class LevelStream {
     this.kits.plants.dispose();
     this.kits.houses.dispose();
     this.kits.bridges.dispose();
-    for (const m of [this.kits.ground, this.kits.verge, ...this.swapped.values()]) m.dispose();
+    for (const m of [this.kits.ground, this.kits.verge, ...this.swapped.values()]) freeMaterial(m);
     for (const s of this.sections) {
       this.unload(s);
       if (s.coarse) {
@@ -291,7 +292,7 @@ export class LevelStream {
         }
         if (!(o instanceof THREE.Mesh)) return;
         if (!o.geometry.userData.shared) o.geometry.dispose();
-        for (const m of [o.material].flat() as THREE.Material[]) if (!m.userData.shared) m.dispose();
+        for (const m of [o.material].flat() as THREE.Material[]) if (!m.userData.shared) freeMaterial(m);
       });
       g.removeFromParent();
       s[key] = null;

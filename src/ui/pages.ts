@@ -29,6 +29,11 @@ export interface GameActions {
   backToRoad(): void;
   restart(): void;
   toTitle(): void;
+  /** 選擇出發地點、快速傳送的地圖 */
+  pickStart(): void;
+  teleport(): void;
+  canReturn(): boolean;
+  goBack(): void;
   /** 進入照片模式 */
   photo(): void;
   /** 顯示或收起車庫轉盤 */
@@ -54,7 +59,7 @@ export interface GameActions {
 const ACTIONS: [PadAction, string][] = [
   ['throttle', '油門'], ['brake', '煞車／倒車'], ['handbrake', '手煞車'], ['clutch', '離合器（手動離合時）'], ['shiftUp', '升檔'], ['shiftDown', '降檔'],
   ['lights', '車燈'], ['diff', '差速器模式（四驅）'], ['camera', '切換視角'], ['lookBack', '看後方（按住）'], ['reset', '回到路上'], ['pause', '暫停'],
-  ['window', '車窗'], ['unit', '車機'], ['volumeUp', '音樂大聲'], ['volumeDown', '音樂小聲'], ['trackNext', '下一首'], ['trackPrev', '上一首'],
+  ['teleport', '快速傳送地圖'], ['window', '車窗'], ['unit', '車機'], ['volumeUp', '音樂大聲'], ['volumeDown', '音樂小聲'], ['trackNext', '下一首'], ['trackPrev', '上一首'],
 ];
 const KEYS: [KeyAction, string][] = [['steerLeft', '左轉'], ['steerRight', '右轉'], ...ACTIONS];
 
@@ -68,6 +73,7 @@ export function titlePage(a: GameActions): MenuPage {
     title: 'Taiwan Mountain Roads',
     items: [
       { label: '從家裡出發', hint: '新竹，清晨。選一個起點，整個新竹縣市都能逛', confirm: () => a.menu.push(() => startPage(a)) },
+      { label: '選擇出發地點', hint: '輸入地址或地名、在地圖上點選，或從常用地點出發', confirm: a.pickStart },
       { label: '開始駕駛', hint: '武嶺，清晨', confirm: () => a.play(LEVELS[0], LEVELS[0].modes[0]) },
       { label: '開車逛城市', hint: '臺北・新北、桃園、臺中、臺南、高雄、新竹：真實的街道，每條都能開', confirm: () => a.menu.push(() => levelPage(a, '開車逛城市', LEVELS.filter((l) => l.city))) },
       { label: '選擇關卡', confirm: () => a.menu.push(() => levelPage(a)) },
@@ -143,7 +149,9 @@ export function pausePage(a: GameActions): MenuPage {
       { label: '繼續', confirm: a.resume },
       ...a.pauseExtra(),
       { label: '天氣與時間', hint: '即時天氣、晴雨雪、日夜與縮時', confirm: () => a.menu.push(() => skyPage(a)) },
-      { label: '回到路上', hint: '放回目前位置的車道上', confirm: a.backToRoad },
+      { label: '快速傳送', hint: '在地圖上選一個地方，直接移過去', confirm: a.teleport },
+      ...(a.canReturn() ? [{ label: '返回上一個位置', hint: '回到上次傳送之前的地方', confirm: a.goBack }] : []),
+      { label: '重置到最近道路', hint: '翻車或卡住時用：放到最近一條路的車道上，車頭方向不變', confirm: a.backToRoad },
       { label: '照片模式', hint: '自由移動鏡頭，調整景深、曝光與濾鏡', confirm: a.photo },
       { label: '從頭開始', confirm: a.restart },
       { label: '設定', confirm: () => a.menu.push(() => settingsPage(a)) },
@@ -409,6 +417,7 @@ function aboutPage(): MenuPage {
     body: `<p>台灣山路是在瀏覽器執行的 3D 駕駛遊戲。武嶺、國道與各城市關卡以真實地理資料產生，所有車輛皆為虛構車款。</p>
       <h3>資料來源</h3>
       <p>道路與地標位置：© OpenStreetMap contributors（ODbL）</p>
+      <p>出發地點的地址查詢：<a href="https://nominatim.openstreetmap.org/" target="_blank" rel="noreferrer">Nominatim</a>，© OpenStreetMap contributors（ODbL）。只有按下「搜尋」、而且遊戲內建的門牌找不到時才會連線。</p>
       <p>地形高程：內政部地政司 20m DTM（政府資料開放授權條款第1版）</p>
       <p>各城市與國道兩旁的道路、建築與土地使用：Overture Maps Foundation、© OpenStreetMap contributors（ODbL）；部分建築輪廓與樓高來自 Zenodo 8174931（CC BY 4.0）；地表覆蓋來自 ESA WorldCover（CC BY 4.0）</p>
       <p>城市地形與樓高：內政部 20 公尺網格數值地形模型 DTM、DSM（2026 年版，政府資料開放授權條款第 1 版）；範圍外：NASA SRTM（公有領域）</p>

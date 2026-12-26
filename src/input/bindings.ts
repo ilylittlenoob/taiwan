@@ -1,7 +1,7 @@
 export type DeviceKind = 'keyboard' | 'xbox' | 'ps' | 'touch';
 
 /** 按一下觸發一次的動作。 */
-export type PressAction = 'camera' | 'pause' | 'reset' | 'shiftUp' | 'shiftDown' | 'lights' | 'diff' | 'window' | 'unit' | 'volumeUp' | 'volumeDown' | 'trackNext' | 'trackPrev';
+export type PressAction = 'camera' | 'pause' | 'reset' | 'shiftUp' | 'shiftDown' | 'lights' | 'diff' | 'window' | 'unit' | 'volumeUp' | 'volumeDown' | 'trackNext' | 'trackPrev' | 'teleport';
 export type KeyAction = 'throttle' | 'brake' | 'clutch' | 'steerLeft' | 'steerRight' | 'handbrake' | 'lookBack' | PressAction;
 export type PadAction = 'throttle' | 'brake' | 'clutch' | 'handbrake' | 'lookBack' | PressAction;
 
@@ -54,6 +54,7 @@ export const defaultKeys = (): KeyBindings => ({
   volumeDown: ['Minus', 'NumpadSubtract'],
   trackNext: ['BracketRight'],
   trackPrev: ['BracketLeft'],
+  teleport: ['KeyT'],
 });
 
 /** 沒有指定按鈕 */
@@ -79,6 +80,7 @@ export const defaultPad = (): PadBindings => ({
   volumeDown: 13,
   trackNext: 15,
   trackPrev: 14,
+  teleport: UNBOUND, // 在暫停選單
 });
 
 /** 視角操作 */

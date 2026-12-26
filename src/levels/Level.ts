@@ -1,5 +1,6 @@
 import { enclosure, streams } from './acoustics';
-import { Group, InstancedMesh, Mesh, Vector3, type BufferGeometry, type Material, type Texture, type WebGLRenderer } from 'three';
+import { Group, InstancedMesh, Mesh, Vector3, type BufferGeometry, type Material, type WebGLRenderer } from 'three';
+import { freeMaterial } from './geometry';
 import { CameraBlock } from './CameraBlock';
 import { Corridor } from './Corridor';
 import { cheapen } from '../core/cheapen';
@@ -284,11 +285,7 @@ export class Level {
     this.root.traverse((o) => {
       if (!(o instanceof Mesh)) return;
       o.geometry.dispose();
-      for (const m of [o.material].flat() as Material[]) {
-        for (const v of Object.values(m)) if (v && typeof v === 'object' && 'isTexture' in v) (v as { dispose(): void }).dispose();
-        for (const t of (m.userData.textures as Texture[] | undefined) ?? []) t.dispose();
-        m.dispose();
-      }
+      for (const m of [o.material].flat() as Material[]) freeMaterial(m);
       if (o instanceof InstancedMesh) o.dispose();
     });
     this.root.clear();

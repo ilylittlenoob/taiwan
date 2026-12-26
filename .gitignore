@@ -12,3 +12,5 @@ data/dsm/*
 /data/overture
 /data/srtm
 __pycache__
+# 玩家自己下載的區域（tools/fetch-region.mjs），只留在這台電腦
+/data/regions

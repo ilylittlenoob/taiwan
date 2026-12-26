@@ -106,3 +106,19 @@ export function tm2(lat: number, lng: number): [number, number] {
   const y = k0 * (M + N * tan * (A ** 2 / 2 + ((5 - T + 9 * C + 4 * C * C) * A ** 4) / 24 + ((61 - 58 * T + T * T + 600 * C - 330 * ep) * A ** 6) / 720));
   return [x, y];
 }
+
+/** TM2 座標換回經緯度（tm2 的反算）：先估計再用牛頓法修正，誤差小於 1 mm */
+export function latLng(x: number, y: number): [number, number] {
+  let [lat, lng] = [y / 110700, 121 + (x - 250000) / 101500];
+  for (let k = 0; k < 6; k++) {
+    const [px, py] = tm2(lat, lng);
+    const [ax, ay] = tm2(lat + 1e-4, lng);
+    const [bx, by] = tm2(lat, lng + 1e-4);
+    const [a, b, c, d] = [(ax - px) / 1e-4, (bx - px) / 1e-4, (ay - py) / 1e-4, (by - py) / 1e-4];
+    const det = a * d - b * c;
+    const [ex, ey] = [x - px, y - py];
+    lat += (d * ex - b * ey) / det;
+    lng += (a * ey - c * ex) / det;
+  }
+  return [lat, lng];
+}

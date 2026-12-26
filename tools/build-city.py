@@ -27,9 +27,11 @@ from pyproj import Transformer
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 CITY = sys.argv[1] if len(sys.argv) > 1 else 'hsinchu'
-CFG = json.load(open(f'{ROOT}/src/city/cities.json'))[CITY]
-SRC = os.path.join(ROOT, 'data/overture', CITY)
-OUT = os.path.join(ROOT, 'public/levels', CITY)
+REGION = CITY.startswith('region-')   # 玩家下載的區域（tools/fetch-region.mjs）：設定、來源、輸出都在 data/regions/<代號>/
+LOCAL = os.path.join(ROOT, 'data/regions', CITY)
+CFG = json.load(open(f'{LOCAL}/setup.json')) if REGION else json.load(open(f'{ROOT}/src/city/cities.json'))[CITY]
+SRC = f'{LOCAL}/source' if REGION else os.path.join(ROOT, 'data/overture', CITY)
+OUT = f'{LOCAL}/level' if REGION else os.path.join(ROOT, 'public/levels', CITY)
 RAW = f'{SRC}/city-roads.json'   # 整理前的路網，tools/bake-city.mjs 讀它
 TILE, CLS, CELL = 500, 4, 20
 tm2 = Transformer.from_crs('EPSG:4326', '+proj=tmerc +lat_0=0 +lon_0=121 +k=0.9999 +x_0=250000 +y_0=0 +ellps=GRS80 +units=m +no_defs', always_xy=True)
@@ -68,7 +70,7 @@ def blur(h, sigma):
         h = np.apply_along_axis(lambda m: np.convolve(m, k, 'valid'), ax, p)
     return h
 def load_dtm():
-    raw = gzip.open(f'{ROOT}/data/{CITY}-dtm.bin.gz').read()
+    raw = gzip.open(f'{LOCAL}/dtm.bin.gz' if REGION else f'{ROOT}/data/{CITY}-dtm.bin.gz').read()
     k = raw.index(b'\n'); head = json.loads(raw[:k]); o = k + 1; out = {}
     for g in head['grids']:
         n = g['nx'] * g['nz']
@@ -462,7 +464,7 @@ log('坡度 > 15%：', int((grade > 0.15).sum()), '/', len(grade))
 
 # 國道主線：和國道關卡交接（國1 南下、國3 北上）
 hw = {}
-for r, ref, way in (('n1s', '1', '南'), ('n3n', '3', '北')):
+for r, ref, way in () if REGION else (('n1s', '1', '南'), ('n3n', '3', '北')):
     d = json.load(open(f'{ROOT}/public/levels/highway/{r}.json'))
     q = np.array(d['points'], float)
     q = np.column_stack([q[:, 0] + d['origin']['x'] - ORIGIN[0], ORIGIN[1] - (d['origin']['y'] - q[:, 2])])
@@ -823,7 +825,7 @@ PLACES = CFG['places']
 loc = lambda la, lo: [round(tm2.transform(lo, la)[0] - ORIGIN[0]), round(ORIGIN[1] - tm2.transform(lo, la)[1])]
 json.dump({'source': ['Overture Maps Foundation（OpenStreetMap 貢獻者，ODbL；建築輪廓含 Zenodo 8174931，CC BY 4.0）', '內政部 20 公尺網格數值地形模型 DTM、DSM（2026 年版，政府資料開放授權）', *(['SRTM（NASA）'] if dem is not None else [])], 'id': CITY, 'origin': {'x': ORIGIN[0], 'y': ORIGIN[1]}, 'base': BASE, 'bounds': [X0, Z0, X1, Z1], 'tile': TILE, 'classCell': CLS,
            'heights': {'x': int(gx[0]), 'z': int(gz[0]), 'cell': CELL, 'nx': len(gx), 'nz': len(gz), 'unit': UNIT}, 'far': {'x': int(fx[0]), 'z': int(fz[0]), 'cell': 200, 'nx': len(fx), 'nz': len(fz)},
-           'home': loc(*CFG['start']), 'places': [{'name': n_, 'at': loc(a, b)} for n_, a, b in PLACES]}, open(f'{OUT}/city.json', 'w'), ensure_ascii=False, indent=1)
+           'home': loc(*CFG['start']), 'places': [{'name': n_, 'at': loc(a, b)} for n_, a, b in PLACES], **({'flat': True} if CFG.get('flat') else {})}, open(f'{OUT}/city.json', 'w'), ensure_ascii=False, indent=1)
 size = sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(OUT) for f in fs)
 log(f'輸出 {size / 1e6:.1f} MB；路網 {RAW}，接著執行 node tools/bake-city.mjs {CITY}')
 Image.fromarray((cls * 16).astype(np.uint8)).resize((NX // 5, NZ // 5)).save(sys.argv[2]) if len(sys.argv) > 2 else None

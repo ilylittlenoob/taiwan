@@ -14,6 +14,7 @@ import { HomeModel } from './HomeModel';
 import { LandmarkModels } from './LandmarkModels';
 import { StreetPaths } from './navMap';
 import type { CityKit } from './kit';
+import { isRegion } from './landmarks';
 
 /** 離導航路線多遠算偏離、重新規劃最短間隔（秒） */
 const OFF_ROUTE = 45;
@@ -39,6 +40,8 @@ export class CityLevel extends Level {
   constructor(def: LevelDefinition, parts?: ConstructorParameters<typeof Level>[1]) {
     super(def, parts);
     this.world = def.city!;
+    // 自己下載的區域沒有國道，也就沒有預設的目的地
+    this.guiding = !isRegion(this.world.city.info.id);
     this.streets = new StreetPaths(this.world.city);
     this.block = { clear: (a, b) => this.sight(a, b) };
   }
@@ -194,7 +197,7 @@ export class CityLevel extends Level {
   /** 路名；家附近只顯示「家」 */
   street(x: number, y: number, z: number): string {
     const { home, city } = this.world;
-    if (Math.hypot(x - home.x, z - home.z) < PRIVATE) return this.world.label;
+    if (!isRegion(city.info.id) && Math.hypot(x - home.x, z - home.z) < PRIVATE) return this.world.label;
     const q = city.nearest(x, z, y, 40);
     if (!q) return '';
     if (q.edge.name) return q.edge.name;

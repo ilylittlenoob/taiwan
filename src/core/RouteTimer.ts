@@ -50,6 +50,9 @@ export function loadSave(level: string): RouteSave | null {
   return s?.level === level ? s : null;
 }
 
+/** 計時中用了快速傳送：這一趟作廢，不能再接續 */
+export const dropSave = (): void => store.set(SAVE_KEY, null);
+
 /** 秒數寫成 m:ss.s */
 export function clock(t: number): string {
   const m = Math.floor(t / 60);

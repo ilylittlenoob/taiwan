@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Quality } from '../core/quality';
 import { rng } from '../core/math';
 import { DECALS, planDecals } from './decals';
-import { grain, instanced, ribbon, type Vec3 } from './geometry';
+import { freeMaterial, grain, instanced, ribbon, type Vec3 } from './geometry';
 import { asphaltCracks, asphaltGrain, decalAtlas, gutterTexture, rockDetail, stoneWall } from './surfaceTextures';
 import { type RoadPath, type Span } from './RoadPath';
 import type { Decal } from './decals';
@@ -125,11 +125,7 @@ export function roadKit(q: Quality): RoadKit {
   return {
     ...kit,
     dispose: () => {
-      for (const m of materials) {
-        for (const v of Object.values(m)) if (v && typeof v === 'object' && 'isTexture' in v) (v as THREE.Texture).dispose();
-        for (const t of (m.userData.textures as THREE.Texture[] | undefined) ?? []) t.dispose();
-        m.dispose();
-      }
+      for (const m of materials) freeMaterial(m);
       for (const g of Object.values(kit.shapes)) g.dispose();
     },
   };

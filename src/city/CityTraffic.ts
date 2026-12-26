@@ -113,6 +113,12 @@ export class CityTraffic {
     return push;
   }
 
+  /** 車子被移到別的地方：全部重新分布 */
+  reset(_road?: unknown, _def?: unknown): void {
+    for (const v of [...this.vehicles]) this.remove(v);
+    this.scanned = -9;
+  }
+
   /** clock：號誌的時間（和畫面上的燈號相同） */
   step(dt: number, hour: number, clock: number, player: { x: number; y: number; z: number; v: number }, car: Mover | null = null): void {
     this.time += dt;

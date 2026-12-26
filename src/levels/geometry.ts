@@ -4,6 +4,13 @@ import type { RoadPath } from './RoadPath';
 
 export type Vec3 = [number, number, number];
 
+/** 釋放材質，連同它用到的貼圖（three 的 material.dispose 不會釋放貼圖） */
+export function freeMaterial(m: THREE.Material): void {
+  for (const v of Object.values(m)) if (v && typeof v === 'object' && 'isTexture' in v) (v as THREE.Texture).dispose();
+  for (const t of (m.userData.textures as THREE.Texture[] | undefined) ?? []) t.dispose();
+  m.dispose();
+}
+
 /** 沿道路掃出的帶狀模型。crossSection 的點要由左到右，面才會朝上。 */
 export function ribbon(
   road: RoadPath,
