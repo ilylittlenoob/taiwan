@@ -98,8 +98,8 @@ export class Hud {
     const p = this.parts;
     this.el.classList.toggle('cockpit', s.cockpit);
     p.speed.textContent = String(Math.round(Math.abs(car.speed) * 3.6));
-    p.gear.textContent = car.gear < 0 ? 'R' : car.gear === 0 ? 'N' : String(car.gear);
-    p.mode.textContent = s.manual ? 'MT' : 'AT';
+    p.gear.textContent = car.gear < 0 ? 'R' : car.gear === 0 ? 'N' : car.car.electric ? 'D' : String(car.gear);
+    p.mode.textContent = car.car.electric ? 'EV' : s.manual ? 'MT' : 'AT';
     this.needle.style.transform = `rotate(${angle(car.rpm, dialMax(this.car)).toFixed(1)}deg)`;
     this.boost?.style.setProperty('stroke-dasharray', `${car.boost.toFixed(2)} 1`);
     const awd = !!this.car.drive.awd;

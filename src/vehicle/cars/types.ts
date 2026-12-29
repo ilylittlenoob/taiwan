@@ -81,8 +81,15 @@ export interface CarSpec {
   ratings: { accel: number; top: number; handling: number; brake: number; drift: number };
   paints: Paint[];
   shape: Shape;
-  /** 換成外部模型時填入 public/ 下的路徑，例如 'models/raijin80.glb'；命名規則見 buildCar.ts */
+  /** 電動車：單速直驅、沒有離合器與怠速。regen：放開油門時的回充扭力（佔最大扭力的比例） */
+  electric?: { regen: number };
+  /** 換成外部模型時填入 public/ 下的路徑，例如 'models/yoruha-{lod}.glb'（{lod} 換成 0~3 級）；命名規則見 glbCar.ts */
   modelUrl?: string;
+  /** 外部模型：駕駛眼睛、頭燈（左側）的位置 [x, 離地高度, z] */
+  eye?: [number, number, number];
+  lamp?: [number, number, number];
+  /** Yoke 方向盤：打到底時轉的角度（弧度）；沒有填就是一般方向盤 */
+  yoke?: number;
 }
 
 export interface EngineSpec {
@@ -158,6 +165,8 @@ export interface SoundSpec {
   brap: number;
   /** 兩排汽缸各自排氣的時間差（點火間隔的比例），水平對臥與 V 型引擎的低沉起伏 */
   banks?: number;
+  /** 電動馬達：用平滑的電磁音，不用汽缸爆發 */
+  motor?: boolean;
   /** 選用：真實錄音循環，依轉速排列。提供後取代合成聲。 */
   samples?: { rpm: number; url: string }[];
 }

@@ -3,6 +3,7 @@ import { checkModels } from '../traffic/modelCheck';
 import { MODEL_LIST, MODELS } from '../traffic/models';
 import { buildCar } from './buildCar';
 import { CARS, groundOf, type CarSpec } from './cars';
+import { modelPath, parseGlbCar } from './glbCar';
 
 /**
  * 車輛模型的穿模檢查（npm run scan-cars；tests/carCheck.test.ts 要求紅色 0）。
@@ -17,7 +18,7 @@ export interface CarIssue {
   car: string;
   /** red 一定要修；yellow 只在極端狀況（避震觸底）才會看到 */
   level: 'red' | 'yellow';
-  kind: 'wheel' | 'exhaust' | 'interior' | 'mirror';
+  kind: 'wheel' | 'exhaust' | 'interior' | 'mirror' | 'model';
   part: string;
   detail: string;
 }
@@ -50,9 +51,9 @@ export function stubCanvas(): void {
 }
 
 /** 外殼：輪胎與內裝不可穿過的面 */
-const SHELL = /^(body_upper|body_lower|front_bumper|rear_bumper|side_skirt|arch_lip|hood|rear_deck|cowl_panel|shoulder|roof|door_window|pillar|b_pillar|c_pillar|windshield|hatch_glass|soft_top|headliner)$/;
+const SHELL = /^(body_shell|door_[LR]|(windshield|rear_glass|door_glass_[LR])|body_upper|body_lower|front_bumper|rear_bumper|side_skirt|arch_lip|hood|rear_deck|cowl_panel|shoulder|roof|door_window|pillar|b_pillar|c_pillar|windshield|hatch_glass|soft_top|headliner)$/;
 /** 內裝：不可穿出外殼 */
-const INTERIOR = /^(seat_|headrest|dashboard|binnacle|console|steering_|roll_cage|tunnel|armrest|door_trim|rear_seat|shift|handbrake)/;
+const INTERIOR = /^(cabin_|seat_|headrest|dashboard|binnacle|console|steering_|roll_cage|tunnel|armrest|door_trim|rear_seat|shift|handbrake)/;
 
 function points(root: THREE.Object3D, test: RegExp): { name: string; v: THREE.Vector3 }[] {
   const out: { name: string; v: THREE.Vector3 }[] = [];
@@ -65,6 +66,30 @@ function points(root: THREE.Object3D, test: RegExp): { name: string; v: THREE.Ve
     m.multiplyMatrices(inv, mesh.matrixWorld);
     const p = mesh.geometry.attributes.position;
     for (let i = 0; i < p.count; i++) out.push({ name: mesh.name, v: new THREE.Vector3().fromBufferAttribute(p, i).applyMatrix4(m) });
+  });
+  return out;
+}
+
+/** 表面上的取樣點：比 step 大的三角形再切細，頂點很疏的低面數模型才不會漏掉中間的面 */
+function surfacePoints(root: THREE.Object3D, test: RegExp, step: number): THREE.Vector3[] {
+  const out: THREE.Vector3[] = [];
+  root.updateMatrixWorld(true);
+  const inv = root.matrixWorld.clone().invert();
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh || !test.test(mesh.name)) return;
+    const m = new THREE.Matrix4().multiplyMatrices(inv, mesh.matrixWorld);
+    const p = mesh.geometry.attributes.position;
+    const all = Array.from({ length: p.count }, (_, i) => new THREE.Vector3().fromBufferAttribute(p, i).applyMatrix4(m));
+    for (const v of all) out.push(v);
+    const index = mesh.geometry.index;
+    const n = index ? index.count : p.count;
+    const at = (i: number) => all[index ? index.getX(i) : i];
+    for (let i = 0; i + 2 < n; i += 3) {
+      const [a, b, c] = [at(i), at(i + 1), at(i + 2)];
+      const k = Math.ceil(Math.max(a.distanceTo(b), b.distanceTo(c), c.distanceTo(a)) / step);
+      for (let x = 0; k > 1 && x <= k; x++) for (let y = 0; x + y <= k; y++) out.push(a.clone().multiplyScalar(1 - (x + y) / k).addScaledVector(b, x / k).addScaledVector(c, y / k));
+    }
   });
   return out;
 }
@@ -84,9 +109,8 @@ function boundsOf(root: THREE.Object3D, node: THREE.Object3D, test = /./): THREE
   return box;
 }
 
-export function checkCar(car: CarSpec): CarIssue[] {
-  stubCanvas();
-  const model = buildCar(car);
+/** model：外部模型（.glb）由呼叫端先載入；沒有給就用車身產生器 */
+export function checkCar(car: CarSpec, model: THREE.Object3D = generated(car)): CarIssue[] {
   placeWheels(model, car);
   model.position.set(0, 0, 0);
   model.updateMatrixWorld(true);
@@ -101,7 +125,7 @@ export function checkCar(car: CarSpec): CarIssue[] {
       add('red', 'wheel', name, '找不到輪子');
       continue;
     }
-    const tyre = boundsOf(model, node, /^tyre$/);
+    const tyre = boundsOf(model, node, /^tyre\d*$/);
     const R = (tyre.max.y - tyre.min.y) / 2;
     const W = tyre.max.x - tyre.min.x;
     const c = tyre.getCenter(new THREE.Vector3());
@@ -159,7 +183,7 @@ export function checkCar(car: CarSpec): CarIssue[] {
   const key = (a: number, b: number) => `${Math.round(a / cell)},${Math.round(b / cell)}`;
   const side = new Map<string, number>();
   const top = new Map<string, number>();
-  for (const { v } of shell) {
+  for (const v of surfacePoints(model, SHELL, cell * 0.8)) {
     const k1 = key(v.z, v.y);
     side.set(k1, Math.max(side.get(k1) ?? 0, Math.abs(v.x)));
     const k2 = key(v.z, Math.abs(v.x));
@@ -191,13 +215,53 @@ export function checkCar(car: CarSpec): CarIssue[] {
   return issues;
 }
 
-export function checkAll(): CarIssue[] {
-  return CARS.flatMap((c) => checkCar(c));
+function generated(car: CarSpec): THREE.Object3D {
+  stubCanvas();
+  return buildCar(car);
+}
+
+/** Blender 的車四級都檢查；read 讀 public/ 下的檔案（Node） */
+export async function checkFull(car: CarSpec, read: (file: string) => Promise<Uint8Array>): Promise<CarIssue[]> {
+  if (!car.modelUrl) return checkCar(car);
+  const out: CarIssue[] = [];
+  for (const lod of [0, 1, 2, 3]) {
+    const raw = await read(modelPath(car, lod));
+    const model = await parseGlbCar(car, raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer);
+    out.push(...checkCar(car, model), ...checkGlb(car, model, lod));
+  }
+  return out;
+}
+
+/** 外部模型：會動的節點齊全、面數在範圍內、沒有破面（法線不是數字、面積為零的比例過高） */
+function checkGlb(car: CarSpec, model: THREE.Object3D, lod: number): CarIssue[] {
+  const issues: CarIssue[] = [];
+  const add = (part: string, detail: string, level: CarIssue['level'] = 'red') => issues.push({ car: car.id, level, kind: 'model', part, detail: `第 ${lod} 級：${detail}` });
+  for (const n of ['steering_wheel', 'wing', 'door_L_hinge', 'door_R_hinge', 'wiper_0', 'wiper_1', 'unit_screen', 'pano_screen', 'yoke_screen', 'windshield']) if (!model.getObjectByName(n)) add(n, '缺少節點');
+  let tris = 0;
+  model.traverse((o) => {
+    const g = (o as THREE.Mesh).isMesh ? (o as THREE.Mesh).geometry : null;
+    if (!g) return;
+    tris += (g.index?.count ?? 0) / 3;
+    const n = g.attributes.normal;
+    for (let i = 0; i < n.count; i++) {
+      const l = Math.hypot(n.getX(i), n.getY(i), n.getZ(i));
+      if (l > 0.5 && l < 1.5) continue;
+      add(o.name, `法線壞掉（頂點 ${i}）`);
+      break;
+    }
+  });
+  const [min, max] = [[300_000, 500_000], [100_000, 200_000], [40_000, 100_000], [15_000, 35_000]][lod];
+  if (tris < min || tris > max) add('面數', `${Math.round(tris / 1000)}k，應該在 ${min / 1000}k～${max / 1000}k`);
+  return issues;
+}
+
+export async function checkAll(read: (file: string) => Promise<Uint8Array>): Promise<CarIssue[]> {
+  return (await Promise.all(CARS.map((c) => checkFull(c, read)))).flat();
 }
 
 /** npm run scan-cars */
-export function main(): number {
-  const issues = checkAll();
+export async function main(read: (file: string) => Promise<Uint8Array>): Promise<number> {
+  const issues = await checkAll(read);
   const red = issues.filter((i) => i.level === 'red').length;
   for (const c of CARS) {
     const mine = issues.filter((i) => i.car === c.id);

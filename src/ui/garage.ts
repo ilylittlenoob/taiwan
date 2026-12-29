@@ -26,10 +26,10 @@ function radar(c: CarSpec): string {
 function specs(c: CarSpec): string {
   const { ps, nm } = peakOutput(c);
   const rows = [
-    ['引擎', c.engineLabel], ['馬力', `${ps} PS`], ['扭力', `${nm} Nm`], ['車重', `${c.mass} kg`],
+    [c.electric ? '馬達' : '引擎', c.engineLabel], ['馬力', `${ps} PS`], ['扭力', `${nm} Nm`], ['車重', `${c.mass} kg`],
     ['驅動', DRIVE[c.drive.type] + (c.drive.awd?.active ? '（電子分配）' : '') + (c.rearSteer ? '＋四輪轉向' : '')],
     ['變速箱', (c.gearboxLabel ?? `${c.gears.length} 速${c.dct ? '雙離合' : ''}`) + (c.auto ? `／自排時 ${c.auto.label ?? `${c.auto.gears.length} 速`}` : '')],
-    ...(c.layout ? [['引擎位置', LAYOUT[c.layout]]] : []),
+    ...(c.layout ? [[c.electric ? '電池位置' : '引擎位置', LAYOUT[c.layout]]] : []),
   ];
   return `<dl class="specs">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
 }

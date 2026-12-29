@@ -193,6 +193,31 @@ export class Powertrain {
     return k;
   }
 
+  /** 電動車：馬達和輪子直接相連，沒有離合器、換檔與增壓；放開油門時回充 */
+  private motor(i: PowertrainInput): { torque: number; inertia: number } {
+    const e = this.car.engine;
+    const ratio = this.ratio(this.gear);
+    const sign = Math.sign(this.gear);
+    const turning = i.driven * sign * ratio;
+    this.wheelRpm = turning * RPM;
+    this.omega = Math.max(0, turning);
+    const swap = this.automatic && this.gear < 0;
+    const throttle = (swap ? i.brake : i.throttle) * i.traction * (swap && i.speed < -8 ? 0 : 1);
+    this.load = this.gear === 0 ? 0 : throttle;
+    this.clutch = this.gear === 0 ? '分離' : '接合';
+    if (this.gear === 0) {
+      this.engineNm = this.wheelNm = 0;
+      return { torque: 0, inertia: 0 };
+    }
+    const peak = e.curve[0][1];
+    // 到達最高轉速時平順地收掉動力；快停下時回充逐漸歸零
+    const drive = throttle * engineTorque(this.car, this.rpm) * (1 - smoothstep(e.redline, e.limiter, this.rpm));
+    const regen = (1 - smoothstep(0, 0.12, throttle)) * peak * this.car.electric!.regen * smoothstep(60, 700, this.rpm);
+    this.engineNm = drive - regen;
+    this.wheelNm = this.engineNm * ratio * EFFICIENCY[this.car.drive.type] * sign;
+    return { torque: this.wheelNm, inertia: e.inertia * ratio * ratio };
+  }
+
   /** 回傳輪上扭力，以及離合器鎖住時要加到驅動輪的引擎慣量。 */
   step(i: PowertrainInput, dt: number): { torque: number; inertia: number } {
     const e = this.car.engine;
@@ -200,6 +225,7 @@ export class Powertrain {
     this.sinceShift += dt;
     this.demand = i.throttle > this.demand ? i.throttle : approach(this.demand, i.throttle, dt * 0.55);
     if (this.automatic) this.autoShift(i);
+    if (this.car.electric) return this.motor(i);
 
     const ratio = this.ratio(this.gear);
     const sign = Math.sign(this.gear);

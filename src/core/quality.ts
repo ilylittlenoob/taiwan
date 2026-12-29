@@ -51,6 +51,8 @@ export interface Quality {
   detailedTrees: boolean;
   /** 車漆金屬片與髒污 */
   carDetail: boolean;
+  /** Blender 模型的精細度：0 約 43 萬面、1 約 16 萬、2 約 7 萬、3 約 3 萬（手機） */
+  carLod: 0 | 1 | 2 | 3;
 
   /** 雲海：步進次數大於 0 時用 ray-march，否則用切片 */
   cloudSeaSteps: number;
@@ -96,7 +98,7 @@ export const QUALITY: Record<QualityId, Quality> = {
     bloom: true, ao: 'half', aa: 'taa', ssrSteps: 44, godRays: true, fogSteps: 24, cloudSteps: 36, motionBlur: true, flare: true, depthOfField: true,
     ssgi: true, contactShadows: true, aerial: true, lens: true, road: 2, terrainDetail: true, blades: 1, detailedTrees: true, carDetail: true, cloudSeaSteps: 26,
     cloudSeaLayers: 1, rainDrops: 6000, grass: 1, props: 1, particles: 1, traffic: 1, streetRange: 640, streetDetail: true, viewDistance: 8000, fogWall: false,
-    stream: 2600, terrainCell: 1, cheapMaterials: false, carReflection: 1, anisotropy: 16, spatialAudio: true, voices: 40,
+    stream: 2600, terrainCell: 1, cheapMaterials: false, carLod: 0, carReflection: 1, anisotropy: 16, spatialAudio: true, voices: 40,
   },
   high: {
     label: '高', targetFps: 60, fpsCap: 0,
@@ -104,7 +106,7 @@ export const QUALITY: Record<QualityId, Quality> = {
     bloom: true, ao: 'half', aa: 'smaa', ssrSteps: 26, godRays: false, fogSteps: 14, cloudSteps: 0, motionBlur: false, flare: true, depthOfField: false,
     ssgi: false, contactShadows: false, aerial: false, lens: false, road: 1, terrainDetail: false, blades: 0, detailedTrees: false, carDetail: true, cloudSeaSteps: 0,
     cloudSeaLayers: 14, rainDrops: 4200, grass: 0.6, props: 0.6, particles: 0.7, traffic: 0.8, streetRange: 450, streetDetail: true, viewDistance: 5000, fogWall: false,
-    stream: 2200, terrainCell: 1, cheapMaterials: false, carReflection: 0, anisotropy: 16, spatialAudio: true, voices: 32,
+    stream: 2200, terrainCell: 1, cheapMaterials: false, carLod: 1, carReflection: 0, anisotropy: 16, spatialAudio: true, voices: 32,
   },
   medium: {
     label: '中', targetFps: 60, fpsCap: 60,
@@ -112,7 +114,7 @@ export const QUALITY: Record<QualityId, Quality> = {
     bloom: true, ao: 'off', aa: 'fxaa', ssrSteps: 0, godRays: false, fogSteps: 0, cloudSteps: 0, motionBlur: false, flare: false, depthOfField: false,
     ssgi: false, contactShadows: false, aerial: false, lens: false, road: 0, terrainDetail: false, blades: 0, detailedTrees: false, carDetail: false, cloudSeaSteps: 0,
     cloudSeaLayers: 8, rainDrops: 2400, grass: 0.3, props: 0.3, particles: 0.4, traffic: 0.5, streetRange: 220, streetDetail: true, viewDistance: 3000, fogWall: true,
-    stream: 1600, terrainCell: 1.5, cheapMaterials: false, carReflection: 0, anisotropy: 8, spatialAudio: true, voices: 22,
+    stream: 1600, terrainCell: 1.5, cheapMaterials: false, carLod: 2, carReflection: 0, anisotropy: 8, spatialAudio: true, voices: 22,
   },
   low: {
     label: '低', targetFps: 60, fpsCap: 60,
@@ -120,7 +122,7 @@ export const QUALITY: Record<QualityId, Quality> = {
     bloom: false, ao: 'off', aa: 'fxaa', ssrSteps: 0, godRays: false, fogSteps: 0, cloudSteps: 0, motionBlur: false, flare: false, depthOfField: false,
     ssgi: false, contactShadows: false, aerial: false, lens: false, road: 0, terrainDetail: false, blades: 0, detailedTrees: false, carDetail: false, cloudSeaSteps: 0,
     cloudSeaLayers: 4, rainDrops: 1200, grass: 0.06, props: 0.15, particles: 0.2, traffic: 0.3, streetRange: 130, streetDetail: false, viewDistance: 1500, fogWall: true,
-    stream: 1100, terrainCell: 2, cheapMaterials: true, carReflection: 0, anisotropy: 8, spatialAudio: false, voices: 12,
+    stream: 1100, terrainCell: 2, cheapMaterials: true, carLod: 3, carReflection: 0, anisotropy: 8, spatialAudio: false, voices: 12,
   },
 };
 

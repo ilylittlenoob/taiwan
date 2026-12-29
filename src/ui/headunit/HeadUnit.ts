@@ -514,7 +514,17 @@ export class HeadUnit {
   private renderCar(f: UnitFrame): void {
     const s = f.status;
     const instant = s.instant(f.sim.speed);
-    const rows: [string, string][] = [
+    // 電動車：同一份能量計算換成電量（1 公升汽油做的功約 2.6 度電）
+    const kwh = 2.6;
+    const rows: [string, string][] = f.spec.electric ? [
+      ['車款', f.spec.name],
+      ['電池溫度', `${Math.round(s.coolant * 0.45)} °C`],
+      ['馬達溫度', `${Math.round(s.oil)} °C`],
+      ['瞬間電耗', instant === null ? `${(s.rate * kwh).toFixed(1)} kW` : `${Math.min(99, instant * kwh).toFixed(1)} kWh/100km`],
+      ['平均電耗', s.average === null ? '行駛後計算' : `${(s.average * kwh).toFixed(1)} kWh/100km`],
+      ['電量', `${Math.round(s.level * 100)}%，約 ${Math.round(s.range)} km`],
+      ['本次行駛', `${(s.distance / 1000).toFixed(1)} km`],
+    ] : [
       ['車款', f.spec.name],
       ['冷卻水溫', `${Math.round(s.coolant)} °C`],
       ['機油溫度', `${Math.round(s.oil)} °C`],

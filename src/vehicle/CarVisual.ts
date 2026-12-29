@@ -4,6 +4,7 @@ import { buildCar, CABIN_PARTS, FINE_PARTS, HEADLIGHT_OPEN, speedoMax, tachoMax 
 import { carUniforms, deformTyre, detailCarSurface, tyreUniforms, type TyreUniforms } from './carSurface';
 import { groundOf, type CarSpec, type Paint } from './cars';
 import { DIAL } from './textures';
+import { cabinGlow, GLB_CABIN, loadGlbCar, type CabinGlow } from './glbCar';
 import type { VehicleSim } from './VehicleSim';
 
 export interface CarLook {
@@ -44,18 +45,25 @@ export class CarVisual {
   private readonly heat = [80, 80];
   private wipe = 0;
   private needle = 0;
+  /** 剪刀門打開的程度 0~1，doorsOpen 是目標 */
+  private doors = 0;
+  doorsOpen = false;
+  /** 主動尾翼：升起的程度、立起來當空氣煞車的程度 */
+  private wingUp = 0;
+  private airbrake = 0;
   /** 髒污程度 0~1，開越久越髒，雨天會洗掉 */
   dirt = 0.06;
 
   constructor(
     readonly root: THREE.Object3D,
     readonly car: CarSpec,
+    private readonly glow_: CabinGlow | null = null,
   ) {
     this.rebind();
 
     // 每一支尾管都噴火（四出排氣是 exhaust、exhaust_2～exhaust_4）
     const tips = ['exhaust', ...[2, 3, 4, 5, 6].map((i) => `exhaust_${i}`)].map((n) => this.nodes.get(n)).filter((n) => !!n);
-    for (const tip of tips.length ? tips : [root]) {
+    for (const tip of tips.length || car.electric ? tips : [root]) {
       const flame = new THREE.Group();
       for (const [r, len, c] of [[0.05, 0.5, 1], [0.028, 0.28, 2.2]]) {
         const geo = new THREE.ConeGeometry(r, len, 12, 1, true).rotateX(-Math.PI / 2).translate(0, 0, -len / 2);
@@ -154,23 +162,19 @@ export class CarVisual {
     this.cabinShown = cabin;
     this.root.traverse((o) => {
       if (CABIN_PARTS.has(o.name)) o.visible = cabin;
+      else if (this.glow_ && GLB_CABIN.test(o.name)) o.visible = cabin;
       else if (FINE_PARTS.has(o.name)) o.visible = this.detailed;
     });
   }
 
   /** CarSpec.modelUrl 有值時載入 .glb；沒有設定或載入失敗時用車身產生器。 */
-  static async create(car: CarSpec): Promise<CarVisual> {
-    const url = car.modelUrl;
-    if (url) {
+  static async create(car: CarSpec, lod = 0): Promise<CarVisual> {
+    if (car.modelUrl) {
       try {
-        const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
-        const gltf = await new GLTFLoader().loadAsync(url);
-        gltf.scene.traverse((o) => {
-          if (o instanceof THREE.Mesh) o.castShadow = o.receiveShadow = true;
-        });
-        return new CarVisual(gltf.scene, car);
+        const glow = cabinGlow();
+        return new CarVisual(await loadGlbCar(car, lod, glow), car, glow);
       } catch (err) {
-        console.warn(`無法載入車輛模型 ${url}，改用內建模型`, err);
+        console.warn(`無法載入車輛模型 ${car.modelUrl}，改用內建模型`, err);
       }
     }
     return new CarVisual(buildCar(car), car);
@@ -216,7 +220,7 @@ export class CarVisual {
       n.rotation.set(w.spin % (Math.PI * 2), w.front ? -sim.steerAngle : 0, 0, 'YXZ');
     });
     const steering = this.nodes.get('steering_wheel');
-    if (steering) steering.rotation.z = (sim.steerAngle / this.car.steer.max) * 4.2;
+    if (steering) steering.rotation.z = (sim.steerAngle / this.car.steer.max) * (this.car.yoke ?? 4.2);
 
     this.headlights = approach(this.headlights, lightsOn ? 1 : 0, dt / 0.55);
     const lift = smoothstep(0, 1, this.headlights) * HEADLIGHT_OPEN;
@@ -228,6 +232,7 @@ export class CarVisual {
     this.glow('tail_light', sim.braking ? 2.4 : lightsOn ? 0.7 : 0.12);
     this.glow('reverse_light', sim.gear < 0 ? 3 : 0);
 
+    if (this.glow_) this.moving(dt, sim, lightsOn);
     this.instruments(dt, sim);
     this.brakes(dt, sim);
     if (this.detailed) this.weather(dt, sim);
@@ -242,6 +247,54 @@ export class CarVisual {
       const k = this.flameTime / FLAME_TIME;
       flame.scale.set(0.7 + k * 0.6, 0.7 + k * 0.6, 0.4 + Math.random() * 0.8);
     }
+  }
+
+  /** Blender 車款會動的部分：剪刀門、主動尾翼、座艙光 */
+  private moving(dt: number, sim: VehicleSim, lightsOn: boolean): void {
+    this.doors = approach(this.doors, this.doorsOpen ? 1 : 0, dt / 1.4);
+    const swing = smoothstep(0, 1, this.doors);
+    for (const [name, side] of [['door_L_hinge', 1], ['door_R_hinge', -1]] as const) {
+      const n = this.nodes.get(name);
+      // 先往外推一點點離開門框，再往上掀
+      if (n) n.rotation.set(-1.05 * swing, 0, -side * 0.16 * smoothstep(0, 0.25, this.doors));
+    }
+    const v = Math.abs(sim.speed);
+    const up = v > 22 ? 1 : v < 14 ? 0 : this.wingUp > 0.5 ? 1 : 0;
+    this.wingUp = approach(this.wingUp, up, dt / 0.9);
+    this.airbrake = approach(this.airbrake, sim.braking && v > 25 ? 1 : 0, dt / 0.22);
+    const wing = this.nodes.get('wing');
+    if (wing) {
+      wing.userData.y ??= wing.position.y;
+      wing.position.y = wing.userData.y + 0.11 * smoothstep(0, 1, this.wingUp) + 0.03 * this.airbrake;
+      wing.rotation.x = 0.1 * this.wingUp + 0.5 * this.airbrake;
+    }
+    this.glow_!.uToCar.value.copy(this.root.matrixWorld).invert();
+    this.glow_!.uFloor.value = groundOf(this.car);
+    // 螢幕全天都亮，白天被日光蓋過
+    this.glow_!.uDash.value.setRGB(0.28, 0.85, 1).multiplyScalar(lightsOn ? 9 : 5);
+  }
+
+  /** 弧形全景螢幕與方向盤螢幕；沒有的車不做事 */
+  get hasPano(): boolean {
+    return this.materials.has('pano_screen');
+  }
+
+  setPano(main: THREE.Texture, yoke: THREE.Texture, brightness: number): void {
+    for (const [name, map] of [['pano_screen', main], ['yoke_screen', yoke]] as const) {
+      const m = this.materials.get(name);
+      if (!m) continue;
+      if (m.emissiveMap !== map) {
+        m.emissiveMap = map;
+        m.emissive.setRGB(1, 1, 1);
+        m.needsUpdate = true;
+      }
+      m.emissiveIntensity = brightness * 1.25;
+    }
+  }
+
+  /** 方向盤轉到底是 ±1，螢幕上顯示用 */
+  steerShown(sim: VehicleSim): number {
+    return sim.steerAngle / this.car.steer.max;
   }
 
   /** 指針、雨刷 */
@@ -295,7 +348,7 @@ export class CarVisual {
       if (!(o instanceof THREE.Mesh || o instanceof THREE.LineSegments)) return;
       o.geometry.dispose();
       for (const m of [o.material].flat() as THREE.MeshPhysicalMaterial[]) {
-        for (const t of [m.map, m.normalMap, m.emissiveMap, m.clearcoatNormalMap]) t?.dispose();
+        for (const t of [m.map, m.normalMap, /_screen$/.test(m.name) ? null : m.emissiveMap, m.clearcoatNormalMap]) t?.dispose();
         m.dispose();
       }
     });

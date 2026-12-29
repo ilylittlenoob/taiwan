@@ -10,6 +10,7 @@ export function engineLoop(sampleRate: number, rpm: number, s: SoundSpec, seed: 
   const cycles = Math.max(6, Math.round(rpm / 150)); // 約 0.8 秒，長到聽不出重複
   const n = Math.round((cycles * 120 * sampleRate) / rpm);
   const interval = n / (cycles * s.firings);
+  if (s.motor) return motorLoop(n, cycles, seed);
   const r = rng(seed);
   const cylinder = Array.from({ length: s.firings }, () => 1 + (r() - 0.5) * 2 * s.uneven);
 
@@ -66,6 +67,27 @@ export function engineLoop(sampleRate: number, rpm: number, s: SoundSpec, seed: 
   for (const v of out) peak = Math.max(peak, Math.abs(v));
   const norm = Math.min(0.32 / level, 0.9 / peak);
   return out.map((v) => v * norm);
+}
+
+/** 電動馬達：極低頻的轉子聲，疊上齒輪與電磁的幾個諧波；沒有爆發的脈衝，也沒有刺耳的高頻 */
+function motorLoop(n: number, cycles: number, seed: number): Float32Array {
+  const r = rng(seed);
+  const turns = cycles * 2; // 四行程的一個循環是兩轉
+  const parts = [[1, 0.5], [2, 0.42], [3, 0.2], [4, 0.34], [6, 0.12], [8, 0.1]].map(([k, a]) => ({ k: k * turns, a, p: r() * Math.PI * 2 }));
+  const out = new Float32Array(n);
+  let peak = 0;
+  for (let i = 0; i < n; i++) {
+    const t = (i / n) * Math.PI * 2;
+    // 緩慢的強弱起伏，聽起來是兩具馬達稍微不同步
+    const beat = 1 + 0.14 * Math.sin(t * 3 + 1);
+    let v = 0;
+    for (const q of parts) v += q.a * Math.sin(t * q.k + q.p);
+    out[i] = v * beat;
+    peak = Math.max(peak, Math.abs(out[i]));
+  }
+  const level = Math.sqrt(out.reduce((a, v) => a + v * v, 0) / n);
+  const k = Math.min(0.24 / level, 0.9 / peak);
+  return out.map((v) => v * k);
 }
 
 /** 各層引擎聲在某轉速下的音量，相鄰兩層等功率交叉淡化。 */

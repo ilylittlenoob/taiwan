@@ -52,6 +52,7 @@ import { pausePage, titlePage, type GameActions } from '../ui/pages';
 import { CarStatus } from '../vehicle/CarStatus';
 import { CarVisual } from '../vehicle/CarVisual';
 import { Smoke } from '../vehicle/Smoke';
+import { PanoScreen } from '../ui/headunit/pano';
 import { eyePosition, lampPosition } from '../vehicle/buildCar';
 import { carById, diffLabel, DIFF_MODES, groundOf } from '../vehicle/cars';
 import { FreeCamera } from '../vehicle/FreeCamera';
@@ -189,6 +190,8 @@ export class Game {
   private readonly turntable = new Turntable();
   /** 車庫開啟時車子放在轉盤上 */
   private garage = false;
+  /** 弧形全景螢幕，第一次用到才建立 */
+  private pano: PanoScreen | null = null;
   private photo: PhotoState | null = null;
   private readonly free = new FreeCamera();
   private carJob = 0;
@@ -675,7 +678,7 @@ export class Game {
     s.env = new Environment(this.scene, this.renderer.gl, { ...s.mode.env, hour }, next);
     s.lamps.root.removeFromParent();
     s.lamps.dispose();
-    if (old.cheapMaterials !== next.cheapMaterials || old.carDetail !== next.carDetail) void this.loadCar();
+    if (old.cheapMaterials !== next.cheapMaterials || old.carDetail !== next.carDetail || (old.carLod !== next.carLod && carById(this.settings.car).modelUrl)) void this.loadCar();
     s.lamps = new Headlights(next, lampPosition(s.car.car));
     this.visual.root.add(s.lamps.root);
     if (force || needsScene(old, next)) {
@@ -700,7 +703,7 @@ export class Game {
   private async loadCar(): Promise<void> {
     const job = ++this.carJob;
     const spec = carById(this.settings.car);
-    const visual = await CarVisual.create(spec);
+    const visual = await CarVisual.create(spec, this.quality.carLod);
     if (job !== this.carJob) return visual.dispose(); // 快速切換時只留最後一台
     if (this.quality.cheapMaterials) cheapen(visual.root);
     visual.rebind();
@@ -1455,7 +1458,8 @@ export class Game {
       this.pos.copy(root.position);
     }
     this.visual.wetness = Math.max(env.preset.rain, env.preset.wet * 0.5);
-    this.visual.update(time, car, this.lights);
+    this.visual.doorsOpen = this.garage;
+    this.visual.update(this.garage ? dt : time, car, this.lights);
     s.lamps.update(this.visual.headlights, env.mist, env.light.night);
     if (level instanceof CityLevel) level.setNight(env.light.night);
     this.traffic?.render(env.light.night > 0.4, this.chase.camera.position);
@@ -1559,6 +1563,10 @@ export class Game {
     // 白天亮、晚上與隧道內調暗
     this.glow = damp(this.glow, lerp(0.95, 0.42, Math.max(night, tunnel * 0.7)), 1.5, dt);
     this.visual.setScreen(this.unit.screen.texture, this.glow);
+    if (this.visual.hasPano) {
+      if (inside || this.photo || this.garage) (this.pano ??= new PanoScreen()).update(dt, frame, this.unit.gps, this.unit.nowPlaying || null, this.visual.steerShown(car));
+      if (this.pano) this.visual.setPano(this.pano.texture, this.pano.yokeTexture, this.glow);
+    }
     this.navMap.update(dt, this.settings.navMap && this.state === 'driving', frame, this.unit.gps);
   }
 

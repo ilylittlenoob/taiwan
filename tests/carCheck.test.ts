@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { checkCar } from '../src/vehicle/carCheck';
+import { readFile } from 'node:fs/promises';
+import { checkCar, checkFull } from '../src/vehicle/carCheck';
 import { CARS } from '../src/vehicle/cars';
 
 describe('車輛模型穿模檢查', () => {
-  it('每台車紅色 0', () => {
-    const red = CARS.flatMap((c) => checkCar(c)).filter((i) => i.level === 'red');
+  it('每台車紅色 0', async () => {
+    const all = await Promise.all(CARS.map((c) => checkFull(c, (f) => readFile(`public/${f}`))));
+    const red = all.flat().filter((i) => i.level === 'red');
     expect(red.map((i) => `${i.car} ${i.kind} ${i.part}：${i.detail}`)).toEqual([]);
   }, 60000);
 

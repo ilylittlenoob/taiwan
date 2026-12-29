@@ -51,6 +51,7 @@ function profile(pts: P2[], smooth: boolean): (x: number) => number {
 export function lampPosition(car: CarSpec): { x: number; y: number; z: number } {
   const s = car.shape;
   const ground = groundOf(car);
+  if (car.lamp) return { x: car.lamp[0], y: ground + car.lamp[1], z: car.lamp[2] };
   if (s.popup) return { x: s.popup.x, y: ground + profile(s.belt, s.smooth)(s.popup.z) + 0.13, z: s.popup.z + s.popup.d + 0.08 };
   const l = s.lamps ?? { x: [0.4, 0.7], y: [0.6, 0.7] };
   return { x: (l.x[0] + l.x[1]) / 2, y: ground + (l.y[0] + l.y[1]) / 2, z: s.front + 0.03 };
@@ -58,6 +59,7 @@ export function lampPosition(car: CarSpec): { x: number; y: number; z: number } 
 
 /** 駕駛的眼睛位置（車身座標），車內視角使用 */
 export function eyePosition(car: CarSpec): { x: number; y: number; z: number } {
+  if (car.eye) return { x: car.eye[0], y: groundOf(car) + car.eye[1], z: car.eye[2] };
   const s = car.shape;
   const belt = profile(s.belt, s.smooth)(s.cowl);
   const roof = Math.max(...s.roof.map((p) => p[1]));

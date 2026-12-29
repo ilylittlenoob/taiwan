@@ -66,7 +66,7 @@ export function sourcePositions(car: CarSpec) {
     engine,
     intake: new Vector3(-0.35, y + 0.65, s.front - 0.45),
     turbo: new Vector3(0.35, y + 0.6, engine.z + 0.1),
-    exhaust: new Vector3(s.exhausts.reduce((a, b) => a + b, 0) / s.exhausts.length, y + 0.3, s.rear),
+    exhaust: new Vector3(s.exhausts.reduce((a, b) => a + b, 0) / Math.max(1, s.exhausts.length), y + 0.3, s.rear),
     /** 車頂、左後照鏡、右後照鏡 */
     wind: [new Vector3(0, y + roof, s.cowl - 0.5), new Vector3(s.halfWidth, y + 0.95, s.cowl - 0.2), new Vector3(-s.halfWidth, y + 0.95, s.cowl - 0.2)],
     /** 車門喇叭：左前、右前、左後、右後，以及中央 */

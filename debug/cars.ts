@@ -4,6 +4,7 @@
  */
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { cabinGlow, loadGlbCar } from '../src/vehicle/glbCar';
 import { buildCar, eyePosition } from '../src/vehicle/buildCar';
 import { MODEL_LIST, MODELS, modelGeometry } from '../src/traffic/models';
 import { placeWheels } from '../src/vehicle/carCheck';
@@ -73,7 +74,7 @@ function trafficCar(id: (typeof MODEL_LIST)[number], paint: number): THREE.Objec
     }
   return root;
 }
-const scenes = (traffic ? (MODEL_LIST as unknown as typeof list) : list).map((car, i) => {
+const scenes = await Promise.all((traffic ? (MODEL_LIST as unknown as typeof list) : list).map(async (car, i) => {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x8d969e);
   scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -89,7 +90,9 @@ const scenes = (traffic ? (MODEL_LIST as unknown as typeof list) : list).map((ca
   const id = car as unknown as (typeof MODEL_LIST)[number];
   const model: THREE.Object3D = traffic
     ? trafficCar(id, TRAFFIC_PAINTS[i % TRAFFIC_PAINTS.length])
-    : buildCar(car);
+    : car.modelUrl
+      ? await loadGlbCar(car, Number(q.get('lod') ?? 0), cabinGlow())
+      : buildCar(car);
   if (traffic) model.scale.setScalar(4.5 / Math.max(4.5, MODELS[id].length));
   else placeWheels(model, car);
   // 剖面：拿掉車頂與玻璃看內裝
@@ -125,7 +128,7 @@ const scenes = (traffic ? (MODEL_LIST as unknown as typeof list) : list).map((ca
   label.style.top = `${30 + Math.floor(i / cols) * h + 4}px`;
   document.body.append(label);
   return { scene, camera };
-});
+}));
 
 renderer.setScissorTest(true);
 scenes.forEach(({ scene, camera }, i) => {
