@@ -747,7 +747,7 @@ class Cabin:
                 p = [tuple(on(t, s * (.30 - .10 * (9.3 - t) / 4), .016)) for t in np.linspace(9.35, 5.6, 16)] + [tuple(on(5.1, s * .10, .03)), tuple(on(4.6, s * .04, .045))]
                 self.add(strap([(cx + s * .075, dy + .80 * k, dz - .60 * k), (cx + s * .072, dy + .885 * k, dz - .545 * k)] + p, .046, harness))
             q = self.add(lathe('buckle', [(0, .016), (.018, .015), (.026, .010), (.028, 0)], 28, m.gun, axis='z')); q.rotation_euler = (math.radians(35), 0, math.pi); q.location = G(tuple(on(4.55, 0, .055)))
-        if badge: t = text('badge', badge, .022, thread or m.stitch, .0006); place(t, tuple(on(10.5 if not headrest else 9.0, 0, .013)), tilt=math.radians(10)); self.add(t)
+        if badge: t = text('badge', badge, .022, thread or m.stitch, .0006); place(t, tuple(on(10.5 if not headrest else 9.0, 0, .013)), tilt=math.radians(10), yaw=math.pi); self.add(t)
 
     def wheel(self, at, lean, r=.175, tube_r=.0155, flat=0, spokes=3, mats=None, hub=.045, name='', keys=(), hub_mat=None, marker=None, screen=None, paddles=None, squeeze=1.0):
         """圓形方向盤：steering_column（傾角）→ steering_wheel（遊戲轉動 z）；flat 是平底的程度"""

@@ -197,7 +197,7 @@ def seats(m, add):
             p = [(cx + s * .075, .80, -.61), (cx + s * .072, .875, -.545)] + p
             add(strap(p, .046, m.strap))
         add(lathe('buckle', [(0, .016), (.018, .015), (.026, .010), (.028, 0)], 28, m.gun, axis='z')); q = out_last(add); q.rotation_euler = (math.radians(35), 0, math.pi); q.location = G(tuple(at(4.55, 0, .055)))
-        t = text('badge', 'YORUHA', .022, m.stitch, .0006); place(t, tuple(np.array(at(10.5, 0, .012))), tilt=math.radians(8)); add(t)
+        t = text('badge', 'YORUHA', .022, m.stitch, .0006); place(t, tuple(np.array(at(10.5, 0, .012))), tilt=math.radians(8), yaw=math.pi); add(t)
 
 
 def out_last(add): return add.__closure__[0].cell_contents[-1]
