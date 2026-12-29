@@ -81,12 +81,33 @@ def make(name, color=(.05, .05, .05), rough=.5, metal=0, coat=0, coat_rough=.05,
     return m
 
 
+def plaid(colors):
+    """格紋布：經緯交錯的斜紋；colors＝(底色, 寬條, 細條)"""
+    a, b, c = (np.array(q, float) for q in colors); t = np.arange(SIZE) % 256
+    band = np.where(((t > 40) & (t < 104))[:, None], b, a); band = np.where((((t > 150) & (t < 160)) | ((t > 176) & (t < 186)))[:, None], c, band)
+    yy, xx = np.mgrid[0:SIZE, 0:SIZE]; w = ((xx + yy) // 4 % 2)[..., None]
+    img = np.where(w == 0, band[None, :, :], band[:, None, :]) * (.86 + .14 * np.sin(xx * np.pi / 2) * np.sin(yy * np.pi / 2))[..., None]
+    h = np.abs(np.sin(xx * np.pi / 4)) * np.abs(np.sin(yy * np.pi / 4))
+    return img, _normal(h, 1.2)
+
+
+def worn(color):
+    """磨損皮革：受力處露出淺色的底，有細刮痕"""
+    n = _blur(rng.random((SIZE, SIZE)), 22); n = (n - n.min()) / (n.max() - n.min()); f = _blur(rng.random((SIZE, SIZE)), 1.6); f = (f - f.min()) / (f.max() - f.min())
+    k = np.clip((n * .7 + f * .5 - .60) * 3.4, 0, 1)
+    for _ in range(70):
+        x, y, a, l = rng.random() * SIZE, rng.random() * SIZE, rng.random() * np.pi, 20 + rng.random() * 70
+        for t in np.linspace(0, l, int(l * 1.5)): k[int(y + np.sin(a) * t) % SIZE, int(x + np.cos(a) * t) % SIZE] = max(.55, k[int(y + np.sin(a) * t) % SIZE, int(x + np.cos(a) * t) % SIZE])
+    c = np.array(color)[None, None]; return np.sqrt(np.clip(c * (1 - k[..., None]) + (c * 3.4 + .03) * k[..., None], 0, 1))
+
+
 class Mats:
-    def __init__(self):
+    def __init__(self, theme=None):
+        T = theme or {}
         L = _image('leather_n', leather(), True); S = _image('suede_n', suede(), True)
         c, cn = carbon(); C = _image('carbon_c', np.sqrt(c) * .92); CN = _image('carbon_n', cn, True)
         bn, _ = brushed(); B = _image('brushed_n', bn, True)
-        cy = (.03, .72, 1)
+        cy = T.get('neon', (.03, .72, 1))
         # 外觀
         self.paint = make('paint_upper', (.0058, .0062, .0074), .5, .15, .18, .4)
         self.accent = make('paint_lower', (.006, .006, .007), .16, .2, 1, .04)
@@ -95,7 +116,7 @@ class Mats:
         self.liner = make('liner', (.009, .009, .010), .9)
         self.glass = make('glass', (.012, .018, .022), .02, 0, alpha=.42)
         self.lampglass = make('lamp_glass', (.02, .03, .035), .02, 0, alpha=.22)
-        self.drl = make('drl_cyan', (.02, .3, .4), .3, emit=cy, power=6)
+        self.drl = make(T.get('drl', 'drl_cyan'), tuple(.4 * c for c in cy), .3, emit=cy, power=6)
         self.lens = make('headlight_lens', (.75, .82, .86), .08, .2, emit=(.86, .94, 1), power=.01)
         self.tail = make('tail_light', (.25, .004, .006), .25, emit=(1, .012, .02), power=1.2)
         self.reverse = make('reverse_light', (.6, .6, .6), .3, emit=(1, 1, 1), power=.01)
@@ -118,7 +139,16 @@ class Mats:
         self.knob = make('knob', (.028, .03, .033), .38, .3)
         self.label = make('label', (.55, .85, .95), .5, emit=(.35, .85, 1), power=.9)
         self.warn = make('label_amber', (.8, .4, .05), .5, emit=(1, .42, .04), power=.9)
-        self.ambient = make('ambient', (.02, .3, .4), .4, emit=cy, power=2.2)
+        self.ambient = make('ambient', tuple(.4 * c for c in T.get('ambient', cy)), .4, emit=T.get('ambient', cy), power=2.2)
         self.pano = make('pano_screen', (.004, .005, .006), .16, emit=(0, 0, 0), power=0)
         self.unit = make('unit_dark', (.004, .005, .006), .16)
         self.yokescreen = make('yoke_screen', (.004, .005, .006), .16)
+
+        if not T: return
+        # ── 其他車款的配色 ──
+        for k, kw in T.get('set', {}).items(): setattr(self, k, make(**kw))
+        self.gloss = self.accent; self.gloss.name = 'gloss_black'
+        self.second = make('paint_lower', *T['second'])
+        if 'plaid' in T:
+            p, pn = plaid(T['plaid']); self.cloth = make('plaid', (.5, .5, .5), .92, normal=_image('plaid_n', pn, True), nk=.5, base=_image('plaid_c', p), scale=.22)
+        if 'worn' in T: self.leather = make('leather', T['worn'], .6, normal=L, nk=.8, base=_image('worn_c', worn(T['worn'])), scale=.34)

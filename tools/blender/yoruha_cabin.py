@@ -4,69 +4,9 @@
 pano_screen（弧形全景）、yoke_screen（方向盤中央）、節點 unit_anchor（車機螢幕的位置，25 × 14.65 cm）。
 """
 from yoruha_ext import *
-from yoruha_parts import ribbon
+from car import _flip
 
 EYE = np.array((.36, .925, -.22))
-
-
-def subd(o, levels=2):
-    mod(o, 'SUBSURF', levels=levels, render_levels=levels); bake(o); return shade(o)
-
-
-def surf(name, rows, mat, thick=0, levels=None, close=False, offset=-1):
-    """控制點格 → 細分曲面"""
-    n = len(rows[0]); v = [tuple(p) for r in rows for p in r]
-    f = [(j * n + i, j * n + (i + 1) % n, (j + 1) * n + (i + 1) % n, (j + 1) * n + i) for j in range(len(rows) - 1) for i in range(n if close else n - 1)]
-    o = obj(name, v, f, mat)
-    recalc(o)
-    if thick: mod(o, 'SOLIDIFY', thickness=thick, offset=offset); bake(o)
-    return subd(o, levels if levels is not None else [2, 2, 1, 1][LOD])
-
-
-def stitch(paths, m, lift=.0006, pitch=.0085, mat=None):
-    """縫線：一針一針的真實幾何"""
-    if LOD > 1: return []
-    if LOD == 1: pitch *= 2.2
-    v, f = [], []
-    for path in paths:
-        P = np.array(path, float); d = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
-        for s in np.arange(0, d[-1] - pitch, pitch):
-            a, b = (np.array([np.interp(q, d, P[:, k]) for k in range(3)]) for q in (s, s + pitch * .66))
-            t = b - a; L = np.linalg.norm(t)
-            if L < 1e-5: continue
-            t /= L; u = np.cross(t, (.31, .87, .39)); u /= np.linalg.norm(u); w = np.cross(t, u); r = .00075; i = len(v)
-            c = (a + b) / 2
-            v += [tuple(a), *(tuple(c + (u * x + w * y) * r) for x, y in ((1, 0), (0, 1), (-1, 0), (0, -1))), tuple(b)]
-            f += [(i, i + 1 + k, i + 1 + (k + 1) % 4) for k in range(4)] + [(i + 5, i + 1 + (k + 1) % 4, i + 1 + k) for k in range(4)]
-    return [obj('stitch', v, f, mat or m.stitch)] if v else []
-
-
-def drop(o, pts, d=(0, -1, 0), far=.5, lift=.0008):
-    """把線投影到物件表面"""
-    me = o.data
-    tree = BVHTree.FromPolygons([o.matrix_basis @ v.co for v in me.vertices], [tuple(p.vertices) for p in me.polygons])
-    D = Vector(G(d)).normalized(); out = []
-    for p in pts:
-        h = tree.ray_cast(Vector(G(p)) - D * far, D)
-        if h[0]: out.append(UNG(h[0] - D * lift))
-    return out
-
-
-def place(o, at, look=None, tilt=0, yaw=0):
-    """朝駕駛的面板：正面是本地 +Z（Blender 文字平面），tilt 往上仰、yaw 往駕駛轉"""
-    o.matrix_basis = Matrix.Translation(G(at)) @ facing(tilt, yaw) @ o.matrix_basis
-    return o
-
-
-def facing(tilt=0, yaw=0):
-    """文字平面 (x 右, y 上, z 正面) → 面向車尾（駕駛）；tilt 0 是直立，90 度是平躺朝上"""
-    # 駕駛看出去的右邊是遊戲 -x，也就是 Blender -x；上是 +z；正面是遊戲 -z = Blender +y
-    base = Matrix(((-1, 0, 0), (0, 0, 1), (0, 1, 0))).to_4x4()
-    return Matrix.Rotation(yaw, 4, 'Z') @ Matrix.Rotation(tilt, 4, 'X') @ base
-
-
-def label(s, size, at, mat, tilt=0, yaw=0):
-    return place(text('label', s, size, mat, .0002), at, tilt=tilt, yaw=yaw) if FINE else None
 
 
 def build(m, b, doors):
@@ -263,16 +203,6 @@ def seats(m, add):
 def out_last(add): return add.__closure__[0].cell_contents[-1]
 
 
-def strap(p, w, mat):
-    """左右方向保持水平的織帶"""
-    P = [np.array(q) for q in bez(p, 4)]; v = []
-    for i, q in enumerate(P):
-        for e in (-1, -.92, .92, 1): v.append((q[0] + e * w / 2, q[1], q[2]))
-    o = recalc(obj('harness', v, [(i * 4 + j, i * 4 + j + 1, i * 4 + j + 5, i * 4 + j + 4) for i in range(len(P) - 1) for j in range(3)], mat))
-    mod(o, 'SOLIDIFY', thickness=.0022, offset=0); bake(o)
-    return shade(o)
-
-
 def yoke(m, add):
     """Yoke：以本地座標建模，轉軸在原點，正面朝 -z（駕駛）"""
     col = empty('steering_column', (.36, .628, .205)); col.rotation_euler = (math.radians(-20) * -1, 0, 0)
@@ -342,9 +272,6 @@ def door_cards(m, b, doors):
         if s > 0: _flip(q)
         q.location = G((X(z0, y0, .048), y0, z0))
     remove(card)
-
-
-def _flip(o): o.data.transform(((-1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1))); o.data.flip_normals()
 
 
 def overhead(m, b, add):

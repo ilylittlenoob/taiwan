@@ -17,20 +17,6 @@ import yoruha_parts as P, look
 from mats import Mats
 
 
-def box_uv(o):
-    """有貼圖的材質：依面的方向投影，單位是公尺 ÷ 貼圖大小"""
-    me = o.data
-    tile = [s.get('tile', 0) if s else 0 for s in me.materials]
-    if not any(tile) or me.uv_layers: return
-    uv = me.uv_layers.new(name='UVMap').data
-    for p in me.polygons:
-        t = tile[p.material_index] or 1
-        n = [abs(c) for c in p.normal]; a = n.index(max(n))
-        i, j = [(1, 2), (0, 2), (0, 1)][a]
-        for l in p.loop_indices:
-            c = me.vertices[me.loops[l].vertex_index].co; uv[l].uv = (c[i] / t, c[j] / t)
-
-
 def build():
     reset(); m = Mats()
     b = exterior(m)

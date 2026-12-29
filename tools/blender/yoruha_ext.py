@@ -1,129 +1,9 @@
 """夜刃的外觀：鈑件切割、輪子"""
-import sys, os, time
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from kit import *
-from mathutils.geometry import delaunay_2d_cdt
+from car import *
+from car import _mx
 import yoruha_body as shape
-from mats import Mats
 
-ARGV = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else sys.argv[1:]
-opt = lambda k, d=None: ARGV[ARGV.index(k) + 1] if k in ARGV else d
-LOD = int(opt('--lod', 0))
 AXLE, R, TX, TW = 1.35, .35, .835, .25
-GAP = .0036                       # 鈑件縫 3.6 mm
-SEG = [96, 56, 36, 22][LOD]       # 圓形零件的分段
-FINE = LOD <= 1
-T0 = time.time()
-say = lambda *a: print(f'[{time.time() - T0:5.1f}s]', *a, flush=True)
-
-
-def inside(p, poly):
-    r = False
-    for i in range(len(poly)):
-        (x1, y1), (x2, y2) = poly[i - 1], poly[i]
-        if (y1 > p[1]) != (y2 > p[1]) and p[0] < (x2 - x1) * (p[1] - y1) / (y2 - y1) + x1: r = not r
-    return r
-
-
-def flip(pts): return [(-x, y) for x, y in reversed(pts)]
-
-
-class Body:
-    """由連續曲面切出的鈑件"""
-    def __init__(self, m):
-        self.m = m
-        full = shape.skin([4, 3, 3, 2][LOD])
-        ref = shape.skin(4); self.skin = Skin(ref); remove(ref)
-        self.solid = full
-        self.shell = self.hollow('body_shell', .016)
-        self.parts = {}
-
-    def offset(self, d, level=3):
-        o = shape.skin(min(level, 2))
-        n = [v.normal.copy() for v in o.data.vertices]
-        for v, k in zip(o.data.vertices, n): v.co -= k * d
-        return o
-
-    def hollow(self, name, t, at=0):
-        o = copy(self.solid, name) if not at else self.offset(at, 3)
-        o.name = name
-        return boolean(o, self.offset(at + t))
-
-    def cutter(self, pts, axis, span, d): return prism('cut', offset_poly(pts, d), axis, *span)
-
-    def take(self, name, pts, axis, span, gap=GAP, frm=None, mat=None, both=False):
-        """切出一塊鈑件（四周留縫），原處留下對應的洞"""
-        src = frm or self.shell
-        for s, p in ([(1, pts)] if not both else [(1, pts), (-1, pts)]):
-            sp = span if s > 0 else (-span[1], -span[0])
-            piece = copy(src, name if not both else f'{name}_{"L" if s > 0 else "R"}')
-            boolean(piece, self.cutter(p, axis, sp, -gap / 2), 'INTERSECT')
-            boolean(src, self.cutter(p, axis, sp, gap / 2))
-            if mat: piece.data.materials.clear(); piece.data.materials.append(mat)
-            self.parts[piece.name] = piece
-        return piece
-
-    def cut(self, pts, axis, span, frm=None, both=False):
-        for s in ((1, -1) if both else (1,)):
-            p, sp = pts, span
-            if s < 0:
-                if axis == 'x': sp = (-span[1], -span[0])
-                else: p = flip(pts)
-            boolean(frm or self.shell, prism('cut', p, axis, *sp))
-
-    def groove(self, path, w, d, frm=None):
-        """沿著曲面挖一條槽"""
-        boolean(frm or self.shell, sweep('g', path, [(-w / 2, -d), (w / 2, -d), (w / 2, d), (-w / 2, d)], caps=True))
-
-    def side_path(self, zy, s=1, out=0):
-        r = []
-        for z, y in zy:
-            h = self.skin.cast((3 * s, y, z), (-s, 0, 0))
-            if h: r.append(tuple(np.array(h[0]) + np.array(h[1]) * out))
-        return r
-
-    def top_path(self, xz, out=0):
-        r = []
-        for x, z in xz:
-            h = self.skin.cast((x, 3, z), (0, -1, 0))
-            if h: r.append(tuple(np.array(h[0]) + np.array(h[1]) * out))
-        return r
-
-    def front_path(self, xy, out=0, back=False):
-        r = []
-        for x, y in xy:
-            h = self.skin.cast((x, y, -4 if back else 4), (0, 0, 1 if back else -1))
-            if h: r.append(tuple(np.array(h[0]) + np.array(h[1]) * out))
-        return r
-
-    def panel(self, name, pts, axis, mat, out=.0, t=.006, s=1, step=.02, r=0, parent=None):
-        """貼著曲面的面板：輪廓投影到曲面，out 往外推，有厚度"""
-        p = dense(round_poly(pts, r) if r else pts, step)
-        p = [q for i, q in enumerate(p) if math.dist(q, p[i - 1]) > 2e-4]
-        cast = {'x': lambda a: self.skin.cast((3 * s, a[1], a[0]), (-s, 0, 0)), 'y': lambda a: self.skin.cast((a[0], 3, a[1]), (0, -1, 0)),
-                'z': lambda a: self.skin.cast((a[0], a[1], 4 * s), (0, 0, -s))}[axis]
-        # 邊界加上內部格點，做約束三角化
-        xs, ys = [q[0] for q in p], [q[1] for q in p]
-        g = [(x, y) for x in np.arange(min(xs) + step / 2, max(xs), step) for y in np.arange(min(ys) + step / 2, max(ys), step)
-             if inside((x, y), p) and min(math.dist((x, y), q) for q in p) > step * .45]
-        n = len(p)
-        co, _, tri, *_ = delaunay_2d_cdt([Vector(q) for q in p + g], [], [list(range(n))], 1, 1e-6)
-        vs = []
-        for q in co:
-            h = cast((q.x, q.y)) or ((0, 0, 0), (0, 1, 0))
-            vs.append(G(np.array(h[0]) + np.array(h[1]) * out))
-        bm = bmesh.new(); vv = [bm.verts.new(v) for v in vs]
-        for f3 in tri: bm.faces.new([vv[i] for i in f3])
-        me = bpy.data.meshes.new(name); bm.to_mesh(me); bm.free()
-        o = bpy.data.objects.new(name, me); bpy.context.scene.collection.objects.link(o); me.materials.append(mat)
-        if parent: o.parent = parent
-        # 法線朝外
-        recalc(o)
-        c = UNG(me.polygons[0].center); n = cast({'x': (c[2], c[1]), 'y': (c[0], c[2]), 'z': c[:2]}[axis])
-        if n and me.polygons[0].normal.dot(Vector(G(n[1]))) < 0: me.flip_normals()
-        mod(o, 'SOLIDIFY', thickness=t, offset=-1)
-        bake(o)
-        return shade(o)
 
 
 # ── 輪廓 ──
@@ -203,26 +83,8 @@ def wheel(m, rear):
     return out
 
 
-def text(name, s, size, mat, depth=.0004, align='CENTER'):
-    c = bpy.data.curves.new(name, 'FONT'); c.body = s; c.size = size; c.extrude = depth; c.align_x = align; c.align_y = 'CENTER'; c.resolution_u = 2
-    o = bpy.data.objects.new(name, c); bpy.context.scene.collection.objects.link(o)
-    me = bpy.data.meshes.new_from_object(o.evaluated_get(bpy.context.evaluated_depsgraph_get())); bpy.data.objects.remove(o); bpy.data.curves.remove(c)
-    me.materials.clear(); me.materials.append(mat)
-    q = bpy.data.objects.new(name, me); bpy.context.scene.collection.objects.link(q)
-    return q
-
-
-def ring_text(m, s, r, x, size):
-    o = text('tyre_text', s * 2, size, m.knob, .0005)
-    xs = [v.co.x for v in o.data.vertices]; w = max(xs) - min(xs)
-    for v in o.data.vertices:
-        a = -v.co.x / w * 2 * math.pi * .98; q = r + v.co.y
-        v.co = G((x + v.co.z, math.cos(a) * q, math.sin(a) * q))
-    return recalc(o)
-
-
 def exterior(m):
-    b = Body(m); S = b.skin
+    b = Body(m, shape.skin); S = b.skin
     say('曲面完成')
     # 輪拱：x 0.70 以外全徑，往內收
     for z in (AXLE, -AXLE):
@@ -321,19 +183,8 @@ def exterior(m):
     return b
 
 
-def _mx(o):
-    o.data.transform(((-1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1))); o.data.flip_normals(); return o
-
-
 def _well(z, s, r):
     c = lathe('well', [(0, .50), (r - .188, .50), (r - .058, .60), (r - .018, .68), (r, .72), (r, 1.3), (0, 1.3)], 64); c.location = G((0, R, z)); apply_transform(c)
     return c if s > 0 else _mx(c)
 
 
-def offset_poly_line(p, w):
-    """折線加寬成細長的多邊形"""
-    q = [np.array(a, float) for a in p]; L, Rr = [], []
-    for i, a in enumerate(q):
-        t = q[min(i + 1, len(q) - 1)] - q[max(i - 1, 0)]; t /= np.linalg.norm(t); n = np.array([-t[1], t[0]]) * w / 2
-        L.append(tuple(a + n)); Rr.append(tuple(a - n))
-    return L + Rr[::-1]
