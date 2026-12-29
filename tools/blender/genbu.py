@@ -66,7 +66,8 @@ def armour(m, b):
         for z in (A, -A):
             a = np.radians([-20, 24, 58, 90, 122, 156, 200] if z > 0 else [-20, 24, 58, 90, 122, 156, 200]); r0, r1 = R + .058, R + .150
             I = [(z + math.cos(q) * r0 / math.cos(math.radians(8)), R + math.sin(q) * r0) for q in np.linspace(a[0], a[-1], 25)]; O = [(z + math.cos(q) * r1 * 1.03, R + math.sin(q) * r1 * 1.03) for q in a]
-            O = [(x, max(y, .40)) for x, y in O]; I = [(x, max(y, .40)) for x, y in I]
+            floor = lambda x, y: next((q for q in np.arange(max(y, .40), .75, .01) if S.cast((3 * s, q - .012, x), (-s, 0, 0))), y)   # 車身下緣以下沒有曲面可貼
+            O = [(x, float(floor(x, y))) for x, y in O]; I = [(x, float(floor(x, y))) for x, y in I]
             o = b.panel('fender_armour', O + I[::-1], 'x', m.second, out=.040, t=.036, s=s, step=.026); mod(o, 'BEVEL', width=.006, segments=2 if FINE else 1, limit_method='ANGLE', angle_limit=math.radians(48)); bake(o); out.append(weighted(o))
             out += b.bolts([(z + math.cos(q) * (R + .112), R + math.sin(q) * (R + .112)) for q in np.radians([10, 41, 74, 106, 139, 170])], s, .008, .005, out=.040)
         out += plate(b, 'door_armour', [(.03, .60), (.80, .60), (.90, .74), (.95, .90), (.90, .985), (.03, .985)], 'x', m.armour, s=s)
@@ -328,5 +329,5 @@ def opened():
     for k, s in (('L', 1), ('R', -1)): bpy.data.objects[f'door_{k}_hinge'].rotation_euler = (0, 0, s * math.radians(58))
 
 
-VIEWS = {'open': opened, 'zoom': 1.22, 'fill': [((0, 1.62, .1), (1, .85, .6), 1.4)], 'cabin': {'cabin': ((.44, 1.50, .02), (.14, 1.10, .92), 15), 'cabin_wide': ((-.50, 1.55, -.30), (.14, .98, .7), 17), 'cabin_seat': ((-.05, 1.50, .62), (.06, .92, -.6), 17), 'cabin_detail': ((.14, 1.38, .14), (-.02, 1.02, .66), 21)}}
+VIEWS = {'open': opened, 'zoom': 1.12, 'lift': .30, 'fov': .84, 'fill': [((0, 1.62, .1), (1, .85, .6), 1.4)], 'cabin': {'cabin': ((.44, 1.50, .02), (.14, 1.10, .92), 15), 'cabin_wide': ((-.50, 1.55, -.30), (.14, .98, .7), 17), 'cabin_seat': ((-.05, 1.50, .62), (.06, .92, -.6), 17), 'cabin_detail': ((.14, 1.38, .14), (-.02, 1.02, .66), 21)}}
 if __name__ == '__main__': run(build, VIEWS, 'genbu')

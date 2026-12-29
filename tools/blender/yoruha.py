@@ -56,6 +56,7 @@ def shots(folder, views, draft):
         for k in 'LR': bpy.data.objects[f'door_{k}_hinge'].rotation_euler = (math.radians(-58), 0, 0)
         bpy.data.objects['wing'].location.z += .13; bpy.data.objects['wing'].rotation_euler.x = math.radians(9)
     glass = bpy.data.materials['glass'].node_tree.nodes['Principled BSDF'].inputs['Alpha']
+    bpy.data.materials['glass'].node_tree.nodes['Principled BSDF'].inputs['Specular IOR Level'].default_value = .12   # 棚燈的倒影會像破面，渲染時壓低
     for v in views:
         glass.default_value = .1 if v in cabin else .42
         at = cabin.get(v) or look.VIEWS[v]

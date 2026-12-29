@@ -833,9 +833,11 @@ def run(build, views, name):
     draft = '--draft' in ARGV; size, n = ((960, 540), 20) if draft else ((1920, 1080), int(opt('--samples', 64)))
     if '--open' in ARGV: views['open']()
     glass = bpy.data.materials['glass'].node_tree.nodes['Principled BSDF'].inputs['Alpha']
+    bpy.data.materials['glass'].node_tree.nodes['Principled BSDF'].inputs['Specular IOR Level'].default_value = .12   # 棚燈的倒影會像破面，渲染時壓低
     for v in opt('--views', ','.join(look.VIEWS)).split(','):
         inn = v in views['cabin']; glass.default_value = .1 if inn else .42
-        at = views['cabin'].get(v) or [tuple(np.array(q) * views.get('zoom', 1)) if isinstance(q, tuple) else q for q in look.VIEWS[v]]
+        if v in look.VIEWS: p, to, fl = look.VIEWS[v]
+        at = views['cabin'].get(v) or [tuple(np.array(p) * views.get('zoom', 1) + (0, views.get('lift', 0), 0)), tuple(np.array(to) + (0, views.get('lift', 0), 0)), fl * views.get('fov', 1)]
         if inn and not bpy.data.objects.get('fill'):
             for p, c, e in views['fill']:
                 d = bpy.data.lights.new('fill', 'POINT'); d.energy = e; d.color = c; d.shadow_soft_size = .3; l = bpy.data.objects.new('fill', d); bpy.context.scene.collection.objects.link(l); l.location = G(p)
