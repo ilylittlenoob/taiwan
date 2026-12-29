@@ -47,6 +47,8 @@ export interface CarSpec {
     /** 防傾桿 N/m */
     rollFront: number;
     rollRear: number;
+    /** 選用：可升降懸吊，各驅動模式的車高變化（公尺） */
+    lift?: Record<DiffMode, number>;
   };
   tire: {
     gripFront: number;
@@ -90,6 +92,22 @@ export interface CarSpec {
   lamp?: [number, number, number];
   /** Yoke 方向盤：打到底時轉的角度（弧度）；沒有填就是一般方向盤 */
   yoke?: number;
+  /** 外部模型的座艙：螢幕版面、車門、儀表光 */
+  cabin?: GlbCabin;
+  /** 油電混合：曲線是引擎加馬達的總輸出；regen 是放開油門時的回充扭力（佔最大扭力的比例） */
+  hybrid?: { regen: number };
+}
+
+/** Blender 車款的座艙（glbCar.ts、ui/headunit/carScreens.ts） */
+export interface GlbCabin {
+  /** 儀表螢幕的版面：弧形全景、類比儀表中間的小方塊、映像管、軍規多螢幕 */
+  screen: 'jet' | 'street' | 'crt' | 'mil';
+  /** 車門：剪刀門往上掀，或一般往外開 */
+  doors: 'scissor' | 'swing';
+  /** 儀表與氣氛燈照亮車內：線性顏色、三個發光點（y 是離地高度）、車室範圍 [半寬, 後, 前] */
+  glow: { color: [number, number, number]; at: [number, number, number][]; room: [number, number, number] };
+  /** 底盤燈的顏色（線性），照在車子底下的路面 */
+  under?: [number, number, number];
 }
 
 export interface EngineSpec {

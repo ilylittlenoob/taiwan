@@ -232,7 +232,7 @@ def wheel(m, rear):
 def cabin(m, b, doors):
     c = Cabin(m, b, doors); add = c.add; Y = .43
     c.floor(-1.98, 1.30, Y, .86, [(.44, .52, .72), (-.44, .52, .72), (.44, -.62, .40), (-.44, -.62, .40)])
-    add(prism('firewall', [(1.27, Y), (1.28, Y), (1.28, 1.10), (1.27, 1.10)], 'x', -.62, .62, m.trim))
+    add(prism('firewall', [(1.27, Y), (1.28, Y), (1.28, 1.10), (1.27, 1.10)], 'x', -c.well(1.28, Y), c.well(1.28, Y), m.trim))
     # 儀表台：折面的軍規機櫃，上層平台＋垂直儀表面板
     D = c.dash([(1.27, 1.150), (1.08, 1.180), (.90, 1.195), (.800, 1.192), (.784, 1.178), (.782, 1.12), (.800, .97), (.83, .90), (.90, .82), (.96, .72)], m.leather, wrap=.05, edge=.040, crown=.004)
     c.add(*stitch([drop(D, [(u * .80, 1.4, .83 - .05 * abs(u) ** 2.4) for u in np.linspace(-1, 1, 110)])], m))
@@ -243,10 +243,10 @@ def cabin(m, b, doors):
             for y in (y0 + .010, y1 - .010): add(_at(lathe('screw', [(0, -.0015), (.0035, -.0015), (.0042, 0)], 10, m.metal, axis='z'), (x, y, z)))
     cabinet('dash_panel', .165, .735, .955, 1.175, .770, .05); cabinet('dash_panel', -.150, .150, .905, 1.175, .762, .05); cabinet('dash_panel', -.735, -.165, .955, 1.175, .770, .05)
     # 多螢幕：駕駛三片（左副螢幕、主螢幕、右副螢幕）、副駕一片；共用一張貼圖
-    c.screen('pano_screen', m.pano, .200, .112, (.440, 1.095, .760), 0, 0, (.30, 0, .70, 1), bezel=.008, frame=m.black, depth=.020)
-    c.screen('pano_screen', m.pano, .100, .112, (.605, 1.095, .757), 0, math.radians(-10), (0, 0, .30, 1), bezel=.008, frame=m.black, depth=.020)
-    c.screen('pano_screen', m.pano, .100, .112, (.275, 1.095, .757), 0, math.radians(10), (.70, 0, 1, 1), bezel=.008, frame=m.black, depth=.020)
-    c.screen('pano_screen', m.pano, .200, .112, (-.440, 1.090, .760), 0, 0, (.30, 0, .70, 1), bezel=.008, frame=m.black, depth=.020)
+    c.screen('pano_screen', m.pano, .200, .112, (.440, 1.095, .760), 0, 0, (.25, 0, .75, 1), bezel=.008, frame=m.black, depth=.020)
+    c.screen('pano_screen', m.pano, .100, .112, (.605, 1.095, .757), 0, math.radians(-10), (0, 0, .25, 1), bezel=.008, frame=m.black, depth=.020)
+    c.screen('pano_screen', m.pano, .100, .112, (.275, 1.095, .757), 0, math.radians(10), (.75, 0, 1, 1), bezel=.008, frame=m.black, depth=.020)
+    c.screen('pano_screen', m.pano, .200, .112, (-.440, 1.090, .760), 0, 0, (.25, 0, .75, 1), bezel=.008, frame=m.black, depth=.020)
     c.unit((0, 1.082, .738), math.radians(4), math.radians(6), frame=m.black, bezel=.010, stem=[(0, 1.08, .75), (0, 1.08, .78), (0, 1.08, .80)])
     # 防撞把手
     for x in (.0, ): add(tube('grab', bez([(-.20, 1.00, .772), (-.20, 1.00, .725), (-.20, 1.13, .725), (-.20, 1.13, .772)], 6), .009, m.black, n=14))
@@ -291,7 +291,7 @@ def cabin(m, b, doors):
     bench = [[(x * .70, y, z) for x in np.linspace(-1, 1, 15)] for y, z in ((.55, -.66), (.74, -.66), (.785, -.72), (.765, -1.02), (.80, -1.13), (1.10, -1.22), (1.36, -1.28), (1.39, -1.31), (1.36, -1.35), (.70, -1.28))]
     P = add(surf('rear_seat', bench, m.leather)); c.add(*stitch([drop(P, [(x, 1.5, z) for z in np.linspace(-.74, -1.10, 40)]) for x in (-.35, -.008, .008, .35)], m))
     for x in (.40, -.40): add(surf('headrest', [[(x + a * k, 1.47 + y * k, -1.315 + z) for a, y in ((-.11, -.05), (-.12, 0), (-.10, .06), (0, .07), (.10, .06), (.12, 0), (.11, -.05), (0, -.056))] for z, k in ((.036, .02), (.035, .8), (.025, 1), (-.025, 1), (-.035, .8), (-.036, .02))], m.leather, close=True))
-    c.wheel((.44, 1.010, .530), 24, .188, .0175, flat=.10, spokes=4, mats=(m.leather, m.panel), hub=.056, hub_mat=m.black, name='玄武' if False else 'GENBU', marker=m.orange, keys=(('LIFT', .092, .012, m.warn), ('MAP', -.092, .012, None), ('CAM', .092, -.014, None), ('HDC', -.092, -.014, None)))
+    c.wheel((.44, .955, .530), 24, .188, .0175, flat=.10, spokes=4, mats=(m.leather, m.panel), hub=.056, hub_mat=m.black, name='GENBU', marker=m.orange, keys=(('LIFT', .092, .012, m.warn), ('MAP', -.092, .012, None), ('CAM', .092, -.014, None), ('HDC', -.092, -.014, None)))
     c.door_cards(DOOR, WINDOW, (.42, 1.25), (.02, .88, .87), mat=m.panel, second=m.leather, strip=m.ambient, blade=m.metal2, labels=('DOOR', 'GLASS', 'LOCK'))
     c.pedals([(.52, .10, .53), (.34, .058, .53)], 1.06, m.metal2)
     # 車頂：扶手、頂燈、無線電線、MOLLE 織帶
@@ -308,7 +308,7 @@ def cabin(m, b, doors):
     c.done()
 
 
-THEME = dict(neon=(.55, .92, 1), drl='drl_ice', ambient=AMB, second=((.030, .032, .034), .62, .35), worn=(.050, .032, .019), set=dict(
+THEME = dict(neon=(.55, .92, 1), drl='drl_ice', ambient=AMB, second=((.030, .032, .034), .62, .35, .1, .4), worn=(.050, .032, .019), set=dict(
     paint=dict(name='paint_upper', color=(.060, .064, .068), rough=.52, metal=.45, coat=.15, coat_rough=.4), armour=dict(name='armour', color=(.040, .043, .046), rough=.58, metal=.5), black=dict(name='trim_black', color=(.014, .014, .015), rough=.6),
     metal2=dict(name='tread_plate', color=(.20, .205, .21), rough=.45, metal=.9), orange=dict(name='rescue_orange', color=(.75, .17, .015), rough=.5), panel=dict(name='mil_panel', color=(.046, .053, .046), rough=.62, metal=.2), chrome=dict(name='chrome', color=(.75, .76, .78), rough=.06, metal=1),
     holo=dict(name='holo_glow', color=(.02, .3, .16), rough=.3, emit=GRN, power=3), holo2=dict(name='holo_screen', color=(.0, .02, .01), rough=.5, emit=GRN, power=.35, alpha=.5), caliper=dict(name='caliper', color=(.75, .17, .015), rough=.4, coat=.6), stitch=dict(name='stitch', color=(.42, .30, .16), rough=.75), strap=dict(name='strap', color=(.085, .080, .050), rough=.85),

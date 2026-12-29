@@ -146,9 +146,13 @@ class Mats:
 
         if not T: return
         # ── 其他車款的配色 ──
-        for k, kw in T.get('set', {}).items(): setattr(self, k, make(**kw))
+        def swap(k, new):   # 舊材質要拿掉，不然新的會被改名成 xxx.001，遊戲就認不得
+            old = getattr(self, k, None); name = new.name.split('.')[0]; setattr(self, k, new)
+            if old: bpy.data.materials.remove(old)
+            new.name = name
+        for k, kw in T.get('set', {}).items(): swap(k, make(**kw))
         self.gloss = self.accent; self.gloss.name = 'gloss_black'
         self.second = make('paint_lower', *T['second'])
         if 'plaid' in T:
             p, pn = plaid(T['plaid']); self.cloth = make('plaid', (.5, .5, .5), .92, normal=_image('plaid_n', pn, True), nk=.5, base=_image('plaid_c', p), scale=.22)
-        if 'worn' in T: self.leather = make('leather', T['worn'], .6, normal=L, nk=.8, base=_image('worn_c', worn(T['worn'])), scale=.34)
+        if 'worn' in T: swap('leather', make('leather', T['worn'], .6, normal=L, nk=.8, base=_image('worn_c', worn(T['worn'])), scale=.34))

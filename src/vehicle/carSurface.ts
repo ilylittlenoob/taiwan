@@ -64,7 +64,7 @@ export function detailCarSurface(mat: MeshPhysicalMaterial, uniforms: CarUniform
           roughnessFactor = mix(roughnessFactor, 0.24, close * step(0.55, cHash(fp + 5.0)));
         }`,
       )
-      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n material.clearcoat *= 1.0 - dirt;');
+      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n #ifdef USE_CLEARCOAT\n material.clearcoat *= 1.0 - dirt;\n#endif');
   };
   mat.customProgramCacheKey = () => `car-${kind}`;
   mat.needsUpdate = true;

@@ -54,6 +54,10 @@ export default {
   eye: [0.36, 0.925, -0.22],
   lamp: [0.63, 0.41, 2.12],
   yoke: 1.9,
+  cabin: {
+    screen: 'jet', doors: 'scissor',
+    glow: { color: [0.28, 0.85, 1], at: [[-0.4, 0.76, 0.306], [0, 0.76, 0.38], [0.4, 0.76, 0.306]], room: [0.95, -0.8, 1.05] },
+  },
   shape: {
     front: 2.24, rear: -2.24, corner: 0.4, halfWidth: 0.96, taperFront: 0.1, taperRear: 0.06, flare: [0.03, 0.05], arch: 0.44, bow: [0.3, 0.12], smooth: true,
     belt: [[-2.24, 0.84], [-1.4, 0.86], [-0.4, 0.8], [0.6, 0.74], [1.4, 0.7], [1.95, 0.5], [2.24, 0.38]],

@@ -1,6 +1,7 @@
 import { CanvasTexture, SRGBColorSpace } from 'three';
 import { clamp } from '../../core/math';
 import { TURN_ICON } from '../nav';
+import type { CarScreens } from './carScreens';
 import { clock, metres, type Gps, type UnitFrame } from './frame';
 import { drawMap, NIGHT } from './screen';
 
@@ -14,7 +15,7 @@ const AMBER = '#ffb347';
 /** 每秒重畫幾次 */
 const RATE = 20;
 
-const canvas = (w: number, h: number) => {
+export const canvas = (w: number, h: number) => {
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
@@ -26,7 +27,8 @@ const canvas = (w: number, h: number) => {
 };
 
 /** 弧形全景螢幕與方向盤中央的小螢幕：真實的車速、轉速、動力、導航。 */
-export class PanoScreen {
+export class PanoScreen implements CarScreens {
+  readonly kind = 'jet';
   private readonly main = canvas(W, H);
   private readonly yoke = canvas(384, 224);
   private wait = 0;
@@ -37,7 +39,7 @@ export class PanoScreen {
   get texture(): CanvasTexture {
     return this.main.t;
   }
-  get yokeTexture(): CanvasTexture {
+  get second(): CanvasTexture {
     return this.yoke.t;
   }
 

@@ -52,7 +52,7 @@ import { pausePage, titlePage, type GameActions } from '../ui/pages';
 import { CarStatus } from '../vehicle/CarStatus';
 import { CarVisual } from '../vehicle/CarVisual';
 import { Smoke } from '../vehicle/Smoke';
-import { PanoScreen } from '../ui/headunit/pano';
+import { carScreens, type CarScreens } from '../ui/headunit/carScreens';
 import { eyePosition, lampPosition } from '../vehicle/buildCar';
 import { carById, diffLabel, DIFF_MODES, groundOf } from '../vehicle/cars';
 import { FreeCamera } from '../vehicle/FreeCamera';
@@ -191,7 +191,7 @@ export class Game {
   /** 車庫開啟時車子放在轉盤上 */
   private garage = false;
   /** 弧形全景螢幕，第一次用到才建立 */
-  private pano: PanoScreen | null = null;
+  private pano: CarScreens | null = null;
   private photo: PhotoState | null = null;
   private readonly free = new FreeCamera();
   private carJob = 0;
@@ -1459,6 +1459,7 @@ export class Game {
     }
     this.visual.wetness = Math.max(env.preset.rain, env.preset.wet * 0.5);
     this.visual.doorsOpen = this.garage;
+    this.visual.oil = this.status.oil;
     this.visual.update(this.garage ? dt : time, car, this.lights);
     s.lamps.update(this.visual.headlights, env.mist, env.light.night);
     if (level instanceof CityLevel) level.setNight(env.light.night);
@@ -1537,6 +1538,15 @@ export class Game {
     if (this.settings.showFps) this.fps.textContent = `${this.debug.fps.toFixed(0)} FPS`;
   }
 
+  /** 這台車的儀表螢幕；換車時版面不同就重建 */
+  private screens(kind: CarScreens['kind']): CarScreens {
+    if (this.pano?.kind !== kind) {
+      this.pano?.dispose();
+      this.pano = carScreens(kind);
+    }
+    return this.pano!;
+  }
+
   /** 車機、車況與中控台螢幕 */
   private updateUnit(dt: number, at: number, inside: boolean): void {
     const { car, level, env, entry } = this.session!;
@@ -1564,8 +1574,8 @@ export class Game {
     this.glow = damp(this.glow, lerp(0.95, 0.42, Math.max(night, tunnel * 0.7)), 1.5, dt);
     this.visual.setScreen(this.unit.screen.texture, this.glow);
     if (this.visual.hasPano) {
-      if (inside || this.photo || this.garage) (this.pano ??= new PanoScreen()).update(dt, frame, this.unit.gps, this.unit.nowPlaying || null, this.visual.steerShown(car));
-      if (this.pano) this.visual.setPano(this.pano.texture, this.pano.yokeTexture, this.glow);
+      if (inside || this.photo || this.garage) this.screens(car.car.cabin!.screen).update(dt, frame, this.unit.gps, this.unit.nowPlaying || null, this.visual.steerShown(car));
+      if (this.pano) this.visual.setPano(this.pano.texture, this.pano.second, this.glow);
     }
     this.navMap.update(dt, this.settings.navMap && this.state === 'driving', frame, this.unit.gps);
   }

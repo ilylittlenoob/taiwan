@@ -45,7 +45,10 @@ export class CarVisual {
   private readonly heat = [80, 80];
   private wipe = 0;
   private needle = 0;
-  /** 剪刀門打開的程度 0~1，doorsOpen 是目標 */
+  private gaugeBoost = 0;
+  /** 機油溫度（攝氏），類比油溫表用 */
+  oil = 85;
+  /** 車門打開的程度 0~1，doorsOpen 是目標 */
   private doors = 0;
   doorsOpen = false;
   /** 主動尾翼：升起的程度、立起來當空氣煞車的程度 */
@@ -171,7 +174,7 @@ export class CarVisual {
   static async create(car: CarSpec, lod = 0): Promise<CarVisual> {
     if (car.modelUrl) {
       try {
-        const glow = cabinGlow();
+        const glow = cabinGlow(car);
         return new CarVisual(await loadGlbCar(car, lod, glow), car, glow);
       } catch (err) {
         console.warn(`無法載入車輛模型 ${car.modelUrl}，改用內建模型`, err);
@@ -222,6 +225,8 @@ export class CarVisual {
     const steering = this.nodes.get('steering_wheel');
     if (steering) steering.rotation.z = (sim.steerAngle / this.car.steer.max) * (this.car.yoke ?? 4.2);
 
+    // 這一幀剛移動過車子，矩陣要先更新，不然座艙光與髒污會差一幀
+    this.root.updateWorldMatrix(true, false);
     this.headlights = approach(this.headlights, lightsOn ? 1 : 0, dt / 0.55);
     const lift = smoothstep(0, 1, this.headlights) * HEADLIGHT_OPEN;
     for (const n of ['headlight_L', 'headlight_R']) {
@@ -249,14 +254,16 @@ export class CarVisual {
     }
   }
 
-  /** Blender 車款會動的部分：剪刀門、主動尾翼、座艙光 */
+  /** Blender 車款會動的部分：車門、主動尾翼、座艙光 */
   private moving(dt: number, sim: VehicleSim, lightsOn: boolean): void {
     this.doors = approach(this.doors, this.doorsOpen ? 1 : 0, dt / 1.4);
     const swing = smoothstep(0, 1, this.doors);
+    const cabin = this.car.cabin!;
     for (const [name, side] of [['door_L_hinge', 1], ['door_R_hinge', -1]] as const) {
       const n = this.nodes.get(name);
-      // 先往外推一點點離開門框，再往上掀
-      if (n) n.rotation.set(-1.05 * swing, 0, -side * 0.16 * smoothstep(0, 0.25, this.doors));
+      if (n && cabin.doors === 'swing') n.rotation.y = -side * 1.08 * swing;
+      // 剪刀門：先往外推一點點離開門框，再往上掀
+      else if (n) n.rotation.set(-1.05 * swing, 0, -side * 0.16 * smoothstep(0, 0.25, this.doors));
     }
     const v = Math.abs(sim.speed);
     const up = v > 22 ? 1 : v < 14 ? 0 : this.wingUp > 0.5 ? 1 : 0;
@@ -269,18 +276,19 @@ export class CarVisual {
       wing.rotation.x = 0.1 * this.wingUp + 0.5 * this.airbrake;
     }
     this.glow_!.uToCar.value.copy(this.root.matrixWorld).invert();
-    this.glow_!.uFloor.value = groundOf(this.car);
     // 螢幕全天都亮，白天被日光蓋過
-    this.glow_!.uDash.value.setRGB(0.28, 0.85, 1).multiplyScalar(lightsOn ? 9 : 5);
+    this.glow_!.uDash.value.setRGB(...cabin.glow.color).multiplyScalar(lightsOn ? 9 : 5);
+    const under = this.materials.get('underglow') as unknown as THREE.ShaderMaterial | undefined;
+    if (under) under.uniforms.uPower.value = lightsOn ? 1 : 0.12;
   }
 
-  /** 弧形全景螢幕與方向盤螢幕；沒有的車不做事 */
+  /** 儀表螢幕與第二螢幕（方向盤中央或全息投影）；沒有的車不做事 */
   get hasPano(): boolean {
     return this.materials.has('pano_screen');
   }
 
   setPano(main: THREE.Texture, yoke: THREE.Texture, brightness: number): void {
-    for (const [name, map] of [['pano_screen', main], ['yoke_screen', yoke]] as const) {
+    for (const [name, map] of [['pano_screen', main], ['yoke_screen', yoke], ['holo_screen', yoke]] as const) {
       const m = this.materials.get(name);
       if (!m) continue;
       if (m.emissiveMap !== map) {
@@ -306,6 +314,12 @@ export class CarVisual {
     this.needle = damp(this.needle, sim.rpm, 22, dt);
     point('needle_rpm', this.needle / tachoMax(this.car));
     point('needle_speed', (Math.abs(sim.speed) * 3.6) / speedoMax);
+    if (this.nodes.has('needle_boost')) {
+      this.gaugeBoost = damp(this.gaugeBoost, sim.boost * 1.7, 14, dt);
+      point('needle_boost', this.gaugeBoost / 2.5);
+      point('needle_oil', this.oil / 160);
+      point('needle_volt', (13.9 - (sim.rpm < 1200 ? 0.5 : 0)) / 16);
+    }
     // 雨越大刷越快；雨停時刷完這一趟才停
     if (this.wetness > 0.45 || this.wipe > 0) {
       this.wipe += dt * lerp(0.55, 1.05, this.wetness);

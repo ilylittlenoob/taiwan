@@ -246,7 +246,9 @@ export class Powertrain {
     const box = this.box;
     if (this.gear > box.gears.length) this.gear = box.gears.length; // 換成檔數較少的變速箱
     const phase = this.shifting ? 1 - this.shiftTimer / box.shiftTime : 1;
-    const drag = (10 + this.rpm * 0.0048) * this.friction;
+    // 油電混合：放開油門時馬達回充，像更強的引擎煞車
+    const regen = this.car.hybrid ? this.capacity / 2.2 * this.car.hybrid.regen * smoothstep(1200, 2400, this.rpm) : 0;
+    const drag = (10 + this.rpm * 0.0048) * this.friction + regen;
     const full = engineTorque(this.car, this.rpm) * airFactor(this.car, i.density);
     let torque: number;
     if (phase < 1 && this.gear !== 0 && !box.dct) {

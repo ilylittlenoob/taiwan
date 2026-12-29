@@ -188,7 +188,7 @@ def wheel(m, rear):
 def cabin(m, b, doors):
     c = Cabin(m, b, doors); add = c.add; Y = .20
     c.floor(-1.72, 1.12, Y, .76, [(.34, .42, .66), (-.34, .42, .66), (.34, -.62, .30), (-.34, -.62, .30)])
-    add(prism('firewall', [(1.10, Y), (1.11, Y), (1.11, .76), (1.10, .76)], 'x', -.60, .60, m.trim))
+    add(prism('firewall', [(1.10, Y), (1.11, Y), (1.11, .76), (1.10, .76)], 'x', -c.well(1.1, Y), c.well(1.1, Y), m.trim))
     # 後座：長椅加格紋；行李廂蓋
     bench = [[(x * .60, y, z) for x in np.linspace(-1, 1, 13)] for y, z in ((.30, -.60), (.46, -.60), (.505, -.66), (.49, -.95), (.52, -1.06), (.80, -1.17), (1.02, -1.245), (1.05, -1.28), (1.02, -1.32), (.50, -1.24))]
     P = add(surf('rear_seat', bench, m.leather2)); c.add(*stitch([drop(P, [(x, 1.2, z) for z in np.linspace(-.68, -1.02, 40)]) for x in (-.30, -.008, .008, .30)], m, mat=m.orange2))
@@ -238,15 +238,15 @@ def cabin(m, b, doors):
     for z in (.05, -.045):
         q = lathe('cup', [(.030, -.045), (.033, .0), (.037, .003), (.040, .0)], 32 if FINE else 14, m.metal, axis='y'); q.location = G((0, tp(z) + .006, z)); add(q)
     for x in (.34, -.34): c.seat(x, (.055, .06), shell=m.cream, pad=m.leather2, cell=m.cloth, thread=m.orange2, k=.97, bolster=.55, cells='plain', headrest=True, thick=.026, badge=None)
-    c.wheel((.34, .775, .375), 24, .178, .0135, spokes=2, mats=(m.cream2, m.metal), hub=.052, hub_mat=m.cream, name='GALE', marker=m.second, keys=(('VOL', .090, 0, m.warn), ('NAV', -.090, 0, m.warn)))
+    c.wheel((.34, .738, .375), 24, .178, .0135, spokes=2, mats=(m.cream2, m.metal), hub=.052, hub_mat=m.cream, name='GALE', marker=m.second, keys=(('VOL', .090, 0, m.warn), ('NAV', -.090, 0, m.warn)))
     # 方向盤柱的長撥桿
-    for s in (1, -1): add(tube('stalk', [(.34 + s * .03, .765, .43), (.34 + s * .12, .785, .415), (.34 + s * .155, .79, .41)], .0055, m.metal, n=12)); q = lathe('stalk_end', [(0, .014), (.009, .010), (.010, -.012)], 16, m.second, axis='x'); q.location = G((.34 + s * .160, .791, .409)); add(q)
+    for s in (1, -1): add(tube('stalk', [(.34 + s * .03, .73, .43), (.34 + s * .12, .748, .415), (.34 + s * .155, .753, .41)], .0055, m.metal, n=12)); q = lathe('stalk_end', [(0, .014), (.009, .010), (.010, -.012)], 16, m.second, axis='x'); q.location = G((.34 + s * .160, .754, .409)); add(q)
     c.door_cards(DOOR, WINDOW, (.42, 1.2), (-.30, .66, .62), mat=m.white2, second=m.leather2, strip=m.ambient, blade=m.second)
     c.pedals([(.40, .10, .30), (.25, .055, .30)], .90, m.metal)
     # 車頂燈、遮陽板、後視鏡
     y = b.skin.top(0, .13) - .035; add(box('dome', (.10, .014, .06), (0, y, .06), m.cream, r=.006), box('dome_lamp', (.07, .006, .035), (0, y - .009, .06), m.ambient, r=.003))
     for s in (1, -1): add(box('visor', (.36, .010, .13), (s * .33, b.skin.top(s * .33, .16) - .045, .15), m.white2, r=.005, rot=(.22, 0, 0)))
-    add(box('mirror_inner', (.20, .052, .016), (0, y - .055, .20), m.black, r=.008, seg=4), box('mirror_inner_glass', (.188, .042, .002), (0, y - .055, .1905), m.chrome, r=.001)); add(tube('mirror_inner_stem', [(0, y + .01, .24), (0, y - .04, .215)], .005, m.metal, n=10))
+    add(box('mirror_inner', (.20, .052, .016), (0, y - .055, .20), m.black, r=.008, seg=4), box('mirror_inner_glass', (.188, .042, .002), (0, y - .055, .1905), m.chrome, r=.001)); add(tube('mirror_inner_stem', [(0, y - .004, .214), (0, y - .04, .21)], .005, m.metal, n=10))
     # 儀表台上的小風車擺飾
     q = lathe('toy_base', [(0, .010), (.014, .009), (.018, 0)], 20, m.second, axis='y'); q.location = G((-.42, .908, .70)); add(q, tube('toy_pole', [(-.42, .905, .70), (-.42, .975, .70)], .0016, m.metal, n=8))
     for i in range(4):

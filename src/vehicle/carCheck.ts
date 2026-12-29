@@ -51,7 +51,7 @@ export function stubCanvas(): void {
 }
 
 /** 外殼：輪胎與內裝不可穿過的面 */
-const SHELL = /^(body_shell|door_[LR]|(windshield|rear_glass|door_glass_[LR])|body_upper|body_lower|front_bumper|rear_bumper|side_skirt|arch_lip|hood|rear_deck|cowl_panel|shoulder|roof|door_window|pillar|b_pillar|c_pillar|windshield|hatch_glass|soft_top|headliner)$/;
+const SHELL = /^(body_shell|door_[LR]|(windshield|rear_glass|(door|quarter)_glass_[LR]|rear_window_[LR])|rear_door_[LR]|fuel_door|body_upper|body_lower|front_bumper|rear_bumper|side_skirt|arch_lip|hood|rear_deck|cowl_panel|shoulder|roof|door_window|pillar|b_pillar|c_pillar|windshield|hatch_glass|soft_top|headliner)$/;
 /** 內裝：不可穿出外殼 */
 const INTERIOR = /^(cabin_|seat_|headrest|dashboard|binnacle|console|steering_|roll_cage|tunnel|armrest|door_trim|rear_seat|shift|handbrake)/;
 
@@ -194,16 +194,16 @@ export function checkCar(car: CarSpec, model: THREE.Object3D = generated(car)): 
     for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) best = Math.max(best, map.get(key(a + i * cell, b + j * cell)) ?? -Infinity);
     return best;
   };
-  const poked = new Map<string, number>();
+  const poked = new Map<string, { d: number; at: string }>();
   for (const { name, v } of points(model, INTERIOR)) {
     const sx = near(side, v.z, v.y);
     const ty = near(top, v.z, Math.abs(v.x));
     let d = 0;
     if (sx > -Infinity) d = Math.max(d, Math.abs(v.x) - sx);
     if (ty > -Infinity && !car.shape.open) d = Math.max(d, v.y - ty);
-    if (d > 0.01) poked.set(name, Math.max(poked.get(name) ?? 0, d));
+    if (d > Math.max(0.01, poked.get(name)?.d ?? 0)) poked.set(name, { d, at: v.toArray().map((n) => n.toFixed(2)).join(', ') });
   }
-  for (const [name, d] of poked) add('red', 'interior', name, `穿出車身 ${(d * 100).toFixed(1)} cm`);
+  for (const [name, { d, at }] of poked) add('red', 'interior', name, `穿出車身 ${(d * 100).toFixed(1)} cm，在 (${at})`);
 
   // ── 後照鏡 ──
   for (const g of model.children.filter((o) => o.children.some((c) => c.name === 'mirror_glass'))) {
@@ -236,7 +236,8 @@ export async function checkFull(car: CarSpec, read: (file: string) => Promise<Ui
 function checkGlb(car: CarSpec, model: THREE.Object3D, lod: number): CarIssue[] {
   const issues: CarIssue[] = [];
   const add = (part: string, detail: string, level: CarIssue['level'] = 'red') => issues.push({ car: car.id, level, kind: 'model', part, detail: `第 ${lod} 級：${detail}` });
-  for (const n of ['steering_wheel', 'wing', 'door_L_hinge', 'door_R_hinge', 'wiper_0', 'wiper_1', 'unit_screen', 'pano_screen', 'yoke_screen', 'windshield']) if (!model.getObjectByName(n)) add(n, '缺少節點');
+  const extra = { jet: ['wing', 'yoke_screen'], street: ['needle_rpm', 'needle_speed', 'needle_boost', 'needle_oil', 'needle_volt', 'ground_glow'], crt: [], mil: ['holo_screen'] }[car.cabin!.screen];
+  for (const n of ['steering_wheel', 'door_L_hinge', 'door_R_hinge', 'wiper_0', 'wiper_1', 'unit_screen', 'pano_screen', 'windshield', ...extra]) if (!model.getObjectByName(n)) add(n, '缺少節點');
   let tris = 0;
   model.traverse((o) => {
     const g = (o as THREE.Mesh).isMesh ? (o as THREE.Mesh).geometry : null;

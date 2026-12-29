@@ -114,6 +114,8 @@ export class VehicleSim {
 
   /** 四驅車的中央差速器模式 */
   diffMode: DiffMode = 'tarmac';
+  /** 可升降懸吊目前的車高變化（公尺） */
+  lift = 0;
   /** 四驅目前分給前輪的扭力比例（電子分配會隨打滑改變） */
   frontShare = 0;
   /** 四輪轉向：後輪目前的轉角 */
@@ -299,6 +301,8 @@ export class VehicleSim {
     this.steer(input.steer, dt);
     const rs = this.car.rearSteer;
     this.rearAngle = rs ? this.steerAngle * rs.ratio * smoothstep(rs.from, rs.full, Math.abs(this.speed)) : 0;
+    const lift = this.car.suspension.lift?.[this.diffMode];
+    if (lift !== undefined) this.lift = approach(this.lift, lift, dt * 0.05); // 氣壓懸吊慢慢升降
     this.castWheels();
 
     // 先用同一時刻的狀態算完所有力，再一起施加
@@ -431,7 +435,8 @@ export class VehicleSim {
   }
 
   private castWheels(): void {
-    const max = RAY_LIFT + SPRING_REST + this.car.wheelRadius;
+    const rest = SPRING_REST + this.lift;
+    const max = RAY_LIFT + rest + this.car.wheelRadius;
     for (const w of this.wheels) {
       const o = w.mount.clone().addScaledVector(UP, RAY_LIFT).applyQuaternion(this.rotation).add(this.position);
       this.ray.origin = o;
@@ -456,7 +461,7 @@ export class VehicleSim {
         w.slip = 0;
         w.slideSpeed = 0;
       }
-      w.length = SPRING_REST - Math.min(w.compression, SPRING_REST);
+      w.length = rest - Math.min(w.compression, rest);
     }
   }
 

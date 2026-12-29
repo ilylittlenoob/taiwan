@@ -91,7 +91,7 @@ const scenes = await Promise.all((traffic ? (MODEL_LIST as unknown as typeof lis
   const model: THREE.Object3D = traffic
     ? trafficCar(id, TRAFFIC_PAINTS[i % TRAFFIC_PAINTS.length])
     : car.modelUrl
-      ? await loadGlbCar(car, Number(q.get('lod') ?? 0), cabinGlow())
+      ? await loadGlbCar(car, Number(q.get('lod') ?? 0), cabinGlow(car))
       : buildCar(car);
   if (traffic) model.scale.setScalar(4.5 / Math.max(4.5, MODELS[id].length));
   else placeWheels(model, car);

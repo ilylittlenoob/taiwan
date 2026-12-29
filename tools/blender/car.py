@@ -484,7 +484,11 @@ def assemble(m, b, loose, doors, hinge):
         for o in [b.parts[f'door_{k}'], b.parts[f'door_glass_{k}'], *(join(f'{n}_{k}', g) for n, g in groups.items())]:
             apply_transform(o); o.data.transform(Matrix.Translation(-node.location)); o.parent = node
     for o in bpy.context.scene.objects:
-        if o.type == 'MESH': box_uv(o)
+        if o.type != 'MESH': continue
+        L = o.data.materials
+        if len(L) > 1:   # 布林運算會多出空的材質格：都併回第一格
+            o.data.polygons.foreach_set('material_index', [0] * len(o.data.polygons)); first = next(q for q in L if q); L.clear(); L.append(first)
+        box_uv(o)
 
 
 def put_wheels(m, spec, make):
@@ -562,7 +566,12 @@ class Cabin:
     def add(self, *o):
         self.out.extend(x for x in o if x); return o[-1] if o else None
 
-    def half(self, z, y, d=.03): return max(.2, self.S.side(z, y) - d)
+    def half(self, z, y, d=.03): return min(max(.2, self.S.side(z, y) - d), self.well(z, y))
+
+    def well(self, z, y):
+        """輪拱佔掉的空間：這個高度、里程的內裝最多能到多寬"""
+        q = self.b.spec; W = q['r'] + .038 + .03
+        return q['tx'] - .335 - .025 if math.hypot(abs(z) - q['axle'], y - q['r']) < W else 9
 
     def done(self):
         g = {}
@@ -573,7 +582,8 @@ class Cabin:
 
     def floor(self, z0, z1, y, w, mats=()):
         m = self.m
-        self.add(prism('floor', [(z0, y), (z1, y), (z1, y + .006), (z0, y + .006)], 'x', -w, w, m.trim))
+        zs = np.linspace(z0, z1, 41); xs = [min(w, self.well(z, y)) for z in zs]
+        self.add(prism('floor', [(x, z) for x, z in zip(xs, zs)] + [(-x, z) for x, z in zip(xs[::-1], zs[::-1])], 'y', y, y + .006, m.trim))
         for x, z, l in mats: self.add(box('mat', (.46, .008, l), (x, y + .010, z), m.suede, r=.003))
 
     def wall(self, z, y0, y1, mat, d=.05, lean=.03, levels=1):

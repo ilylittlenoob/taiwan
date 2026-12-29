@@ -231,7 +231,7 @@ def cabin(m, b, doors):
     c = Cabin(m, b, doors); add = c.add
     c.floor(-1.05, 1.0, .165, .82, [(.36, .28, .62), (-.36, .28, .62)])
     c.wall(-1.12, .17, .93, m.suede, d=.06); add(prism('firewall', [(.98, .17), (.99, .17), (.99, .70), (.98, .70)], 'x', -.60, .60, m.trim))
-    add(surf('parcel', [[(x * c.half(z, .84, .08), y, z) for x in np.linspace(-1, 1, 9)] for z, y in ((-1.14, .90), (-1.12, .905), (-1.0, .62), (-.90, .40), (-.84, .30), (-.82, .17))], m.suede, .006, 1))
+    add(surf('parcel', [[(x * min(c.half(z, .84, .08), .60 if y < .7 else 9), y, z) for x in np.linspace(-1, 1, 9)] for z, y in ((-1.14, .90), (-1.12, .905), (-1.0, .62), (-.90, .40), (-.84, .30), (-.82, .17))], m.suede, .006, 1))
     # 儀表台：復古的方正線條，中間一塊拉絲金屬
     D = c.dash([(.985, .825), (.82, .842), (.66, .852), (.52, .856), (.475, .848), (.468, .825), (.49, .77), (.52, .70), (.57, .60), (.63, .48)], m.leather, wrap=.08)
     c.add(*stitch([drop(D, [(u * .70, 1.05, .515 - .08 * abs(u) ** 2.4) for u in np.linspace(-1, 1, 90)], lift=.0008), drop(D, [(u * .70, 1.05, .523 - .08 * abs(u) ** 2.4) for u in np.linspace(-1, 1, 90)])], m))
@@ -278,7 +278,7 @@ def cabin(m, b, doors):
     c.add(box('ecu', (.15, .035, .10), (-.46, .60, .60), m.brushedm, r=.004)); 
     if FINE: t = text('label', 'AKR ECU-02', .012, m.warn, .0003); place(t, (-.46, .605, .5485)); add(t)
     c.seat(.36, (0, -.06), pad=m.leather, cell=m.suede2, thread=m.stitch, harness=m.strap, badge='AKARAI'); c.seat(-.36, (0, -.06), pad=m.leather, cell=m.suede2, thread=m.stitch, harness=m.strap, badge='AKARAI')
-    c.wheel((.36, .705, .255), 21, .168, .0165, flat=.14, spokes=3, mats=(m.suede, m.gun), marker=m.second2, hub_mat=m.gloss, name='AKR', paddles=None, keys=(('N2O', .062, .020, m.warn), ('ALS', -.062, .020, None)))
+    c.wheel((.36, .682, .255), 21, .168, .0165, flat=.14, spokes=3, mats=(m.suede, m.gun), marker=m.second2, hub_mat=m.gloss, name='AKR', paddles=None, keys=(('N2O', .062, .020, m.warn), ('ALS', -.062, .020, None)))
     c.door_cards(DOOR, WINDOW, (.42, 1.2), (-.50, .44, .56), mat=m.leather, second=m.suede2, strip=m.ambient, blade=m.brushedm)
     c.pedals([(.46, .055, .285), (.36, .055, .29), (.26, .055, .285)], .74)
     # 防滾籠：主環、前柱、斜撐、門邊防撞桿
