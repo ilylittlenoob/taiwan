@@ -29,6 +29,7 @@
 - `python3 tools/fetch-scenery.py` 下載國道兩側的建築與土地使用，`python3 tools/build-scenery.py` 產生 `public/levels/highway/scenery/`（4 km 一格，約 9 分鐘；輪廓資料漏掉的房子依門牌補上，規則和城市共用 `tools/infill_core.py`；`ONLY=格子,格子` 加上輸出資料夾可以只試幾格。景觀沒有碰撞體，掃描可用 `--no-drive`；重建後開發伺服器要重開）。檢視時可用 `/?level=highway&month=6` 指定水田的月份
 
 - `npm run scan-cars`：車輛模型穿模檢查（Node）：輪胎壓縮 3 cm（紅）／8 cm（黃）含前輪打滿、排氣管露出與噴火節點、內裝穿出車身、後照鏡貼合。改 `cars/` 的外型或 `buildCar.ts` 後要紅 0（`tests/carCheck.test.ts` 也會檢查）。AI 車款一起檢查（`src/traffic/modelCheck.ts`）：網格封口、面朝外（反了會看穿）、z-fighting、車尾牌照、車燈懸空
+- `BPY_PYTHON=<python> node tools/build-car.mjs <yoruha|akarai|gale|genbu> [--lod 0,1]`：用 Blender 重建原創車款，寫出 `public/models/<車>-<0..3>.glb`（四級約 44、16、7、3 萬面；每台約兩分鐘）。Blender 兩種來源都可以：`pip install bpy` 的 Python 3.13（`BPY_PYTHON`），或安裝好的 Blender（`BLENDER=<blender 執行檔>`）。看外觀：`<python> tools/blender/<車>.py --lod 1 --shots <資料夾> --views front34,rear34,cabin [--draft] [--open]`；存成 Blender 檔：`--blend <檔.blend>`
 - `npm run scan -- --level taipei --no-drive --spots 'x,z;x,z'`：城市只掃這些位置所在的格子（約半分鐘），修路網時快速確認；定案前仍要整座掃
 - 開發用車輛檢視：`/debug/cars.html?view=front|rear|side|top|nose|tail|inside|cabin|wheel&car=id,id`；`&traffic=1` 看 AI 車款（`&double=1` 兩面都畫，破圖因此消失就是面方向反了；`&lit=1` 亮燈）
 
@@ -70,6 +71,8 @@
 | 導航：車機導航頁輸入地址、路名、地點（各城市的門牌，國道與山路選前方的交流道、服務區、景點）；駕駛畫面的小地圖、中控台螢幕、車機都有轉彎箭頭、距離、預估時間；抵達、結束導航、偏離重新規劃 | 完成，待試玩 |
 | 快速傳送、選擇出發地點：全螢幕地圖（點選、拖圖釘、搜尋地址、常用與最近地點）、車道與方向預覽、返回上一個位置、重置到最近道路、下載還沒有地圖的區域（只有本機開發伺服器） | 完成，待試玩（搖桿以模擬訊號測過；下載的區域建築較少，因為 OSM 的輪廓不全） |
 | 服務區建築內部（加油車道、換車車庫） | 進行中（`levels/serviceArea.ts` 配置寫好，還沒接上） |
+| 四台原創賽博龐克車（夜刃、赤雷、風城、玄武）：Blender 腳本建模、四級精細度、剪刀門／一般車門、主動尾翼、會動的儀表螢幕與類比指針、全息地圖、底盤燈、可升降懸吊、混合動力 | 完成，待使用者看圖與試玩後修改 |
+| 新地圖「新竹 2087」：先做東門城前 200 公尺的一條街 | 未開始（四台車之後） |
 | 改車與賺錢 | 未開始 |
 | 天氣與時間：十種天氣、Open-Meteo 即時同步（十四個固定觀測點）、台灣現在時間、自訂時刻、時間流速到 600 倍；真實的太陽、月亮（月相）、星空；路面逐漸濕、乾、積雪；雷雨 | 完成，待試玩 |
 | 玩法：限時、撞擊扣分、過彎加分；對向來車、機車、落石 | 未開始 |
@@ -82,6 +85,8 @@
 
 ```
 tools/                 離線產生關卡資料（dtm.mjs 讀 DTM、build-wuling.mjs）
+  blender/             原創車款的建模腳本：kit.py（基本工具）、mats.py（材質與貼圖）、car.py（車殼 Shell、內裝 Cabin 等共用零件）、每台車一個檔（夜刃分成 yoruha_*.py）
+public/models/         上面產生的 .glb，不要手改
 data/dtm/              使用者下載的 DTM 原始檔，不要修改或刪除
 public/levels/wuling/  road.json、heightmap.bin（uint16，海拔 ×16）
 src/
@@ -115,6 +120,7 @@ src/
     FreeCamera.ts      照片模式的鏡頭
     buildCar.ts        車身產生器，依 CarSpec.shape 組出外型；graphics 是貼在車身上的 2D 圖形（燈組、格柵），內裝依 shape.interior
     cars/parts.ts      graphics 的小工具（lamp、round、rect、slats、ellipse）
+    glbCar.ts          Blender 車款的載入與整理（節點與材質的命名規則寫在檔頭）、座艙光、底盤燈
     carCheck.ts        穿模檢查（npm run scan-cars）
     CarVisual.ts Turntable.ts ChaseCamera.ts
   levels/
@@ -151,7 +157,7 @@ src/
     WeatherService.ts  Open-Meteo 即時天氣，每個觀測點各存一份
     Environment.ts SunShadows.ts skyDome.ts stars.ts CloudSea.ts Precipitation.ts Headlights.ts
   ui/                  Menu.ts（通用選單）、pages.ts（各頁內容）、garage.ts（車庫）、photo.ts（照片模式）、Hud.ts、MiniMap.ts（F3）、NavMap.ts（駕駛時的導航小地圖）、nav.ts（轉彎指引，純計算）、sky.ts（天氣與時間的選項）、DebugPanel.ts、glyphs.ts、StartMap.ts（選擇出發地點、快速傳送的全螢幕地圖）
-    headunit/          HeadUnit.ts（2D 介面）、screen.ts（中控台貼圖、地圖、開機動畫）、frame.ts（GPS 與純計算）
+    headunit/          HeadUnit.ts（2D 介面）、pano.ts 與 carScreens.ts（Blender 車款的儀表螢幕，四種版面）、screen.ts（中控台貼圖、地圖、開機動畫）、frame.ts（GPS 與純計算）
 tests/
 ```
 
@@ -182,6 +188,7 @@ tests/
 - **物理**：`VehicleSim`、`RoadPath`、`RoadCollision`、`TerrainField`、`roadside` 不可依賴 DOM 或 WebGL，測試要能在 Node 執行。
 - **物理步長**固定 1/120 秒。所有力先由同一時刻的狀態算完，再一起施加。
 - **路面抓地力**經由 `VehicleSim.gripScale` 調整（之後的雨、雪用這個）。
+- **Blender 車款**：腳本座標和遊戲相同（x 是駕駛側、y 向上、z 往車頭，公尺，y = 0 是地面）。車身是特徵線 → 控制網格 → Mirror + Subdivision，最後才用布林切出鈑件（縫 3.6 mm），不可用方塊拼。改了外型要用 `build-car.mjs` 重建四級，再跑 `scan-cars`。材質名稱不可帶 `.001`（遊戲靠名稱認材質）。座艙光算在材質裡（`glbCar.ts` 的 `glowLit`），不要加真的光源。螢幕版面、車門、座艙光、底盤燈寫在 `CarSpec.cabin`。
 - **新增車輛**＝在 `vehicle/cars/` 新增一個檔案，不用改其他程式。換成外部模型填 `modelUrl`，換成錄音填 `sound.samples`。只用虛構名稱。
 - **轉向**：搖桿行程對應前輪側滑角（抓地力），不是固定的轉向角；手感在 `steer.rate`、`steer.reach` 與 `tire.peakFront` 調整。車身穩定輔助只阻尼「轉得比路線快」的部分。
 - **甩尾**：車身滑移角 6～10° 之間逐漸放開到全轉向角；放手時前輪自動朝行進方向對齊。改輪胎衰退（`falloff`）、手煞車或 ESC 後要看 `tests/drift.test.ts`，F3 面板的 `[轉向]` 會列出滑移角與 yaw rate。
@@ -193,7 +200,7 @@ tests/
 - **視角**：鏡頭只讀 `InputManager.view`（`lookX` 正為往右、`lookY` 正為往上）。追尾鏡頭用 `CameraBlock` 由道路資料計算遮擋；新增路邊牆面或隧道形狀時要一起更新。改鏡頭後看 `tests/camera.test.ts`。
 - **聲音**：使用者覺得高頻刺耳，引擎聲 3 kHz 以上的能量要低於 1%（有測試）。
 - **平衡**：大馬力不一定最快。改車輛數值後看 `tests/cars.test.ts`，`tests/pilot.ts` 可量各路段秒數。`npm run laptimes -- [--car id,id] [--cond dry,rain,snow]` 會為每台車找出不撞護欄的最快過彎、開完武嶺全程，表格存在 `reports/laptimes*.md`（約 10 分鐘，三種路面可分開平行跑）。目標：乾燥時輕的中置／後置車在髮夾彎最快，大型四驅（R35、M4）在雨天、雪地領先。
-- **驅動模組**（`cars/types.ts`）：`drive.awd.active` 電子分配（後輪打滑或要求的驅動力超過後輪抓地時把扭力移到前輪，`rate` 為分配速度）、`drive.awd.modes` 自訂驅動模式名稱與前輪分配（`rwd: true` 為兩驅）、`rearSteer` 四輪轉向、`dct` 雙離合（換檔不切斷動力）、`auto` 設定成自排時改用的另一組變速箱。各模組的行為在 `tests/modules.test.ts`。
+- **驅動模組**（`cars/types.ts`）：`drive.awd.active` 電子分配（後輪打滑或要求的驅動力超過後輪抓地時把扭力移到前輪，`rate` 為分配速度）、`drive.awd.modes` 自訂驅動模式名稱與前輪分配（`rwd: true` 為兩驅）、`rearSteer` 四輪轉向、`dct` 雙離合（換檔不切斷動力）、`electric` 單速電動、`hybrid` 混合動力（曲線是總輸出）、`suspension.lift` 依驅動模式升降車高、`auto` 設定成自排時改用的另一組變速箱。各模組的行為在 `tests/modules.test.ts`。
 - **隨機**一律用 `math.ts` 的固定種子亂數，場景每次要相同。
 - **新增關卡**＝新增一個 `LevelDefinition` 並加進 `LEVELS`（`registry.ts`），關卡專屬邏輯不要寫進 Game。開發時可用 `/?level=test` 指定標題畫面的關卡。
 - **長路線**＝`LevelDefinition.stream`。建構函式都收 `Span`（取樣點範圍），分段建出來要和整條一起建完全相同：亂數以每組的起點當種子，不可跨段共用一個亂數。共用的材質與模型標 `userData.shared`，段落釋放時不 dispose。worker 會自己 `loadLevel` 再 `levelCore`，所以純計算的部分不可依賴主執行緒的狀態（例如 `ATMO`）。車子放到新位置前呼叫 `level.prepare(x, z)`。
@@ -220,4 +227,4 @@ tests/
 - 量 GPU 時間時瀏覽器窗格必須看得到，隱藏時會降頻，數字無效。
 - 材質額外使用的貼圖放進 `material.userData.textures`，關卡釋放時才會一起 dispose。
 - 手工設計的關卡：髮夾彎半徑不可小於 16 m，不相鄰路段至少相距 26 m。武嶺取自真實道路，最小半徑約 9.8 m。
-- 貼圖、車輛與聲音都由程式產生；外部資料只有武嶺的 OSM 與 DTM，以及執行時的 Open-Meteo 天氣與 YouTube 播放器，授權標示在「關於」頁，不可移除。
+- 貼圖、車輛與聲音都由程式產生（四台原創車由 `tools/blender/` 的腳本產生 .glb）；外部資料只有武嶺的 OSM 與 DTM，以及執行時的 Open-Meteo 天氣與 YouTube 播放器，授權標示在「關於」頁，不可移除。

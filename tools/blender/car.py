@@ -830,7 +830,7 @@ def run(build, views, name):
         path = os.path.abspath(opt('--out')); bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', export_apply=True, export_yup=True, export_image_format='WEBP', export_image_quality=88, export_cameras=False, export_lights=False, export_attributes=False); say('匯出', path)
     if not opt('--shots'): return
     folder = opt('--shots'); os.makedirs(folder, exist_ok=True); look.studio('--dark' in ARGV)
-    draft = '--draft' in ARGV; size, n = ((960, 540), 20) if draft else ((1920, 1080), 64)
+    draft = '--draft' in ARGV; size, n = ((960, 540), 20) if draft else ((1920, 1080), int(opt('--samples', 64)))
     if '--open' in ARGV: views['open']()
     glass = bpy.data.materials['glass'].node_tree.nodes['Principled BSDF'].inputs['Alpha']
     for v in opt('--views', ','.join(look.VIEWS)).split(','):

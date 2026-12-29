@@ -51,7 +51,7 @@ def shots(folder, views, draft):
     dark = '--dark' in ARGV
     look.studio(dark)
     cabin = {'cabin': ((.36, .925, -.22), (.16, .66, .62), 15), 'cabin_wide': ((-.42, .93, -.42), (.12, .58, .5), 17), 'cabin_seat': ((-.10, .86, .33), (.10, .42, -.5), 18), 'cabin_detail': ((.10, .72, .02), (0, .56, .34), 24)}
-    size, n = ((960, 540), 20) if draft else ((1920, 1080), 64)
+    size, n = ((960, 540), 20) if draft else ((1920, 1080), int(opt('--samples', 64)))
     if '--open' in ARGV:
         for k in 'LR': bpy.data.objects[f'door_{k}_hinge'].rotation_euler = (math.radians(-58), 0, 0)
         bpy.data.objects['wing'].location.z += .13; bpy.data.objects['wing'].rotation_euler.x = math.radians(9)
