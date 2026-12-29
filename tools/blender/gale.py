@@ -189,6 +189,7 @@ def cabin(m, b, doors):
     c = Cabin(m, b, doors); add = c.add; Y = .20
     c.floor(-1.72, 1.12, Y, .76, [(.34, .42, .66), (-.34, .42, .66), (.34, -.62, .30), (-.34, -.62, .30)])
     add(prism('firewall', [(1.10, Y), (1.11, Y), (1.11, .76), (1.10, .76)], 'x', -c.well(1.1, Y), c.well(1.1, Y), m.trim))
+    for s in (1, -1): add(prism('kick', [(.865, Y), (.873, Y), (.873, .74), (.865, .74)], 'x', *sorted((s * .38, s * .77)), m.trim))   # 腳踏兩側封到輪拱
     # 後座：長椅加格紋；行李廂蓋
     bench = [[(x * .60, y, z) for x in np.linspace(-1, 1, 13)] for y, z in ((.30, -.60), (.46, -.60), (.505, -.66), (.49, -.95), (.52, -1.06), (.80, -1.17), (1.02, -1.245), (1.05, -1.28), (1.02, -1.32), (.50, -1.24))]
     P = add(surf('rear_seat', bench, m.leather2)); c.add(*stitch([drop(P, [(x, 1.2, z) for z in np.linspace(-.68, -1.02, 40)]) for x in (-.30, -.008, .008, .30)], m, mat=m.orange2))
@@ -277,5 +278,5 @@ def opened():
     for k, s in (('L', 1), ('R', -1)): bpy.data.objects[f'door_{k}_hinge'].rotation_euler = (0, 0, s * math.radians(58))
 
 
-VIEWS = {'open': opened, 'fill': [((0, 1.22, .1), (1, .85, .65), 1.0)], 'cabin': {'cabin': ((.34, 1.15, -.16), (.10, .86, .72), 15), 'cabin_wide': ((-.42, 1.18, -.42), (.12, .68, .6), 17), 'cabin_seat': ((-.05, 1.12, .48), (.05, .56, -.6), 17), 'cabin_detail': ((.10, 1.02, .10), (-.04, .80, .55), 22)}}
+VIEWS = {'open': opened, 'fov': .92, 'lift': .08, 'fill': [((0, 1.22, .1), (1, .85, .65), 1.0)], 'cabin': {'cabin': ((.34, 1.15, -.16), (.10, .86, .72), 15), 'cabin_wide': ((-.42, 1.18, -.42), (.12, .68, .6), 17), 'cabin_seat': ((-.05, 1.12, .48), (.05, .56, -.6), 17), 'cabin_detail': ((.10, 1.02, .10), (-.04, .80, .55), 22)}}
 if __name__ == '__main__': run(build, VIEWS, 'gale')

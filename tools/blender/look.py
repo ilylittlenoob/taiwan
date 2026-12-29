@@ -16,7 +16,7 @@ def studio(dark=False, strength=1.0):
     w.node_tree.nodes['Background'].inputs[0].default_value = (0.012, 0.016, 0.022, 1) if dark else (0.05, 0.055, 0.06, 1)
     def area(at, to, size, power, color=(1, 1, 1)):
         l = bpy.data.lights.new('a', 'AREA'); l.shape = 'RECTANGLE'; l.size, l.size_y = size; l.energy = power * strength; l.color = color
-        o = bpy.data.objects.new('a', l); s.collection.objects.link(o); o.location = G(at)
+        o = bpy.data.objects.new('a', l); o.visible_camera = o.visible_transmission = False; s.collection.objects.link(o); o.location = G(at)
         o.rotation_euler = (Vector(G(to)) - Vector(G(at))).to_track_quat('-Z', 'Y').to_euler(); return o
     k = 0.35 if dark else 1
     area((0, 4.5, 0), (0, 0, 0), (1.6, 7), 420 * k); area((5, 2.6, 1), (0, 0.5, 0), (0.6, 7), 260 * k); area((-5, 2.6, 1), (0, 0.5, 0), (0.6, 7), 260 * k)

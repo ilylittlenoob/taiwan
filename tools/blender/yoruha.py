@@ -59,7 +59,7 @@ def shots(folder, views, draft):
     bpy.data.materials['glass'].node_tree.nodes['Principled BSDF'].inputs['Specular IOR Level'].default_value = .12   # 棚燈的倒影會像破面，渲染時壓低
     for v in views:
         glass.default_value = .1 if v in cabin else .42
-        at = cabin.get(v) or look.VIEWS[v]
+        at = cabin.get(v) or (*look.VIEWS[v][:2], look.VIEWS[v][2] * .86)   # 車身長，鏡頭放寬
         if v in cabin:
             l = bpy.data.objects.get('fill')
             if not l:
