@@ -311,8 +311,9 @@ function streets(city: City, edges: Edge[], road: MeshBuilder, marks: MeshBuilde
     const skirt = (x: number, y: number, z: number, dx: number, dz: number) => {
       if (e.bridge) return -1.1;
       if (e.tunnel) return -0.5;
-      const under = city.nearest(x, z, null, 12, (o) => o !== e && !o.bridge && !o.tunnel);
-      if (under && y - under.y > 1.6 && under.distance < under.half + 0.4) return -0.6;
+      // 只找比這裡低的路：路口旁一樣高的路比較近，不可以蓋掉底下的匝道
+      const under = city.nearest(x, z, y - 13.6, 12, (o) => o !== e && !o.bridge && !o.tunnel, 12);
+      if (under && under.distance < under.half + 0.4) return -0.6;
       const low = Math.min(city.ground(x, z).y, city.ground(x + dx * 3, z + dz * 3).y);
       return y - low > 0.45 ? -Math.min(9, y - low + 0.8) : -0.5;
     };
@@ -336,30 +337,36 @@ function streets(city: City, edges: Edge[], road: MeshBuilder, marks: MeshBuilde
     const reach = (p: Spot, k: number, ux = p.ox, uz = p.oz): number => {
       const clear = Math.min(...fence.get(k)!.map(([u, v]) => Math.max(u - p.s, p.s - v)), 9);
       const { near, lane } = drop(p, ux, uz);
-      const wide = clamp((clear - 0.3) / 5, 0, 1) * clamp((2 - near) / 0.8, 0, 1);
+      const wide = clamp((clear - 0.3) / 2, 0, 1) * clamp((2 - near) / 0.8, 0, 1);
       if (!near || !wide) return 0;
       // 低的那條路自己也有坡度：坡腳要落在那裡的路面上
       let down = near;
       for (let q = 0; q < 2; q++) down = lane((0.3 + down * 2.4) * wide, down);
       return (0.3 + down * 2.4) * wide;
     };
+    /** 緩坡貼在牆上的高度：收窄的地方坡度不變、只補到半高，開上去的車輪才不會撞到又窄又陡的坡 */
+    const lip = (p: Spot): number[] => {
+      const [x, y, z] = top(p);
+      const { near, lane } = drop(p, p.ox, p.oz);
+      return [x, near && near < 2 ? Math.min(y, y - lane(p.reach, near) - 0.05 + p.reach / 0.6) : y, z];
+    };
     const foot = (p: Spot, o: number, ux = p.ox, uz = p.oz): number[] => {
       const [x, y, z] = top(p);
-      if (!o) return [x + ux * 0.01, y, z + uz * 0.01];
+      if (!o) return [x + ux * 0.01, lip(p)[1], z + uz * 0.01];
       const { near, lane } = drop(p, ux, uz);
       return [x + ux * o, y - lane(o, near) - 0.05, z + uz * o];
     };
     const ramps = (k: number) => {
       const list = spots.get(k)!;
       // 沿著路慢慢變寬、變窄：突然從零變成整片的話，端面就是一道擋在低的車道上的坎
-      for (let j = 1; j < list.length; j++) list[j].reach = Math.min(list[j].reach, list[j - 1].reach + Math.abs(list[j].s - list[j - 1].s) * 0.4);
-      for (let j = list.length - 2; j >= 0; j--) list[j].reach = Math.min(list[j].reach, list[j + 1].reach + Math.abs(list[j].s - list[j + 1].s) * 0.4);
+      for (let j = 1; j < list.length; j++) list[j].reach = Math.min(list[j].reach, list[j - 1].reach + Math.abs(list[j].s - list[j - 1].s) * 0.3);
+      for (let j = list.length - 2; j >= 0; j--) list[j].reach = Math.min(list[j].reach, list[j + 1].reach + Math.abs(list[j].s - list[j + 1].s) * 0.3);
       const quad = (p: number[], q: number[], u: number[], v: number[]) => (k > 0 ? road.quad(q, p, u, v, col) : road.quad(p, q, v, u, col));
       // 轉彎的地方前後兩節會岔開一條縫：繞著端點補一個扇形；整條路的兩頭繞到正後方，不留一個斷面擋在別條路上
       const fan = (p: Spot, turn: number, end: boolean) => {
         const l = Math.hypot(p.b[0] - p.a[0], p.b[2] - p.a[2]) || 1;
         const [dx, dz] = [((p.b[0] - p.a[0]) / l) * turn, ((p.b[2] - p.a[2]) / l) * turn];
-        const c = top(p);
+        const c = lip(p);
         let last = foot(p, p.reach);
         let was = p.reach;
         for (let q = 1; q <= (end ? 4 : 1); q++) {
@@ -380,7 +387,7 @@ function streets(city: City, edges: Edge[], road: MeshBuilder, marks: MeshBuilde
         }
         const q = list[j + 1];
         // 底下照常有路緣側面
-        if (p.reach || q.reach) quad(top(p), top(q), foot(p, p.reach), foot(q, q.reach));
+        if (p.reach || q.reach) quad(lip(p), lip(q), foot(p, p.reach), foot(q, q.reach));
       }
     };
     const side = (a: number[], b: number[], k: number, i: number) => {

@@ -270,6 +270,19 @@ export async function driveCity(w: CityWorld, load: TileLoader, from: [number, n
     raw.forEach((_, i) => {
       const part = raw.subarray(Math.max(0, i - w), i + w + 1);
       drift[i] = part.reduce((a, v) => a + v, 0) / part.length;
+      // 平均會把寬的路上的偏移帶進窄的匝道：照樣開的話是自己開出車道，不是路的問題
+      const c = road.at(i);
+      const q = city.nearest(c.x, c.z, c.y, 6);
+      if (q) {
+        const off = (c.x - q.x) * -c.fz + (c.z - q.z) * c.fx;
+        const most = Math.max(0, q.half - 1.2);
+        drift[i] = clamp(drift[i] + off, -most, most) - off;
+      }
+      // 窄巷的直角彎要靠外側轉，照樣貼著內側的話是駕駛切彎去撞護欄，不是路的問題
+      const span = [Math.max(0, i - w / 3 | 0), i, Math.min(road.segments, i + w / 3 | 0)].map((k) => road.at(k));
+      const [u, , v] = span;
+      const sharp = clamp((Math.acos(clamp(u.fx * v.fx + u.fz * v.fz, -1, 1)) - 0.4) / 0.5, 0, 1);
+      if (sharp && span.some((o) => (city.nearest(o.x, o.z, o.y, 6)?.half ?? 9) < 3)) drift[i] += (Math.sign(u.fx * v.fz - u.fz * v.fx) * -0.7 - drift[i]) * sharp;
     });
   }
   /** 路線上的行車位置：雙向道靠右，單行道走中央；車庫裡走正中 */
