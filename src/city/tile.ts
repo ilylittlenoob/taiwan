@@ -529,7 +529,9 @@ function tunnel(city: City, e: Edge, road: MeshBuilder, m: MeshBuilder, glow: Me
     const back = s + into * Math.min(7, e.length);
     m.quad(point(s, [l, top]), point(s, [r, top]), point(back, [r, top]), point(back, [l, top]), [104, 112, 74]);
     const p = city.at(e, s);
-    const front = ([d, y]: readonly number[]) => [p.x - p.dx * into * 7 - p.dz * d, p.y + y, p.z - p.dz * into * 7 + p.dx * d];
+    // 洞外是下坡時地坪跟著路面往下，不然會高出路面
+    const fall = Math.min(0, ...city.links[node].map((id) => city.edges[id]).filter((o) => !o.tunnel).flatMap((o) => [3.5, 7].map((d) => ((city.at(o, o.a === node ? d : o.length - d).y - p.y) * 7) / d)));
+    const front = ([d, y]: readonly number[]) => [p.x - p.dx * into * 7 - p.dz * d, p.y + y + fall, p.z - p.dz * into * 7 + p.dx * d];
     const apron = [front([l, -0.14]), front([r, -0.14]), point(s, [r, -0.14]), point(s, [l, -0.14])];
     if (into > 0) apron.reverse();
     road.quad(apron[0], apron[1], apron[2], apron[3], [128, 127, 123]);

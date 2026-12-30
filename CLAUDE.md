@@ -14,11 +14,11 @@
 - `node tools/build-wuling-full.mjs [--refresh] [--range a-b]`：台14甲全程（霧社→武嶺）。`road.json`（道路、里程對照、地名、檢查點、OSM 建築）、`chunks/x_z.bin`（500 m 區塊，20 m 網格）、`far.bin`（100 m 遠景）；`--range` 只重算某段公里數的區塊
 - `node tools/fetch-highway.mjs [--refresh]` 下載國道 OSM 到 `data/osm/highway-*.json`；`node tools/build-highway.mjs [--route n1s|n3n] [--range a-b] [--no-terrain]` 產生 `public/levels/highway/`：國1 南下、國3 北上各一條（單一行車方向），交流道（以出口編號校正里程）、服務區、ETC 門架、測速、橋梁、隧道、隔音牆、匝道；1 km 近景區塊、10 km 遠景區塊。OSM 主線的缺口（缺 ref、標錯 ref 的路段）列在工具的 `PATCH`；縱坡限制 5%。DTM 用 `openDtm` 分塊讀取，不會整個全島載入
 
-- **城市關卡**（hsinchu、taipei＝臺北＋新北、taoyuan、taichung、tainan、kaohsiung）全部的設定在 `src/city/cities.json`：原點（TM2）、範圍、起點、地名、自動駕駛路線、地標，與路網的修正（`shift` 挪動、`drop` 拿掉、`lift` 抬高、`merge` 接起兩個節點）。遊戲與工具讀同一份。產生一個城市（都可帶城市代號，省略就是 hsinchu）：
+- **城市關卡**（hsinchu、taipei＝臺北＋新北、taoyuan、taichung、tainan、kaohsiung）全部的設定在 `src/city/cities.json`：原點（TM2）、範圍、起點、地名、自動駕駛路線、地標，與路網的修正（`shift` 挪動、`drop` 拿掉、`lift` 抬高、`merge` 接起兩個節點、`flat` 把陡坡上的岔路口拉平）。遊戲與工具讀同一份。產生一個城市（都可帶城市代號，省略就是 hsinchu）：
   1. `python3 tools/fetch-overture.py <城市> <範圍>`：Overture 的道路、建築、土地使用、門牌、地點 → `data/overture/<城市>/`（不提交）
   2. `node tools/crop-dtm.mjs <城市>`：由 `data/dtm/`、`data/dsm/`（內政部 20 m，全島或分幅，解壓到子資料夾）裁出 `data/<城市>-dtm.bin.gz`（已提交，平常不用重跑）
   3. `python3 tools/build-city.py <城市>`：街區、地形、穿山隧道 → `public/levels/<城市>/`（會刪掉整個資料夾重建，之後開發伺服器要重開）與整理前的路網 `data/overture/<城市>/city-roads.json`
-  4. `node tools/bake-city.mjs <城市>`：解出路網的高低關係，寫出 `roads.json`。**3、4 都要跑**；只改 `shift`、`drop`、`lift` 時跑 4 就好
+  4. `node tools/bake-city.mjs <城市>`：解出路網的高低關係，寫出 `roads.json`。**3、4 都要跑**；只改 `shift`、`drop`、`lift`、`flat` 時跑 4 就好
   5. `python3 tools/infill.py <城市>`：補上輪廓資料漏掉的房子（依門牌排成街屋、DSM 量高度；約佔四成五），只改街區 `t/*.json`、`skyline.bin`，不動路網。**重跑 3 之後一定要再跑**，不然街上會空一大片
   6. `python3 tools/build-address.py <城市>`：導航搜尋用的門牌與地點 `address.txt`、`places.txt`
   7. `python3 tools/build-nocar.py <城市>`：禁止汽車的路段 `nocar.json`（傳送時避開）。**重跑 4 之後一定要再跑**（測試會比對路段數）

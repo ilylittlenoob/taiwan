@@ -34,6 +34,7 @@ export function settleRoads(city: City, log: (s: string) => void = () => {}): vo
   city.index();
   solve(city, 140, true, log);
   widths(city, full);
+  for (const [x, z] of citySetup(city.info.id).flat ?? []) flatten(city, x, z);
   for (let n = 0; n < city.links.length; n++) {
     const e = city.links[n].length ? city.edges[city.links[n][0]] : null;
     if (e) city.node[n * 3 + 2] = e.a === n ? e.p[2] : e.p[e.p.length - 1];
@@ -141,6 +142,29 @@ function lift(city: City, x: number, z: number, dy: number): void {
   const e = q.edge;
   city.refine(e, 5, 0, e.length);
   for (let i = 1; i < e.s.length - 1; i++) e.p[i * 3 + 2] += dy * clamp(1.25 - Math.abs(e.s[i] - q.s) / 48, 0, 1);
+  city.index();
+}
+
+/** 陡坡上的岔路口：每條路離路口 3 m 內拉平，少掉的高度在 25 m 內補回來，轉進另一條路才沒有台階 */
+function flatten(city: City, x: number, z: number): void {
+  let n = -1;
+  for (let i = 0, best = 8; i < city.links.length; i++) {
+    const d = Math.hypot(city.node[i * 3] - x, city.node[i * 3 + 1] - z);
+    if (city.links[i].length && d < best) [best, n] = [d, i];
+  }
+  if (n < 0) throw new Error(`flat 找不到路口（${x}, ${z}）`);
+  for (const id of new Set(city.links[n])) {
+    const e = city.edges[id];
+    const far = Math.min(25, e.length / 2);
+    if (far < 6) continue;
+    const from = (d: number) => (e.a === n ? d : e.length - d);
+    city.refine(e, 1.5, Math.min(from(0), from(far)), Math.max(from(0), from(far)));
+    const y = Array.from(e.s, (s) => {
+      const d = from(s);
+      return city.at(e, d < far ? from(Math.max(0, ((d - 3) * far) / (far - 3))) : s).y;
+    });
+    y.forEach((v, i) => (e.p[i * 3 + 2] = v));
+  }
   city.index();
 }
 
