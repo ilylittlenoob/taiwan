@@ -1493,6 +1493,8 @@ export class Game {
     this.visual.oil = this.status.oil;
     this.visual.wheelTurn = this.input.drive.direct ? (this.settings.input.wheel.lock * Math.PI) / 360 : null;
     this.visual.update(this.garage ? dt : time, car, this.lights);
+    const eyes = this.visual.driver?.driver.eyeNow;
+    if (eyes) this.chase.eye.set(eyes.x, eyes.y + groundOf(this.visual.car), eyes.z); // 鏡頭跟著頭
     s.lamps.update(this.visual.headlights, env.mist, env.light.night);
     if (level instanceof CityLevel) level.setNight(env.light.night);
     this.traffic?.render(env.light.night > 0.4, this.chase.camera.position);

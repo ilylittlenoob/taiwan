@@ -151,7 +151,11 @@ def tuck(body, *clothes):
     trees = [BVHTree.FromPolygons([v.co for v in o.data.vertices], [tuple(p.vertices) for p in o.data.polygons]) for o in clothes]
     bm = bmesh.new(); bm.from_mesh(body.data); bm.normal_update()
     hid = {v.index for v in bm.verts if any(t.ray_cast(v.co - v.normal * .004, v.normal, .05)[0] for t in trees)}
+    cover = set(hid)
     for _ in range(3 if LOD == 0 else 2): hid = {i for i in hid if all(e.other_vert(bm.verts[i]).index in hid for e in bm.verts[i].link_edges)} if bm.verts.ensure_lookup_table() is None else hid
+    for i in cover - hid:       # 留著但在布料底下的皮膚往裡縮一點，肩膀動的時候才不會冒出來
+        v = bm.verts[i]
+        if all(e.other_vert(v).index in cover for e in v.link_edges): v.co -= v.normal * .006
     bmesh.ops.delete(bm, geom=[bm.verts[i] for i in hid], context='VERTS'); bm.to_mesh(body.data); bm.free(); say('蓋住的皮膚刪掉', len(hid))
 
 

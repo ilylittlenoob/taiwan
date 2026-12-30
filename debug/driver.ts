@@ -78,7 +78,7 @@ if (view) {
   orbit.target.set(...view.at);
   orbit.update();
 } else {
-  const e = person.driver.eye;
+  const e = person.driver.eye.clone();
   camera.position.copy(e);
   camera.lookAt(e.x - (name === 'look' ? 0.12 : 0), e.y - (name === 'look' ? 0.62 : 0.075), e.z + 1);
 }
@@ -154,6 +154,7 @@ renderer.setAnimationLoop((now) => {
     tick(dt);
   }
   orbit?.update();
+  if (inside) camera.position.copy(person.driver.eyeNow);
   renderer.render(scene, camera);
   const c = person.driver.controls;
   if (!q.get('clean')) info.textContent = `${person.driver.state}　${act ? `${act.name} ${act.t.toFixed(2)} 秒` : ''}\n離合器 ${c.clutch.toFixed(2)}　煞車 ${c.brake.toFixed(2)}　油門 ${c.throttle.toFixed(2)}　速度 ${slow}×`;

@@ -638,6 +638,11 @@ export class Driver {
     return f.angleTo(p.D.clone().applyQuaternion(this.hands[s].pose.turn));
   }
 
+  /** 眼睛現在的位置（身體傾斜、前傾時跟著動） */
+  get eyeNow(): THREE.Vector3 {
+    return this.rig.pos('eyeL').clone().add(this.rig.pos('eyeR')).multiplyScalar(0.5);
+  }
+
   get wheelShown(): number {
     return this.wheel;
   }
