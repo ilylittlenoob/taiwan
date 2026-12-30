@@ -36,7 +36,7 @@ export const cabinGlow = (car: CarSpec): CabinGlow => ({
  * 儀表的光照亮駕駛艙：儀表螢幕當成三個小面光源，加上氣氛燈的底光。
  * 直接算在材質裡，不用真的光源，光源數量不變就不會重新編譯所有材質。
  */
-function glowLit(mat: THREE.MeshStandardMaterial, u: CabinGlow): void {
+export function glowLit(mat: THREE.MeshStandardMaterial, u: CabinGlow): void {
   mat.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, u);
     s.vertexShader = s.vertexShader
@@ -141,7 +141,7 @@ export function assembleGlb(scene: THREE.Object3D, car: CarSpec, glow: CabinGlow
   return root;
 }
 
-const loader = () => new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+export const loader = () => new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 /** public/ 下的路徑；{lod} 換成級數 */
 export const modelPath = (car: CarSpec, lod: number): string => car.modelUrl!.replace('{lod}', String(lod));
 
@@ -150,8 +150,8 @@ export async function loadGlbCar(car: CarSpec, lod: number, glow: CabinGlow): Pr
   return assembleGlb(gltf.scene, car, glow);
 }
 
-/** 穿模檢查用（Node）：不讀貼圖 */
-export async function parseGlbCar(car: CarSpec, data: ArrayBuffer): Promise<THREE.Group> {
+/** 檢查用（Node）：拿掉貼圖再解析 */
+export async function parseBare(data: ArrayBuffer): Promise<THREE.Group> {
   const view = new DataView(data);
   const size = view.getUint32(12, true);
   const json = JSON.parse(new TextDecoder().decode(new Uint8Array(data, 20, size)));
@@ -178,6 +178,8 @@ export async function parseGlbCar(car: CarSpec, data: ArrayBuffer): Promise<THRE
   out.set(text, 20);
   out.fill(0x20, 20 + text.length, 20 + text.length + pad);
   out.set(rest, 20 + text.length + pad);
-  const gltf = await loader().parseAsync(out.buffer, '');
-  return assembleGlb(gltf.scene, car, cabinGlow(car));
+  return (await loader().parseAsync(out.buffer, '')).scene;
 }
+
+/** 穿模檢查用（Node）：不讀貼圖 */
+export const parseGlbCar = async (car: CarSpec, data: ArrayBuffer): Promise<THREE.Group> => assembleGlb(await parseBare(data), car, cabinGlow(car));

@@ -4,6 +4,7 @@ import { buildCar, CABIN_PARTS, FINE_PARTS, HEADLIGHT_OPEN, speedoMax, tachoMax 
 import { carUniforms, deformTyre, detailCarSurface, tyreUniforms, type TyreUniforms } from './carSurface';
 import { groundOf, type CarSpec, type Paint } from './cars';
 import { DIAL } from './textures';
+import { DriverVisual } from '../driver/DriverVisual';
 import { cabinGlow, GLB_CABIN, loadGlbCar, type CabinGlow } from './glbCar';
 import type { VehicleSim } from './VehicleSim';
 
@@ -129,7 +130,35 @@ export class CarVisual {
 
   set cockpit(on: boolean) {
     const m = this.materials.get('glass');
-    if (m) m.opacity = on ? 0.1 : 0.42;
+    if (m) m.opacity = on ? 0.1 : this.driver ? 0.26 : 0.42;
+    if (this.driver) this.driver.headless = on;
+  }
+
+  /** 坐在駕駛座上的人；車款沒有掛載點時是 null */
+  driver: DriverVisual | null = null;
+  private lastSpeed = 0;
+  private push = 0;
+
+  /** 讓駕駛坐上車 */
+  async seat(lod: number): Promise<void> {
+    const body = this.root.getObjectByName('glb_body');
+    if (!body || !this.car.driver) return;
+    try {
+      this.driver = await DriverVisual.load(body, this.car.driver, lod, this.glow_);
+    } catch (err) {
+      console.warn('無法載入駕駛模型', err);
+    }
+  }
+
+  private drive(dt: number, sim: VehicleSim, wheel: number): void {
+    if (!this.driver || dt <= 0) return;
+    this.push = damp(this.push, clamp((sim.speed - this.lastSpeed) / dt, -15, 15), 8, dt);
+    this.lastSpeed = sim.speed;
+    const { throttle, brake, clutch, handbrake } = sim.controls;
+    this.driver.update(dt, {
+      wheel, throttle, brake, handbrake, clutch: clutch > 0.02 ? clutch : null, gear: sim.gear, shiftTime: this.car.shiftTime,
+      speed: sim.speed, lateral: sim.speed * sim.yawRate, accel: this.push,
+    });
   }
 
   /**
@@ -224,6 +253,7 @@ export class CarVisual {
     });
     const steering = this.nodes.get('steering_wheel');
     if (steering) steering.rotation.z = (sim.steerAngle / this.car.steer.max) * (this.wheelTurn ?? this.car.yoke ?? 4.2);
+    this.drive(dt, sim, steering?.rotation.z ?? 0);
 
     // 這一幀剛移動過車子，矩陣要先更新，不然座艙光與髒污會差一幀
     this.root.updateWorldMatrix(true, false);

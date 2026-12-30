@@ -1,4 +1,5 @@
 import { lamp, rect, slats } from './parts';
+import { GATE_5 } from '../../driver/types';
 import type { CarSpec } from './types';
 
 /** 80 年代的輕量後驅掀背跑車 */
@@ -46,6 +47,14 @@ export default {
   cabin: {
     screen: 'analog', doors: 'swing',
     glow: { color: [0.13, 0.11, 0.08], at: [[-0.35, 0.85, 0.23], [0, 0.85, 0.23], [0.33, 0.85, 0.23]], room: [0.9, -1.74, 0.82] },
+  },
+  driver: {
+    floor: 0.18, hip: [0.33, 0.398, -0.478], recline: 20, slide: [-0.1, 0.18], roof: 1.27,
+    wheel: { at: [0.33, 0.664, 0.065], lean: 21, r: 0.176, tube: 0.0145 },
+    shift: { kind: 'manual', pivot: [0, 0.419, -0.04], knob: [0, 0.592, -0.058], r: 0.023, gate: GATE_5, throw: [0.034, 0.042] },
+    handbrake: { pivot: [-0.055, 0.4155, -0.355], grip: [-0.055, 0.4885, -0.217], tip: [-0.055, 0.5095, -0.16], r: 0.0145 },
+    pedals: { clutch: [0.43, 0.305, 0.47], brake: [0.33, 0.305, 0.47], throttle: [0.23, 0.3, 0.47] },
+    footrest: [0.53, 0.295, 0.49],
   },
   shape: {
     front: 2.04, rear: -2.04, corner: 0.17, halfWidth: 0.812, taperFront: 0.045, taperRear: 0.035, arch: 0.377, bow: [0.06, 0.035], smooth: false,

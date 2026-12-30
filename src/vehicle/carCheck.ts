@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { checkModels } from '../traffic/modelCheck';
 import { MODEL_LIST, MODELS } from '../traffic/models';
+import { bytes, checkDriver, CHECK_HUMAN } from '../driver/check';
 import { buildCar } from './buildCar';
 import { CARS, groundOf, type CarSpec } from './cars';
 import { modelPath, parseGlbCar } from './glbCar';
@@ -11,6 +12,7 @@ import { modelPath, parseGlbCar } from './glbCar';
  * - 輪胎：壓縮 3 cm（紅）、8 cm（黃）時（前輪含打滿方向）不可插進車身外殼
  * - 排氣管：尾端要露出後保險桿，數量要和噴火的節點一致
  * - 內裝：座椅、儀表板、方向盤、防滾籠不可穿出車身側面與車頂
+ * - 駕駛：手握得到、手指不插進方向盤、膝蓋不穿過儀表板，最矮與最高的角色都要過（driver/check.ts）
  * - 後照鏡：要貼著車身，不可浮在空中
  */
 
@@ -18,7 +20,7 @@ export interface CarIssue {
   car: string;
   /** red 一定要修；yellow 只在極端狀況（避震觸底）才會看到 */
   level: 'red' | 'yellow';
-  kind: 'wheel' | 'exhaust' | 'interior' | 'mirror' | 'model';
+  kind: 'wheel' | 'exhaust' | 'interior' | 'mirror' | 'model' | 'driver';
   part: string;
   detail: string;
 }
@@ -230,6 +232,7 @@ export async function checkFull(car: CarSpec, read: (file: string) => Promise<Ui
     const raw = await read(modelPath(car, lod));
     const model = await parseGlbCar(car, raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer);
     out.push(...checkCar(car, model), ...checkGlb(car, model, lod));
+    if (car.driver && lod === 2) for (const i of await checkDriver(model, car.driver, car.gears.length, car.shiftTime, bytes(await read(CHECK_HUMAN)))) out.push({ car: car.id, kind: 'driver', ...i });
   }
   return out;
 }

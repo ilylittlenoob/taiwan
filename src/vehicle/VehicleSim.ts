@@ -92,6 +92,8 @@ export class VehicleSim {
   steerAngle = 0;
   /** 這一步收到的轉向輸入 */
   steerInput = 0;
+  /** 這一步的踏板與手煞車（給車裡的駕駛做動作） */
+  readonly controls = { throttle: 0, brake: 0, clutch: 0, handbrake: false };
   /** 目前打到底能達到的前輪轉角（扣掉行進方向後） */
   steerLimit = 0;
   /** 車身滑移角：行進方向相對車頭，右側為正；反打就是往同號的方向打 */
@@ -304,6 +306,7 @@ export class VehicleSim {
     // 無效的數字一旦進到物理引擎，車子和鏡頭都救不回來
     if (!Number.isFinite(this.gripScale)) this.gripScale = 1;
     this.handbrake = approach(this.handbrake, input.handbrake ? 1 : 0, dt * (input.handbrake ? 5 : 10));
+    Object.assign(this.controls, { throttle: input.throttle, brake: input.brake, clutch: input.clutch ?? 0, handbrake: input.handbrake });
     const axle = this.drivetrain(input, dt);
     this.steer(input.steer, dt, input.direct);
     const rs = this.car.rearSteer;

@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <title>駕駛動作檢視（開發用）</title>
+  <style>
+    body { margin: 0; background: #1d2126; color: #ddd; font: 13px sans-serif; overflow: hidden; }
+    #bar { position: fixed; top: 6px; left: 8px; right: 8px; z-index: 2; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+    #info { position: fixed; left: 8px; bottom: 8px; white-space: pre; text-shadow: 0 1px 2px #000; font: 12px monospace; }
+    canvas { display: block; }
+  </style>
+</head>
+<body>
+  <div id="bar"></div>
+  <div id="info"></div>
+  <script type="module" src="./driver.ts"></script>
+</body>
+</html>

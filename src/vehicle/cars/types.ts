@@ -1,3 +1,4 @@
+import type { DriverMounts } from '../../driver/types';
 /**
  * 一台車的全部資料。新增車輛＝在這個資料夾新增一個檔案並 default export 一個 CarSpec，
  * 物理、外型、聲音與車庫都只讀這裡，不需要改其他程式。
@@ -94,6 +95,8 @@ export interface CarSpec {
   yoke?: number;
   /** 外部模型的座艙：螢幕版面、車門、儀表光 */
   cabin?: GlbCabin;
+  /** 駕駛的掛載點；沒有的車不顯示駕駛 */
+  driver?: DriverMounts;
   /** 油電混合：曲線是引擎加馬達的總輸出；regen 是放開油門時的回充扭力（佔最大扭力的比例） */
   hybrid?: { regen: number };
 }

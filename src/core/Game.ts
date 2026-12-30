@@ -722,11 +722,14 @@ export class Game {
     const job = ++this.carJob;
     const spec = carById(this.settings.car);
     const visual = await CarVisual.create(spec, this.quality.carLod);
+    await visual.seat(this.quality.carLod);
     if (job !== this.carJob) return visual.dispose(); // 快速切換時只留最後一台
     if (this.quality.cheapMaterials) cheapen(visual.root);
     visual.rebind();
     if (this.quality.carDetail && !this.quality.cheapMaterials) visual.enableDetail();
-    const eye = eyePosition(spec);
+    // 車內鏡頭在駕駛的眼睛
+    const seen = visual.driver?.driver.eye;
+    const eye = seen ? { x: seen.x, y: seen.y + groundOf(spec), z: seen.z } : eyePosition(spec);
     this.chase.eye.set(eye.x, eye.y, eye.z);
     const old = this.visual as CarVisual | undefined;
     this.visual = visual;

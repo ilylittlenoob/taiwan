@@ -580,6 +580,17 @@ class Cabin:
             g.setdefault(o.data.materials[0].name, []).append(o)
         for k, q in g.items(): join('cabin_' + k, q)
 
+    def node(self, name, at, start, grip=None):
+        """從第 start 個零件開始的東西做成一個會動的節點（支點在 at）；grip 是手或腳碰的位置，節點 grip_<name>"""
+        N = empty(name, at); g = {}
+        for o in self.out[start:]:
+            if not o.parent: g.setdefault(o.data.materials[0].name, []).append(o)
+        del self.out[start:]
+        for k, q in g.items():
+            j = join(f'cabin_{name}_{k}', q); j.data.transform(Matrix.Translation(-Vector(G(at)))); j.parent = N
+        if grip: e = empty('grip_' + name, tuple(np.array(grip) - np.array(at))); e.parent = N
+        return N
+
     def floor(self, z0, z1, y, w, mats=()):
         m = self.m
         zs = np.linspace(z0, z1, 41); xs = [min(w, self.well(z, y)) for z in zs]
@@ -697,10 +708,12 @@ class Cabin:
 
     def pedals(self, list_, z, mat=None):
         m = self.m
-        for x, w, y in list_:
+        for name, (x, w, y) in zip(('clutch', 'brake', 'throttle')[3 - len(list_):], list_):
+            n0 = len(self.out)
             self.add(box('pedal', (w, .12, .008), (x, y, z), mat or m.metal, r=.003, rot=(.5, 0, 0)))
             if FINE: self.add(*[box('pedal_stud', (w * .8, .005, .006), (x, y - .045 + i * .018, z - .007 + (.045 - i * .018) * .5), m.trim, r=.001, rot=(.5, 0, 0)) for i in range(6)])
             self.add(ribbon('pedal_arm', [(x, y + .03, z + .02), (x, y + .14, z + .08), (x, y + .24, z + .16)], .018, .008, m.gun))
+            self.node('pedal_' + name, (x, y + .24, z + .16), n0, (x, y, z - .006))
 
     def seat(self, cx, at=(0, 0), shell=None, pad=None, cell=None, thread=None, harness=None, badge=None, k=1.0, bolster=1.0, cells='bars', headrest=False, thick=.022):
         """座椅：和夜刃同一套曲面；at 是 (y, z) 位移"""

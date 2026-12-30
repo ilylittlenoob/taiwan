@@ -3,17 +3,23 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { CARS } from '../src/vehicle/cars';
 import { eyePosition } from '../src/vehicle/buildCar';
+import { bytes, CHECK_HUMAN, HEIGHTS, seatIn } from '../src/driver/check';
+import { groundOf } from '../src/vehicle/cars';
 import { modelPath, parseGlbCar } from '../src/vehicle/glbCar';
 
 /** Blender 車款：車內視角在 16:9 看得到整個車機螢幕，而且左緣不和方向盤重疊（網址影片是 HTML，會畫在方向盤前面） */
 describe('車內視角的車機螢幕', () => {
-  for (const car of CARS.filter((c) => c.modelUrl)) {
-    it(car.name, async () => {
+  // 有駕駛的車，鏡頭在角色的眼睛：最矮到最高都要看得到
+  for (const [car, height] of CARS.filter((c) => c.modelUrl).flatMap((c) => (c.driver ? HEIGHTS : [0]).map((h) => [c, h] as const))) {
+    it(`${car.name}${height ? ` ${height} m` : ''}`, async () => {
       const raw = await readFile(`public/${modelPath(car, 3)}`);
       const model = await parseGlbCar(car, raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer);
       model.updateMatrixWorld(true);
       const cam = new THREE.PerspectiveCamera(72, 16 / 9, 0.05, 100);
-      cam.position.copy(eyePosition(car));
+      if (height) {
+        const { eye } = (await seatIn(model, car.driver!, bytes(await readFile(`public/${CHECK_HUMAN}`)), height)).driver;
+        cam.position.set(eye.x, eye.y + groundOf(car), eye.z);
+      } else cam.position.copy(eyePosition(car));
       cam.lookAt(cam.position.clone().add(new THREE.Vector3(0, -0.075, 1)));
       cam.updateMatrixWorld(true);
       const screen = model.getObjectByName('unit_screen')!;

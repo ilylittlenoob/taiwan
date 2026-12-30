@@ -29,6 +29,8 @@
 - `node tools/crop-dsm.mjs`：由 `data/dsm/`（全島一個 tif 或各縣市分幅）算出國道兩側建築的實測高度 `data/highway-dsm.bin.gz`（已提交）。可以分批：這次沒涵蓋的格子保留原有內容。全線 419／419 格都是實測；重跑後要再跑 `build-scenery.py`
 - `python3 tools/fetch-scenery.py` 下載國道兩側的建築與土地使用，`python3 tools/build-scenery.py` 產生 `public/levels/highway/scenery/`（4 km 一格，約 9 分鐘；輪廓資料漏掉的房子依門牌補上，規則和城市共用 `tools/infill_core.py`；`ONLY=格子,格子` 加上輸出資料夾可以只試幾格。景觀沒有碰撞體，掃描可用 `--no-drive`；重建後開發伺服器要重開）。檢視時可用 `/?level=highway&month=6` 指定水田的月份
 
+- **駕駛角色**：`bash tools/fetch-human.sh` 下載 MPFB 與 MakeHuman 素材到 `data/human/`（不提交，約半分鐘）；`BPY_PYTHON=<python> node tools/build-human.mjs [ren] [--lod 0,1,2]` 產生 `public/models/human-<角色>-<0..2>.glb`（約 6、2.5、0.8 萬面，20 秒）。長相、身材、衣服寫在 `tools/blender/human.py` 的 `PEOPLE`；看外觀：`<python> tools/blender/human.py --lod 0 --shots <資料夾> --views face,side,body,hand,bend --draft`（不要同時跑兩份同一級的，貼圖暫存檔會互相蓋掉）
+- 駕駛動作檢視：`/debug/driver.html?car=kaze86&view=cockpit|look|over|hands|rim|knob|feet|side|inner|front|outside&height=1.75`，按鈕可用 1、0.25、0.1 倍速播放每個換檔、打方向盤、手煞車；截圖用 `&act=2-3&at=0.18&clean=1`
 - `npm run scan-cars`：車輛模型穿模檢查（Node）：輪胎壓縮 3 cm（紅）／8 cm（黃）含前輪打滿、排氣管露出與噴火節點、內裝穿出車身、後照鏡貼合。改 `cars/` 的外型或 `buildCar.ts` 後要紅 0（`tests/carCheck.test.ts` 也會檢查）。AI 車款一起檢查（`src/traffic/modelCheck.ts`）：網格封口、面朝外（反了會看穿）、z-fighting、車尾牌照、車燈懸空
 - `BPY_PYTHON=<python> node tools/build-car.mjs <yoruha|akarai|gale|genbu> [--lod 0,1]`：用 Blender 重建原創車款，寫出 `public/models/<車>-<0..3>.glb`（四級約 44、16、7、3 萬面；每台約兩分鐘）。Blender 兩種來源都可以：`pip install bpy` 的 Python 3.13（`BPY_PYTHON`），或安裝好的 Blender（`BLENDER=<blender 執行檔>`）。看外觀：`<python> tools/blender/<車>.py --lod 1 --shots <資料夾> --views front34,rear34,cabin [--draft] [--open]`；存成 Blender 檔：`--blend <檔.blend>`
 - 一般車款（Kaze 86、Kaiju R35 等十三台）也是 Blender 建的，共用 `tools/blender/street.py`（內裝 `street_cabin.py`），造型寫在 `street_cars.py` 的 `CARS[車輛 id]`，尺寸讀 `CarSpec`（`tools/car-specs.mjs` 匯出）。重建：`BPY_PYTHON=<python> node tools/build-car.mjs kaiju-r35`；看外觀：`<python> tools/blender/street.py --car kaiju-r35 --lod 2 --shots <資料夾> --views front34,cabin --draft`；`--meta` 印出 `eye`、`lamp`、`cabin.glow` 要填的位置。改了 `CarSpec.shape` 的尺寸也要重建
@@ -75,6 +77,8 @@
 | 服務區建築內部（加油車道、換車車庫） | 進行中（`levels/serviceArea.ts` 配置寫好，還沒接上） |
 | 四台原創賽博龐克車（夜刃、赤雷、風城、玄武）：Blender 腳本建模、四級精細度、剪刀門／一般車門、主動尾翼、會動的儀表螢幕與類比指針、全息地圖、底盤燈、可升降懸吊、混合動力 | 完成，待使用者看圖與試玩後修改 |
 | 其他十三台車改用 Blender 重做（外觀、內裝、指針儀表、四級精細度；掀燈、可動尾翼）；四台原創車減面後的破碎反光一起修好 | 完成，待試玩。AI 車流沒有重做 |
+| 駕駛角色第一階段：寫實真人（MPFB）、手握方向盤與換手、H 檔換檔、手煞車、踩踏板、看彎內、呼吸眨眼（Kaze 86） | 完成，待使用者看圖確認 |
+| 駕駛角色第二～四階段：角色自訂頁、全部車輛、下車走動；後照鏡真實反射；AI 汽機車與行人重做（共用同一套人物） | 未開始，每階段等使用者確認 |
 | 新地圖「新竹 2087」：東門城前 200 公尺的一條街與圓環（迎曦門、騎樓店面、空橋、高架、空中交通、行人撐傘、招牌光源、濕路面倒影；深夜小雨、黃昏雨後、深夜暴雨、黎明濃霧） | 第一段完成，待使用者看圖確認後再擴大（紅 0）。未在真機量過 fps |
 | 「新竹 2087」擴大到 1 km × 1 km：城隍廟夜市、新竹車站、科技園區、頭前溪 | 未開始 |
 | 改車與賺錢 | 未開始 |
@@ -159,6 +163,11 @@ src/
     lights.ts materials.ts  光源的分區貼圖、烘焙的平均亮度；全部 shader（牆面紋路、窗內房間、招牌、濕路面倒影）
     art.ts signs.ts      招牌、廣告的貼圖；虛構店名；life.ts 行人、雨傘、飛行車、蒸氣、水花
     NeonLevel.ts scan.ts 關卡本體、關卡掃描
+  driver/              駕駛角色
+    types.ts           掛載點 `DriverMounts`（CarSpec.driver）、H 檔的檔位位置
+    rig.ts             骨架姿勢（記「相對於建模姿勢轉多少」，不管骨頭自己的軸向）、兩節 IK；hands.ts 手指照物體表面彎到剛好貼上
+    Driver.ts          全部動作：換手、換檔、手煞車、踏板、座椅調整、身體（純計算）；measure.ts 由網格量手指粗細
+    DriverVisual.ts    載入模型、套到骨頭、轉動檔桿與踏板；check.ts 穿模檢查（scan-cars 會跑）
   nav/                 跨城市導航：journey.ts（規劃）、links.json（接點）、Finder.ts（全島搜尋）、scoutWorker.ts（下哪個交流道）
                        spawn.ts（出生點：車道、方向、坡度，純計算）、atlas.ts（經緯度 → 哪張地圖）、geocode.ts（地址查詢介面與 Nominatim）、localGeocoder.ts（內建門牌）、history.ts（最近地點與快取）
   env/
@@ -204,6 +213,8 @@ tests/
 - **路面抓地力**經由 `VehicleSim.gripScale` 調整（之後的雨、雪用這個）。
 - **Blender 車款**：腳本座標和遊戲相同（x 是駕駛側、y 向上、z 往車頭，公尺，y = 0 是地面）。車身是特徵線 → 控制網格 → Mirror + Subdivision，最後才用布林切出鈑件（縫 3.6 mm），不可用方塊拼。改了外型要用 `build-car.mjs` 重建四級，再跑 `scan-cars`。材質名稱不可帶 `.001`（遊戲靠名稱認材質）。座艙光算在材質裡（`glbCar.ts` 的 `glowLit`），不要加真的光源。螢幕版面、車門、座艙光、底盤燈寫在 `CarSpec.cabin`。
 - **減面要連法線一起算**（`tools/build-car.mjs` 的 `simplify`，車身鈑件權重較高）：只看位置的話，鈑件縫邊會出現破碎的反光。車頂、後飾板這種異色鈑件用 `Shell.take` 從車殼切出來，不可另外貼一片，減面後會互相穿出。
+- **駕駛**：人物只跟著物理做動作，不可反過來拖慢操作。車上會動的節點：`shift_lever`、`handbrake_lever`、`pedal_clutch/brake/throttle`、`seat_driver`（`Cabin.node` 產生）；掛載點的數字由 `<python> tools/blender/street.py --car <id> --lod 2 --driver` 印出。車內鏡頭在角色的眼睛，只藏頭部的材質（`DriverVisual` 的 `HEAD`）。改動後 `scan-cars` 用 1.50、1.75、1.95 m 各播一遍全部動作，`tests/driver.test.ts` 檢查時間軸。
+- **角色模型**：先調體型（`shape`）再裝骨架，順序反了關節會跑到肉外面；每個頂點都要有權重（沒有的會拉成長刺）。髮片、睫毛不減面。衣服鞋子不可有真實品牌的圖案。
 - **指針儀表的車**：`cabin.screen: 'analog'`，一定要有 `needle_rpm`、`needle_speed`；中間有小螢幕的才有 `pano_screen`。
 - **新增車輛**＝在 `vehicle/cars/` 新增一個檔案，不用改其他程式。換成外部模型填 `modelUrl`，換成錄音填 `sound.samples`。只用虛構名稱。
 - **轉向**：搖桿行程對應前輪側滑角（抓地力），不是固定的轉向角；手感在 `steer.rate`、`steer.reach` 與 `tire.peakFront` 調整。車身穩定輔助只阻尼「轉得比路線快」的部分。
@@ -243,4 +254,4 @@ tests/
 - 量 GPU 時間時瀏覽器窗格必須看得到，隱藏時會降頻，數字無效。
 - 材質額外使用的貼圖放進 `material.userData.textures`，關卡釋放時才會一起 dispose。
 - 手工設計的關卡：髮夾彎半徑不可小於 16 m，不相鄰路段至少相距 26 m。武嶺取自真實道路，最小半徑約 9.8 m。
-- 貼圖、車輛與聲音都由程式產生（四台原創車由 `tools/blender/` 的腳本產生 .glb）；外部資料只有武嶺的 OSM 與 DTM，以及執行時的 Open-Meteo 天氣與 YouTube 播放器，授權標示在「關於」頁，不可移除。
+- 貼圖、車輛與聲音都由程式產生（四台原創車由 `tools/blender/` 的腳本產生 .glb）；外部資料只有 OSM、DTM 等地圖資料、人物的 MakeHuman 素材（CC0），以及執行時的 Open-Meteo 天氣與 YouTube 播放器，授權標示在「關於」頁，不可移除。

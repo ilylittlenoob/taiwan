@@ -77,24 +77,34 @@ def cabin(X, m, b, doors):
     c.saddle(wd, tp, bz - .10, .52 + dz, FL, m.leather if modern else m.plastic, stitches=modern)
     zs = np.linspace(-.04 + dz, .34 + dz, 16); v = [(sx * (wd(z) - .022), tp(z) + .0045, z) for z in zs for sx in (-1, 0, 1)]
     p = recalc(obj('console_plate', v, [(i * 3 + j, i * 3 + j + 1, i * 3 + j + 4, i * 3 + j + 3) for i in range(15) for j in (0, 1)], m.carbon if T.get('carboncabin') else m.black)); mod(p, 'SOLIDIFY', thickness=.003, offset=0); mod(p, 'BEVEL', width=.0008, segments=2, limit_method='ANGLE'); bake(p); add(weighted(shade(p)))
-    base = (0, tp(.15 + dz) + .006, .15 + dz)
+    base = (0, tp(.15 + dz) + .006, .15 + dz); DR = X.DRIVER = dict(floor=FL)
     if I['shifter'] == 'manual':
+        n0 = len(c.out)
         add(surf('shift_boot', [[(base[0] + math.cos(a) * r * (1 + .08 * (i % 2)), base[1] + h, base[2] + math.sin(a) * r * (1 + .08 * (i % 2))) for i, a in enumerate(np.linspace(0, 2 * math.pi, 20, endpoint=False))] for h, r in ((0, .050), (.014, .044), (.028, .030), (.044, .026), (.060, .016), (.068, .011))], m.leather, close=True))
         t = np.array(base) + (0, .115, -.018); add(tube('shifter', [tuple(np.array(base) + (0, .05, -.004)), tuple(t)], .0065, m.metal, n=14)); k = lathe('shift_knob', [(0, .026), (.012, .025), (.021, .018), (.0245, .004), (.022, -.012), (.013, -.024), (.009, -.028)], 40 if FINE else 16, second if T.get('knobaccent') else m.leather if not modern else m.metal, axis='y'); k.location = G(tuple(t + (0, .018, 0))); add(k)
         if FINE: q = text('label', '1 3 5\n2 4 R' if len(X.CAR['gears']) < 6 else '1 3 5 R\n2 4 6', .008, m.label if not modern else m.black, .0002); place(q, tuple(t + (0, .0446, .002)), tilt=math.pi / 2); add(q)
+        at = tuple(np.array(base) + (0, -.04, 0)); knob = tuple(t + (0, .018, 0)); c.node('shift_lever', at, n0, knob); DR['shift'] = dict(kind='manual', pivot=at, knob=knob)
     else:
         k = surf('shift_lever', [[(x * w_, base[1] + h, base[2] + d + z * l) for x, z in ((-1, -.7), (-1, .7), (-.6, 1), (.6, 1), (1, .7), (1, -.7), (.6, -1), (-.6, -1))] for h, w_, l, d in ((0, .016, .026, 0), (.04, .013, .020, -.004), (.066, .020, .028, -.010), (.092, .022, .032, -.014), (.102, .016, .024, -.014), (.104, .002, .002, -.014))], m.leather, close=True); add(k)
         for i, s0 in enumerate('PRND'): c.text(s0, .011, (.050, tp(.20 + dz - i * .026) + .0068, .20 + dz - i * .026), m.label if s0 != 'D' else m.warn, math.pi / 2 - .1)
         c.key('START', (-.045, tp(.26 + dz) + .009, .26 + dz), .034, .028, math.pi / 2 - .14, lit=m.hot, size=.008); c.dial((.040, tp(.27 + dz) + .006, .27 + dz), .020, .016, math.pi / 2 - .12, 0, '', cap=second)
     hb = -.055 if not modern else .058
-    if not T.get('no_handbrake'): add(tube('handbrake', [(hb, tp(-.02 + dz) - .01, .04 + dz), (hb, tp(-.02 + dz) + .045, -.04 + dz)], .009, m.gun, n=14), tube('handbrake_grip', [(hb, tp(-.02 + dz) + .043, -.036 + dz), (hb, tp(-.02 + dz) + .092, -.155 + dz)], .0145, m.leather, n=18), tube('handbrake_tip', [(hb, tp(-.02 + dz) + .092, -.155 + dz), (hb, tp(-.02 + dz) + .096, -.165 + dz)], .008, m.metal, n=12))
+    n0 = len(c.out)
+    if not T.get('no_handbrake'):       # 軸在後面、按鈕朝前，拉起時前端抬高
+        hy, at = tp(-.12 + dz), (hb, tp(-.12 + dz) - .012, -.165 + dz)
+        add(tube('handbrake', [at, (hb, hy + .040, -.085 + dz)], .009, m.gun, n=14), tube('handbrake_grip', [(hb, hy + .038, -.089 + dz), (hb, hy + .082, .030 + dz)], .0145, m.leather, n=18), tube('handbrake_tip', [(hb, hy + .082, .030 + dz), (hb, hy + .0855, .040 + dz)], .008, m.metal, n=12))
+        gr = (hb, hy + .061, -.027 + dz); c.node('handbrake_lever', at, n0, gr); DR['handbrake'] = dict(pivot=at, grip=gr, tip=(hb, hy + .082, .030 + dz), r=.0145)
     q = lathe('cup', [(.030, -.045), (.033, 0), (.037, .003), (.040, 0)], 32 if FINE else 14, m.gun, axis='y'); q.location = G((-.03 if hb > 0 else .030, tp(-.11 + dz) + .006, -.115 + dz)); add(q)
     # ── 座椅 ──
     kind = I['seats']; W = dict(bucket=dict(pad=m.leather2, cell=m.suede, shell=m.carbon, harness=m.strap, bolster=1.0, cells='blocks'), sport=dict(pad=m.leather2, cell=m.leather2, shell=m.plastic, bolster=.85, headrest=True, thick=.026, cells='bars'), cloth=dict(pad=m.leather2, cell=m.cloth, shell=m.plastic, bolster=.6, headrest=True, thick=.028, cells='plain'))[kind]
-    for x in (ex, -ex): c.seat(x, (sdy, -.06 + dz), thread=m.stitch, k=T.get('seatk', .97), **W)
+    for x in (-ex, ex):
+        n0 = len(c.out); c.seat(x, (sdy, -.06 + dz), thread=m.stitch, k=T.get('seatk', .97), **W)
+    c.node('seat_driver', (ex, FL, dz), n0)      # 駕駛座：依角色的身高前後移動
+    k = T.get('seatk', .97); DR['hip'] = (ex, .300 * k + sdy + .098, -.235 * k - .06 + dz); DR['recline'] = 20
     # ── 方向盤 ──
     sp = {'three': 3, 'four': 4}.get(I['wheel'], 3); at = (ex, .655 + dy, .255 + dz)
     c.wheel(at, 21, T.get('wheelr', .176), .0145 if not modern else .0165, flat=.12 if modern and sp == 3 and T.get('flat', True) else 0, spokes=sp, mats=(m.suede if style == 'race' else m.leather, m.gun if modern else m.black), hub=.050 if modern else .062, hub_mat=m.leather if not modern else m.plastic, name=T.get('hubname', ''), marker=second if style == 'race' or T.get('marker') else None, paddles=m.gun if I['shifter'] != 'manual' else None, keys=(('VOL', .075, .004, None), ('SET', -.075, .004, None)) if modern else ())
+    DR['wheel'] = dict(at=at, lean=21, r=T.get('wheelr', .176), tube=.0145 if not modern else .0165)
     for s in (1, -1): add(tube('stalk', [(ex + s * .03, at[1] - .006, at[2] + .055), (ex + s * .12, at[1] + .010, at[2] + .040), (ex + s * .165, at[1] + .014, at[2] + .036)], .0062, m.black, n=12, scale=lambda t: .8 + .5 * t))
     # ── 門板、踏板 ──
     ya = min(.58 + dy * .6, X.LOWG - .27); lo = min(X.DOOR, key=lambda q: q[0])[0]
@@ -107,8 +117,12 @@ def cabin(X, m, b, doors):
                 bm = bmesh.new(); bm.from_mesh(o.data); bx = feature(X.SPEC, 'belt', 'x')
                 bad = [f for f in bm.faces if (lambda q: abs(q[0]) < bx(q[2]) - .055 and q[1] > .62)(UNG(f.calc_center_median())) or any((lambda q: abs(q[0]) < bx(q[2]) - .16)(UNG(v.co)) for v in f.verts)]
                 bmesh.ops.delete(bm, geom=bad, context='FACES'); bm.to_mesh(o.data); bm.free()
-    man = I['shifter'] == 'manual'; pz = min(.74 + dz, zf - .14)
+    man = I['shifter'] == 'manual'; fr = (ex + .20, FL + .115, min(.66 + dz, zf - .14) + .02); n0 = len(c.out)
+    add(box('footrest', (.075, .20, .012), fr, m.black, r=.004, rot=(.62, 0, 0)), *[box('footrest_rib', (.060, .005, .005), (fr[0], fr[1] - .07 + i * .035, fr[2] - .008 + (.07 - i * .035) * .70), m.trim, r=.001) for i in range(5)] if FINE else ())
+    DR['footrest'] = fr
+    pz = min(.66 + dz, zf - .14)
     c.pedals([(ex + .10, .052, FL + .125), (ex, .055, FL + .125), (ex - .10, .055, FL + .12)] if man else [(ex + .02, .10, FL + .125), (ex - .10, .055, FL + .12)], pz, m.metal if modern else m.gun)
+    DR['pedals'] = {k: v for k, v in zip(('clutch', 'brake', 'throttle')[0 if man else 1:], [(ex + .10, FL + .125, pz), (ex, FL + .125, pz), (ex - .10, FL + .12, pz)] if man else [(ex + .02, FL + .125, pz), (ex - .10, FL + .12, pz)])}
     # ── 後座或行李空間 ──
     tpy = min(X.belt_(max(X.HE, bz - .62)) + .03, (9 if X.OPEN else X.roof_(max(X.HE, bz - .60)) - .13)); hx = lambda z, y, d=.075: min(c.half(z, y, d), WX - .045)
     if X.OPEN: c.wall(bz - .035, FL, X.belt_(bz) - .03, m.suede, d=.07, lean=.01)
@@ -132,6 +146,7 @@ def cabin(X, m, b, doors):
     add(box('mirror_inner', (.20, .050, .016), (0, yy - .055, mz), m.black, r=.008, seg=4), box('mirror_inner_glass', (.188, .040, .002), (0, yy - .055, mz - .0095), m.chrome, r=.001), tube('mirror_inner_stem', [(0, yy - .008, mz + .025), (0, yy - .045, mz + .010)], .005, m.black, n=10))
     if I.get('cage'): cage(X, m, b, c, bz)
     if T.get('cabinextra'): T['cabinextra'](X, m, b, c)
+    if '--driver' in ARGV: import json; print('DRIVER', json.dumps(DR, default=float), flush=True)     # 駕駛的掛載點，填進 CarSpec.driver
     c.done()
 
 
