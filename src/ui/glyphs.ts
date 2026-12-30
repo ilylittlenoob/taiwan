@@ -1,3 +1,4 @@
+import { builtin, HAT, wheelKey } from '../input/WheelSource';
 import type { DeviceKind, InputSettings, KeyAction, PadAction } from '../input/bindings';
 
 const pill = (l: string) => `<span class="pad pill">${l}</span>`;
@@ -9,6 +10,7 @@ const PS = [face('ps-x', '✕'), face('ps-o', '○'), face('ps-s', '□'), face(
 /** 搖桿按鈕編號 → 該品牌的圖示 */
 export function padGlyph(device: DeviceKind, button: number): string {
   if (button < 0) return '未設定';
+  if (device === 'wheel') return pill(button >= HAT ? '十字' + '↑↓←→'[button - HAT] : `鈕 ${button + 1}`);
   const l = (device === 'ps' ? PS : XBOX)[button] ?? `鈕 ${button}`;
   return l.startsWith('<') ? l : pill(l);
 }
@@ -21,7 +23,12 @@ const NAMES: Record<string, string> = {
 export const keyGlyph = (code: string) => `<kbd>${NAMES[code] ?? code.replace(/^(Key|Digit)/, '').replace(/^Numpad/, '數字鍵 ')}</kbd>`;
 
 /** 依目前綁定產生某動作的提示 */
+/** 目前使用的方向盤（id），提示要顯示它的按鈕 */
+let wheelId = '';
+export const setWheel = (id: string): void => void (wheelId = id);
+
 export function glyph(device: DeviceKind, action: KeyAction & PadAction, s: InputSettings): string {
+  if (device === 'wheel') return action === 'throttle' || action === 'brake' || action === 'clutch' ? pill('踏板') : padGlyph(device, (s.wheel.profiles[wheelKey(wheelId)] ?? builtin(wheelId))?.buttons[action] ?? -1);
   if (device !== 'keyboard' && action === 'reset' && s.pad.reset < 0) action = 'unit';
   return device === 'keyboard' ? keyGlyph(s.keys[action][0]) : padGlyph(device, s.pad[action]);
 }
@@ -29,8 +36,9 @@ export function glyph(device: DeviceKind, action: KeyAction & PadAction, s: Inpu
 export function promptsHtml(device: DeviceKind, s: InputSettings, manual: boolean, awd = false): string {
   if (device === 'touch') return ''; // 按鈕就在畫面上
   const steer = device === 'keyboard' ? keyGlyph(s.keys.steerLeft[0]) + keyGlyph(s.keys.steerRight[0]) : face('stick', 'L');
+  const wheel = device === 'wheel';
   const rows: [string, string][] = [
-    [steer, '轉向'],
+    [wheel ? pill('方向盤') : steer, '轉向'],
     [glyph(device, 'throttle', s), '油門'],
     [glyph(device, 'brake', s), manual ? '煞車' : '煞車／倒車'],
     [glyph(device, 'handbrake', s), '手煞車'],
@@ -39,16 +47,16 @@ export function promptsHtml(device: DeviceKind, s: InputSettings, manual: boolea
     [glyph(device, 'unit', s), '車機'],
     [glyph(device, 'lights', s), '車燈'],
     [glyph(device, 'camera', s), '視角'],
-    ...(device === 'keyboard' ? [] : ([[face('stick', 'R'), '轉視角']] as [string, string][])),
-    [glyph(device, 'reset', s), device !== 'keyboard' && s.pad.reset < 0 ? '長按：回到路上' : '回到路上'],
+    ...(device === 'keyboard' || wheel ? [] : ([[face('stick', 'R'), '轉視角']] as [string, string][])),
+    [glyph(device, 'reset', s), device !== 'keyboard' && !wheel && s.pad.reset < 0 ? '長按：回到路上' : '回到路上'],
     [glyph(device, 'pause', s), '暫停'],
   ];
-  return rows.map(([g, label]) => `<li>${g}<span>${label}</span></li>`).join('');
+  return rows.filter(([g]) => !g.endsWith('未設定')).map(([g, label]) => `<li>${g}<span>${label}</span></li>`).join('');
 }
 
 export function menuPromptsHtml(device: DeviceKind, canBack: boolean): string {
   if (device === 'touch') return canBack ? '<span class="menu-back" role="button">‹ 返回</span>' : '';
-  const kb = device === 'keyboard';
+  const kb = device === 'keyboard' || device === 'wheel';
   const rows: [string, string][] = [
     [kb ? keyGlyph('ArrowUp') + keyGlyph('ArrowDown') : pill('十字鍵'), '選擇'],
     [kb ? keyGlyph('ArrowLeft') + keyGlyph('ArrowRight') : pill('← →'), '調整'],

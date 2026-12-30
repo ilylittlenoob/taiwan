@@ -9,6 +9,8 @@ import { mountainStation, stationAt, type Station } from '../env/stations';
 import { WeatherService } from '../env/WeatherService';
 import { Headlights } from '../env/Headlights';
 import { neutralInput } from '../input/bindings';
+import { setWheel } from '../ui/glyphs';
+import { wheelName } from '../input/WheelSource';
 import { InputManager } from '../input/InputManager';
 import { CityLevel } from '../city/CityLevel';
 import { NeonLevel } from '../neon/NeonLevel';
@@ -361,6 +363,14 @@ export class Game {
     this.input.gamepad.onDisconnect = (_, wasInUse) => {
       this.hud.toast('搖桿已斷線');
       if (wasInUse) this.pause();
+    };
+    this.input.wheel.onConnect = (p, ready) => {
+      setWheel(p.id);
+      this.hud.toast(ready ? `方向盤已連接：${wheelName(p.id)}` : `偵測到方向盤：${wheelName(p.id)}。請到「設定 → 方向盤」校正一次`);
+    };
+    this.input.wheel.onDisconnect = () => {
+      this.hud.toast('方向盤已斷線');
+      this.pause();
     };
     window.addEventListener('blur', () => this.pause());
     document.addEventListener('visibilitychange', () => document.hidden && this.pause());
@@ -804,6 +814,8 @@ export class Game {
       if (!input.wasPressed(action) || !car) continue;
       if (!car.requestShift(dir, input.drive.clutch) && car.options.transmission === 'manual' && car.options.clutch === 'manual' && input.drive.clutch < 0.5) this.hud.toast('踩住離合器才能換檔');
     }
+    const slot = input.wheel.slot;
+    if (slot !== null && car && car.options.transmission === 'manual' && !car.selectGear(slot, input.drive.clutch)) this.hud.toast(car.options.clutch === 'manual' && input.drive.clutch < 0.5 ? '踩住離合器才能換檔' : '這個車速不能排這一檔');
     if (input.wasPressed('reset')) {
       if (this.finished) this.restart();
       else this.resetCar();
@@ -1476,6 +1488,7 @@ export class Game {
     this.visual.wetness = Math.max(env.preset.rain, env.preset.wet * 0.5);
     this.visual.doorsOpen = this.garage;
     this.visual.oil = this.status.oil;
+    this.visual.wheelTurn = this.input.drive.direct ? (this.settings.input.wheel.lock * Math.PI) / 360 : null;
     this.visual.update(this.garage ? dt : time, car, this.lights);
     s.lamps.update(this.visual.headlights, env.mist, env.light.night);
     if (level instanceof CityLevel) level.setNight(env.light.night);

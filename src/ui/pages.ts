@@ -17,6 +17,7 @@ import { OUTPUT_MODES, type OutputMode } from '../audio/spatial';
 import { garagePage } from './garage';
 import { skyItems } from './sky';
 import { keyGlyph, padGlyph } from './glyphs';
+import { Calibration, CALIBRATION, RANGES, wheelKey, wheelName, type WheelProfile } from '../input/WheelSource';
 import type { Menu, MenuItem, MenuPage } from './Menu';
 
 /** 選單需要遊戲做的事 */
@@ -173,6 +174,7 @@ function settingsPage(a: GameActions): MenuPage {
       go('車輛', () => carPage(a), '變速箱、輔助、尾翼'),
       go('視角', () => lookPage(a), '右類比靈敏度、反轉、自動回正'),
       go('搖桿', () => padPage(a), '死區、靈敏度、震動、按鈕配置'),
+      go('方向盤', () => wheelPage(a), '校正、旋轉角度、按鈕、H 檔把'),
       {
         label: '觸控按鈕',
         hint: a.input.touch.override
@@ -378,6 +380,96 @@ function padPage(a: GameActions): MenuPage {
   };
 }
 
+/** 賽車方向盤：即時預覽、校正、角度、按鈕、H 檔把 */
+function wheelPage(a: GameActions): MenuPage {
+  const { wheel } = a.input;
+  const s = a.settings.input.wheel;
+  const change = (f: (p: WheelProfile) => void) => {
+    const p = wheel.edit();
+    if (!p) return;
+    f(p);
+    a.apply();
+    a.menu.refresh();
+  };
+  const step = (key: 'range' | 'lock', d: number) => {
+    s[key] = RANGES[clamp(RANGES.findIndex((r) => r === s[key]) + d, 0, RANGES.length - 1)];
+    a.apply();
+  };
+  const listen = (label: string, bind: (b: number) => void) => capture(a, 'wheel', label, (r) => r.device === 'wheel' && bind(r.button));
+  const gears = () => wheel.profile?.gears ?? [];
+  return {
+    title: '方向盤',
+    live: (el) => {
+      if (!wheel.pad) return void (el.textContent = '未偵測到方向盤。接上 USB 後轉一下，或按任一按鈕。認不出來的裝置可以按「校正」。');
+      const d = wheel.drive;
+      const deg = wheel.turn * (s.range / 2);
+      const bar = (x: number, v: number, name: string) => `<rect x="${x}" y="-45" width="12" height="80" fill="none" stroke="#cdd3d0"/><rect x="${x}" y="${35 - 80 * v}" width="12" height="${80 * v}" class="dot"/><text x="${x + 6}" y="50" text-anchor="middle" font-size="11" fill="#cdd3d0">${name}</text>`;
+      el.innerHTML = `<svg viewBox="-55 -55 190 110" style="width:190px" aria-hidden="true"><g transform="rotate(${deg.toFixed(1)})"><circle r="44" stroke-width="6"/><path d="M-41 0H41M0 0V41" stroke="#cdd3d0" stroke-width="6"/><rect x="-4" y="-49" width="8" height="10" class="dot"/></g>${bar(68, d.clutch, '離')}${bar(90, d.brake, '煞')}${bar(112, d.throttle, '油')}</svg>
+        <p>${wheel.profile ? `${escape(wheelName(wheel.pad.id))}<br>轉了 ${deg.toFixed(0)}°，前輪 ${(d.steer * 100).toFixed(0)}%` : '這一款還沒有設定，請先校正'}</p>`;
+    },
+    items: [
+      { label: '校正', hint: '第一次使用先做一次：左右打到底、依序踩踏板、按撥片，約半分鐘', confirm: () => a.menu.push(() => calibratePage(a)) },
+      { label: '方向盤的旋轉範圍', hint: '驅動程式（G HUB、Thrustmaster 控制台…）裡設定的角度，兩邊要一樣', value: () => `${s.range}°`, change: (d) => step('range', d) },
+      { label: '前輪打到底的角度', hint: '遊戲裡要轉多少前輪才會打到底。小：靈敏、好反打。大：接近真車', value: () => `${s.lock}°`, change: (d) => step('lock', d) },
+      ...ACTIONS.filter(([action]) => !['throttle', 'brake', 'clutch'].includes(action)).map(([action, label]): MenuItem => ({
+        label, hint: '按確認後，再按方向盤上的按鈕。重複時會與原本的動作對調。', value: () => padGlyph('wheel', wheel.profile?.buttons[action] ?? -1),
+        confirm: () => listen(label, (b) => change((p) => bindPad(p.buttons, action, b))),
+      })),
+      ...['倒檔', '1 檔', '2 檔', '3 檔', '4 檔', '5 檔', '6 檔', '7 檔'].map((label, i): MenuItem => ({
+        label: `H 檔把 ${label}`, hint: '有 H 檔把才需要：按確認後排進這個檔位。設定 → 車輛要改成手排', value: () => padGlyph('wheel', gears()[i] ?? -1),
+        confirm: () => listen(`H 檔把 ${label}`, (b) => change((p) => {
+          while (p.gears.length <= i) p.gears.push(-1);
+          p.gears = p.gears.map((g) => (g === b ? -1 : g));
+          p.gears[i] = b;
+          // 內建配置裡同一顆按鈕的動作讓給檔把
+          for (const k of Object.keys(p.buttons) as PadAction[]) if (p.buttons[k] === b) p.buttons[k] = -1;
+        })),
+      })),
+      ...(gears().some((g) => g >= 0) ? [{ label: '不使用 H 檔把', confirm: () => change((p) => (p.gears = [])) }] : []),
+      ...(wheel.pad && wheelKey(wheel.pad.id) in s.profiles ? [{ label: '清除這支方向盤的設定', confirm: () => { delete s.profiles[wheelKey(wheel.pad!.id)]; a.apply(); a.menu.refresh(); } }] : []),
+    ],
+  };
+}
+
+/** 校正精靈：一步一步做，停住半秒自動記下來 */
+function calibratePage(a: GameActions): MenuPage {
+  // 認不出來的裝置也可以校正：拿第一支有動作的
+  const pad = a.input.wheel.pad ?? [...(navigator.getGamepads?.() ?? [])].find((p) => p?.connected) ?? null;
+  if (!pad) return { title: '校正', body: '<p>沒有偵測到任何裝置。接上方向盤、按一下上面的按鈕，再回來這裡。</p>', items: [] };
+  const id = pad.id;
+  const run = new Calibration(a.input.wheel.profile);
+  let before: boolean[] | null = null;
+  let at = performance.now();
+  let skip = false;
+  return {
+    title: '校正方向盤',
+    leave: () => (a.input.wheel.quiet = false),
+    live: (el) => {
+      a.input.wheel.quiet = true;
+      const now = [...(navigator.getGamepads?.() ?? [])].find((p) => p?.id === id && p.connected);
+      if (!now) return void (el.textContent = '方向盤斷線了');
+      const t = performance.now();
+      const dt = Math.min(0.25, (t - at) / 1000);
+      at = t;
+      const buttons = now.buttons.map((b) => b.pressed || b.value > 0.5);
+      const pressed = before ? buttons.flatMap((v, i) => (v && !before![i] ? [i] : [])) : [];
+      before = buttons;
+      run.update(now.axes, pressed, skip, dt);
+      skip = false;
+      if (run.done) {
+        a.settings.input.wheel.profiles[wheelKey(id)] = run.result;
+        a.apply();
+        a.input.wheel.quiet = false;
+        a.menu.back();
+        return;
+      }
+      const { now: step, progress } = run;
+      el.innerHTML = `<div><p><b>${run.step + 1}／${CALIBRATION.length}　${step.title}</b></p><p>${step.text}</p><div style="height:6px;background:#333;margin-top:10px"><div style="height:6px;width:${(progress.hold * 100).toFixed(0)}%;background:var(--amber)"></div></div></div>`;
+    },
+    items: [{ label: '下一步／跳過', hint: '「準備」要按這裡繼續；沒有離合器或撥片時按這裡跳過', confirm: () => (skip = true) }],
+  };
+}
+
 function keyboardPage(a: GameActions): MenuPage {
   const s = a.settings.input;
   return {
@@ -396,11 +488,12 @@ function keyboardPage(a: GameActions): MenuPage {
 
 type Captured = NonNullable<Parameters<Parameters<InputManager['capture']>[1]>[0]>;
 
-function capture(a: GameActions, device: 'pad' | 'keyboard', label: string, bind: (r: Captured) => void): void {
+function capture(a: GameActions, device: 'pad' | 'keyboard' | 'wheel', label: string, bind: (r: Captured) => void): void {
   if (device === 'pad' && !a.input.gamepad.pad) return;
+  if (device === 'wheel' && !a.input.wheel.pad) return;
   a.menu.push(() => ({
     title: label,
-    body: `<p>請按下新的${device === 'pad' ? '搖桿按鈕' : '按鍵'}…</p><p>按 Esc 取消，6 秒後自動取消。</p>`,
+    body: `<p>請按下新的${device === 'pad' ? '搖桿按鈕' : device === 'wheel' ? '方向盤按鈕' : '按鍵'}…</p><p>按 Esc 取消，6 秒後自動取消。</p>`,
     items: [],
   }));
   a.input.capture(device, (r) => {
@@ -431,3 +524,5 @@ function aboutPage(): MenuPage {
     items: [],
   };
 }
+
+const escape = (t: string): string => t.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);

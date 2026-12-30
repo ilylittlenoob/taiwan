@@ -130,7 +130,18 @@ export class Powertrain {
   requestShift(direction: 1 | -1, speed: number, pedal: number): boolean {
     if (this.automatic || this.shifting) return false;
     if (this.manualClutch && pedal < 0.5) return false;
-    const next = this.gear + direction;
+    return this.into(this.gear + direction, speed);
+  }
+
+  /** H 檔把：退到空檔不用踩離合器，排進檔位要 */
+  selectGear(gear: number, speed: number, pedal: number): boolean {
+    if (this.automatic) return false;
+    if (gear === this.gear) return true;
+    if (this.manualClutch && gear !== 0 && pedal < 0.5) return false;
+    return this.into(gear, speed);
+  }
+
+  private into(next: number, speed: number): boolean {
     if (next > this.box.gears.length || next < -1) return false;
     if (next === -1 && speed > 1) return false;
     if (next === 1 && speed < -1) return false;

@@ -223,7 +223,7 @@ export class CarVisual {
       n.rotation.set(w.spin % (Math.PI * 2), w.front ? -sim.steerAngle : 0, 0, 'YXZ');
     });
     const steering = this.nodes.get('steering_wheel');
-    if (steering) steering.rotation.z = (sim.steerAngle / this.car.steer.max) * (this.car.yoke ?? 4.2);
+    if (steering) steering.rotation.z = (sim.steerAngle / this.car.steer.max) * (this.wheelTurn ?? this.car.yoke ?? 4.2);
 
     // 這一幀剛移動過車子，矩陣要先更新，不然座艙光與髒污會差一幀
     this.root.updateWorldMatrix(true, false);
@@ -299,6 +299,9 @@ export class CarVisual {
       m.emissiveIntensity = brightness * 1.25;
     }
   }
+
+  /** 用真的方向盤時：打到底是幾度（弧度），畫面上的方向盤和手上的轉一樣多 */
+  wheelTurn: number | null = null;
 
   /** 方向盤轉到底是 ±1，螢幕上顯示用 */
   steerShown(sim: VehicleSim): number {

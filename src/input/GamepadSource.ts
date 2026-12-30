@@ -61,14 +61,18 @@ export class GamepadSource {
     private readonly settings: InputSettings,
     private readonly getPads: () => (Gamepad | null)[] = () =>
       typeof navigator !== 'undefined' && navigator.getGamepads ? [...navigator.getGamepads()] : [],
+    /** 方向盤由 WheelSource 處理，這裡略過 */
+    private readonly skip: (id: string) => boolean = () => false,
   ) {}
 
   attach(target: Window): void {
     target.addEventListener('gamepadconnected', (e) => {
+      if (this.skip(e.gamepad.id)) return;
       if (this.index < 0) this.index = e.gamepad.index;
       this.onConnect?.(e.gamepad);
     });
     target.addEventListener('gamepaddisconnected', (e) => {
+      if (this.skip(e.gamepad.id)) return;
       const inUse = e.gamepad.index === this.index;
       this.prevButtons.delete(e.gamepad.index);
       this.rest.delete(e.gamepad.index);
@@ -81,7 +85,7 @@ export class GamepadSource {
     this.pressed.clear();
     this.active = this.stirred = false;
 
-    const pads = this.getPads().filter((p): p is Gamepad => !!p && p.connected);
+    const pads = this.getPads().filter((p): p is Gamepad => !!p && p.connected && !this.skip(p.id));
     for (const p of pads) {
       const now = p.buttons.map((b) => buttonValue(b) > 0.5);
       const before = this.prevButtons.get(p.index);

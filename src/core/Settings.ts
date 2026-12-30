@@ -1,5 +1,6 @@
 import { defaultSky, SPEEDS, WEATHER_KINDS, type SkySettings } from '../env/SkyControl';
 import { defaultInputSettings, restorePad, TOUCH_MODES, type InputSettings } from '../input/bindings';
+import { restoreWheel } from '../input/WheelSource';
 import { GROUPS, type GroupVolumes } from '../audio/groups';
 import { OUTPUT_MODES, type OutputMode } from '../audio/spatial';
 import { CARS, DEFAULT_CAR } from '../vehicle/cars';
@@ -124,6 +125,7 @@ export function mergeSettings(saved: unknown): GameSettings {
     if (Array.isArray(v) && v.length && v.every((c) => typeof c === 'string')) out.input.keys[a] = v;
   }
   out.input.pad = restorePad((i.pad ?? {}) as Record<string, unknown>);
+  out.input.wheel = restoreWheel(i.wheel);
   return out;
 }
 

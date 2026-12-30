@@ -1,4 +1,6 @@
-export type DeviceKind = 'keyboard' | 'xbox' | 'ps' | 'touch';
+import { defaultWheel, type WheelSettings } from './WheelSource';
+
+export type DeviceKind = 'keyboard' | 'xbox' | 'ps' | 'touch' | 'wheel';
 
 /** 按一下觸發一次的動作。 */
 export type PressAction = 'camera' | 'pause' | 'reset' | 'shiftUp' | 'shiftDown' | 'lights' | 'diff' | 'window' | 'unit' | 'volumeUp' | 'volumeDown' | 'trackNext' | 'trackPrev' | 'teleport';
@@ -19,6 +21,8 @@ export interface DriveInput {
   handbrake: boolean;
   /** 離合踏板 0~1，只有手動離合時有作用 */
   clutch: number;
+  /** 真的方向盤：steer 直接對應前輪轉角，不經過搖桿用的速度限制與自動回正 */
+  direct?: boolean;
 }
 
 /** 選單操作，每個欄位只在觸發的那一幀為真。 */
@@ -109,6 +113,7 @@ export interface InputSettings {
   touch: TouchMode;
   keys: KeyBindings;
   pad: PadBindings;
+  wheel: WheelSettings;
 }
 
 export const defaultInputSettings = (): InputSettings => ({
@@ -119,6 +124,7 @@ export const defaultInputSettings = (): InputSettings => ({
   touch: 'auto',
   keys: defaultKeys(),
   pad: defaultPad(),
+  wheel: defaultWheel(),
 });
 
 /**

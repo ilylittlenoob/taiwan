@@ -13,6 +13,7 @@ import { applyDeadzone, GamepadSource, padKind } from './GamepadSource';
 import { Haptics } from './Haptics';
 import { KeyboardSource } from './KeyboardSource';
 import { isTouchDevice, touchOverride, TouchSource } from './TouchSource';
+import { HAT, WheelSource } from './WheelSource';
 import { lookCurve } from '../vehicle/lookMath';
 
 const REPEAT_DELAY = 0.38;
@@ -41,7 +42,7 @@ export interface LookInput {
   back: boolean;
 }
 
-type CaptureResult = { device: 'pad'; button: number } | { device: 'keyboard'; code: string } | null;
+type CaptureResult = { device: 'wheel'; button: number } | { device: 'pad'; button: number } | { device: 'keyboard'; code: string } | null;
 
 /** 遊戲唯一的輸入出口。鍵盤與手把在這裡合併成同一組動作。 */
 export class InputManager {
@@ -52,6 +53,7 @@ export class InputManager {
   device: DeviceKind = 'keyboard';
   readonly keyboard: KeyboardSource;
   readonly gamepad: GamepadSource;
+  readonly wheel: WheelSource;
   readonly touch: TouchSource;
   readonly haptics: Haptics;
 
@@ -65,12 +67,14 @@ export class InputManager {
   /** 在畫面空白處滑動、用來轉視角的那根手指 */
   private finger: { id: number; x: number; y: number } | null = null;
   private touched = false;
+  /** 正在用方向盤開：插著方向盤但改用鍵盤時，操控和平常一樣 */
+  private wheeling = false;
 
   private mouse = { x: 0, y: 0 };
   private held = { x: 0, y: 0 };
   private repeat = 0;
   private suppressHandbrake = false;
-  private capturing: { device: 'pad' | 'keyboard'; left: number; done: (r: CaptureResult) => void } | null = null;
+  private capturing: { device: 'pad' | 'keyboard' | 'wheel'; left: number; done: (r: CaptureResult) => void } | null = null;
   private swallowed = false;
 
   constructor(
@@ -78,7 +82,9 @@ export class InputManager {
     getPads?: () => (Gamepad | null)[],
   ) {
     this.keyboard = new KeyboardSource(settings);
-    this.gamepad = new GamepadSource(settings, getPads);
+    const pads = getPads ?? (() => (typeof navigator !== 'undefined' && navigator.getGamepads ? [...navigator.getGamepads()] : []));
+    this.wheel = new WheelSource(settings, pads);
+    this.gamepad = new GamepadSource(settings, pads, (id) => this.wheel.owns(id));
     this.touch = new TouchSource(settings);
     this.haptics = new Haptics(settings, () => this.gamepad.pad);
   }
@@ -134,26 +140,34 @@ export class InputManager {
   update(dt: number): void {
     this.keyboard.update(dt);
     this.gamepad.update(dt);
+    this.wheel.update();
 
     this.touch.update(dt, this.keyboard.slide);
     // 只有真的操作了搖桿或鍵盤才淡出觸控按鈕，偵測到搖桿不算
-    if (this.gamepad.stirred || this.keyboard.active) this.touch.faded = true;
+    if (this.gamepad.stirred || this.keyboard.active || this.wheel.active) this.touch.faded = true;
 
     if (this.touched) this.device = 'touch';
+    else if (this.wheel.active) this.device = 'wheel';
     else if (this.gamepad.active && this.gamepad.pad && !(this.device === 'touch' && !this.gamepad.stirred)) this.device = padKind(this.gamepad.pad.id);
     else if (this.keyboard.active) this.device = 'keyboard';
-    else if (!this.gamepad.pad && this.device !== 'touch') this.device = this.touch.enabled && !this.touch.faded ? 'touch' : 'keyboard';
+    else if (!this.gamepad.pad && !(this.wheel.pad && this.device === 'wheel') && this.device !== 'touch') this.device = this.touch.enabled && !this.touch.faded ? 'touch' : 'keyboard';
     this.touched = false;
 
     // 各種裝置隨時都能用，取操作幅度較大的一方
     const k = this.keyboard.drive;
     const g = this.gamepad.drive;
     const t = this.touch.drive;
-    this.drive.throttle = Math.max(k.throttle, g.throttle, t.throttle);
-    this.drive.brake = Math.max(k.brake, g.brake, t.brake);
-    this.drive.clutch = Math.max(k.clutch, g.clutch, t.clutch);
+    const w = this.wheel.drive;
+    this.drive.throttle = Math.max(k.throttle, g.throttle, t.throttle, w.throttle);
+    this.drive.brake = Math.max(k.brake, g.brake, t.brake, w.brake);
+    this.drive.clutch = Math.max(k.clutch, g.clutch, t.clutch, w.clutch);
     this.drive.steer = [k.steer, t.steer].reduce((a, b) => (Math.abs(b) > Math.abs(a) ? b : a), g.steer);
-    this.drive.handbrake = k.handbrake || g.handbrake || t.handbrake;
+    // 方向盤：直接對應前輪；同時按著鍵盤或推搖桿時，以那邊為準
+    if (this.wheel.steering) this.wheeling = true;
+    if (!this.wheel.profile || Math.abs(this.drive.steer) > 0.05) this.wheeling = false;
+    this.drive.direct = this.wheeling;
+    if (this.drive.direct) this.drive.steer = w.steer;
+    this.drive.handbrake = k.handbrake || g.handbrake || t.handbrake || w.handbrake;
     if (this.suppressHandbrake) {
       if (this.drive.handbrake) this.drive.handbrake = false;
       else this.suppressHandbrake = false;
@@ -167,7 +181,7 @@ export class InputManager {
   }
 
   wasPressed(action: PressAction): boolean {
-    return !this.swallowed && (this.keyboard.wasPressed(action) || this.gamepad.wasPressed(action) || this.touch.wasPressed(action));
+    return !this.swallowed && (this.keyboard.wasPressed(action) || this.gamepad.wasPressed(action) || this.wheel.wasPressed(action) || this.touch.wasPressed(action));
   }
 
   /** 離開選單時呼叫：確認鍵同時是手煞車，放開之前先忽略。 */
@@ -180,7 +194,7 @@ export class InputManager {
   }
 
   /** 等待下一個按鍵，用於重新綁定。Esc 或逾時會以 null 取消。 */
-  capture(device: 'pad' | 'keyboard', done: (r: CaptureResult) => void): void {
+  capture(device: 'pad' | 'keyboard' | 'wheel', done: (r: CaptureResult) => void): void {
     this.capturing = { device, left: CAPTURE_TIMEOUT, done };
   }
 
@@ -213,7 +227,7 @@ export class InputManager {
     const v = this.view;
     Object.assign(v, { x: 0, y: 0, by: null, back: false });
     if (this.freeCamera) return;
-    v.back = this.keyboard.held('lookBack') || this.gamepad.held('lookBack');
+    v.back = this.keyboard.held('lookBack') || this.gamepad.held('lookBack') || this.wheel.held('lookBack');
     const { deadzone, invertY } = this.settings.look;
     const { axes } = this.gamepad;
     const stick = lookCurve(axes[2] ?? 0, -(axes[3] ?? 0), deadzone);
@@ -237,8 +251,8 @@ export class InputManager {
     const kb = this.keyboard;
     const pad = this.gamepad;
     const free = this.freeCamera;
-    const x = kb.axis(free ? ['ArrowLeft'] : ['ArrowLeft', 'KeyA'], free ? ['ArrowRight'] : ['ArrowRight', 'KeyD']) || pad.menuAxis(free ? -1 : 0, 14, 15);
-    const y = kb.axis(free ? ['ArrowUp'] : ['ArrowUp', 'KeyW'], free ? ['ArrowDown'] : ['ArrowDown', 'KeyS']) || pad.menuAxis(free ? -1 : 1, 12, 13);
+    const x = kb.axis(free ? ['ArrowLeft'] : ['ArrowLeft', 'KeyA'], free ? ['ArrowRight'] : ['ArrowRight', 'KeyD']) || pad.menuAxis(free ? -1 : 0, 14, 15) || this.wheel.menuAxis(HAT + 2, HAT + 3);
+    const y = kb.axis(free ? ['ArrowUp'] : ['ArrowUp', 'KeyW'], free ? ['ArrowDown'] : ['ArrowDown', 'KeyS']) || pad.menuAxis(free ? -1 : 1, 12, 13) || this.wheel.menuAxis(HAT, HAT + 1);
     const m = this.menu;
     m.x = m.y = 0;
     if (x !== this.held.x || y !== this.held.y) {
@@ -254,8 +268,8 @@ export class InputManager {
         m.y = y;
       }
     }
-    m.confirm = kb.codePressed('Enter', 'NumpadEnter', 'Space') || pad.buttonPressed(0);
-    m.back = kb.codePressed('Escape', 'Backspace') || pad.buttonPressed(1);
+    m.confirm = kb.codePressed('Enter', 'NumpadEnter', 'Space') || pad.buttonPressed(0) || this.wheel.buttonPressed(0);
+    m.back = kb.codePressed('Escape', 'Backspace') || pad.buttonPressed(1) || this.wheel.buttonPressed(1);
   }
 
   private updateCapture(dt: number): void {
@@ -266,10 +280,10 @@ export class InputManager {
     this.swallowed = true;
     c.left -= dt;
     const key = this.keyboard.pressedCodes()[0];
-    const button = this.gamepad.pressedButtons()[0];
+    const button = (c.device === 'wheel' ? this.wheel : this.gamepad).pressedButtons()[0];
     let result: CaptureResult | undefined;
     if (key === 'Escape' || c.left <= 0) result = null;
-    else if (c.device === 'pad' && button !== undefined) result = { device: 'pad', button };
+    else if (c.device !== 'keyboard' && button !== undefined) result = { device: c.device, button };
     else if (c.device === 'keyboard' && key) result = { device: 'keyboard', code: key };
     if (result === undefined) return;
     this.capturing = null;

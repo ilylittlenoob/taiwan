@@ -279,6 +279,13 @@ export class VehicleSim {
     return this.power.requestShift(direction, this.speed, pedal);
   }
 
+  /** H 檔把：直接排進某一檔（-1 倒檔、0 空檔） */
+  selectGear(gear: number, pedal = 0): boolean {
+    this.power.automatic = this.options.transmission === 'auto';
+    this.power.manualClutch = this.options.clutch === 'manual';
+    return this.power.selectGear(gear, this.speed, pedal);
+  }
+
   /** world.step() 之後呼叫，讀回剛體狀態。 */
   sync(): void {
     this.position.copy(this.body.translation() as Vector3);
@@ -298,7 +305,7 @@ export class VehicleSim {
     if (!Number.isFinite(this.gripScale)) this.gripScale = 1;
     this.handbrake = approach(this.handbrake, input.handbrake ? 1 : 0, dt * (input.handbrake ? 5 : 10));
     const axle = this.drivetrain(input, dt);
-    this.steer(input.steer, dt);
+    this.steer(input.steer, dt, input.direct);
     const rs = this.car.rearSteer;
     this.rearAngle = rs ? this.steerAngle * rs.ratio * smoothstep(rs.from, rs.full, Math.abs(this.speed)) : 0;
     const lift = this.car.suspension.lift?.[this.diffMode];
@@ -400,7 +407,7 @@ export class VehicleSim {
    * 滑動中：解除限制，打到底就是前輪的最大轉角。放手時回正力矩把前輪拉向車子實際行進的方向，
    * 也就是真車甩尾時方向盤自己轉回去的現象；反打輔助只是把前輪留在抓地最好的角度附近。
    */
-  private steer(input: number, dt: number): void {
+  private steer(input: number, dt: number, direct = false): void {
     this.steerInput = input;
     const { max, rate, reach } = this.car.steer;
     const { peakFront } = this.car.tire;
@@ -411,6 +418,14 @@ export class VehicleSim {
     const lever = this.car.wheelBase * (1 - this.car.frontWeight);
     // 前輪位置的行進方向；前輪對準它就沒有側向力
     const course = this.speed > 1 ? Math.atan2(this.velocity.dot(right) + this.yawRate * lever, this.speed) : 0;
+
+    if (direct) {
+      // 真的方向盤：手轉多少前輪就轉多少，反打與回正都由玩家自己來
+      this.sliding = smoothstep(SLIDE_FROM, SLIDE_FULL, Math.abs(this.slipAngle)) * moving;
+      this.steerLimit = max;
+      this.steerAngle = approach(this.steerAngle, input * max, dt * 14);
+      return;
+    }
 
     // 沒有滑動：高速回正略弱於 1，直線上才不會漂
     const speedy = smoothstep(4, 10, this.speed);
