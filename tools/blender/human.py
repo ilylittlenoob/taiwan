@@ -40,24 +40,27 @@ PEOPLE = {
         tall=1.75, skin='young_lightskinned_male_diffuse3', hair=opt('--hair', 'short02'), brow=opt('--brow', 'eyebrow009'), part=1, lash='eyelashes01', eye='brown_eye',
         outfit='male_casualsuit06', shoes='shoes02', tee=(.33, .36, .40),
     ),
-    # 二十多歲的女性，原創的長相（不是任何真人）：小臉、大眼、柔和的平眉、自然妝、長直髮
+    # 二十多歲的女性，原創的長相（不是任何真人）。比例照韓國年輕女性的 3D 量測研究：眼距 34、眼寬 27、眼高 11、嘴寬 46 mm，小臉、下臉較短。
+    # 改了之後用 --measure 看數字；head-oval 會把顴骨撐寬 2 公分，不要用
     'sora': dict(
-        macro=dict(gender=0.0, age=.50, muscle=.50, weight=.40, proportions=1.0, height=.56, cupsize=.42, firmness=.75, race=dict(asian=.95, caucasian=.05, african=.0)),
+        macro=dict(gender=0.0, age=.50, muscle=.50, weight=.40, proportions=1.0, height=.56, cupsize=.42, firmness=.75, race=dict(asian=.80, caucasian=.20, african=.0)),
         shape={
-            'eyes/l-eye-scale-incr': .95, 'eyes/l-eye-height2-decr': .12, 'eyes/l-eye-corner2-up': .30, 'eyes/l-eye-bag-decr': .6, 'eyes/l-eye-epicanthus-out': .20,
-            'nose/nose-scale-horiz-decr': .35, 'nose/nose-nostrils-width-decr': .50, 'nose/nose-width3-decr': .15, 'nose/nose-point-width-decr': .70, 'nose/nose-volume-decr': .55, 'nose/nose-point-up': .25, 'nose/nose-scale-vert-decr': .45, 'nose/nose-trans-up': .20,
-            'mouth/mouth-scale-horiz-decr': .75, 'mouth/mouth-scale-vert-decr': .30, 'mouth/mouth-upperlip-height-decr': .20, 'mouth/mouth-lowerlip-height-decr': .35, 'mouth/mouth-angles-up': .40, 'mouth/mouth-laugh-lines-out': .3, 'mouth/mouth-cupidsbow-incr': .40, 'mouth/mouth-trans-up': .30,
-            'chin/chin-width-decr': .55, 'chin/chin-height-decr': .35, 'chin/chin-bones-decr': .50, 'chin/chin-jaw-drop-decr': .50, 'chin/chin-triangle': .15, 'cheek/l-cheek-bones-decr': .30, 'cheek/l-cheek-volume-incr': .30, 'eyes/l-eye-eyefold-convex': .5,
-            'head/head-oval': .85, 'head/head-scale-horiz-decr': .30, 'neck/neck-scale-horiz-decr': .50, 'neck/neck-scale-depth-decr': .35, 'neck/neck-scale-vert-incr': .15,
+            'head/head-scale-horiz-decr': .50, 'head/head-fat-decr': .35, 'head/head-invertedtriangular': .45, 'head/head-age-decr': .35,
+            'eyes/l-eye-scale-incr': .90, 'eyes/l-eye-trans-out': .72, 'eyes/l-eye-height2-incr': .10, 'eyes/l-eye-height1-incr': .15, 'eyes/l-eye-height3-incr': .10, 'eyes/l-eye-bag-decr': .5,
+            'nose/nose-scale-horiz-decr': .10, 'nose/nose-point-width-decr': .35, 'nose/nose-volume-decr': .25, 'nose/nose-greek-incr': .15, 'nose/nose-point-up': .15, 'nose/nose-scale-vert-decr': .60, 'nose/nose-trans-up': .15,
+            'mouth/mouth-scale-vert-decr': .55, 'mouth/mouth-upperlip-height-decr': .40, 'mouth/mouth-trans-up': .50, 'mouth/mouth-angles-up': .35, 'mouth/mouth-cupidsbow-incr': .35, 'mouth/mouth-laugh-lines-out': .2,
+            'chin/chin-bones-decr': .50, 'chin/chin-height-decr': .30, 'chin/chin-jaw-drop-decr': .25, 'cheek/l-cheek-bones-decr': .20, 'cheek/l-cheek-volume-incr': .15,
+            'neck/neck-scale-horiz-decr': .50, 'neck/neck-scale-depth-decr': .35, 'neck/neck-scale-vert-incr': .15,
             'breast/nipple-point-decr': 1.0, 'torso/measure-waist-circ-decr': .25, 'stomach/stomach-tone-incr': .5,
         },
-        tall=1.66, skin='young_lightskinned_female_diffuse3', hair=None, brow=None, lash=opt('--lash', 'eyelashes01'), eye='brown_eye', outfit='street', shoes='shoes02', white=True,
-        makeup=dict(skin=(.915, .775, .705), blush=(.93, .56, .54), lip=(.87, .54, .51), lip_in=(.78, .33, .34), shadow=(.70, .47, .42), brow=(.24, .165, .135), brow_z=.0190, scalp=(.085, .068, .064), iris=.150, iris_in=(.25, .15, .095), iris_out=(.055, .035, .030), part=.010, hair=((.070, .054, .050), (.185, .140, .126))),
+        tall=1.66, skin='young_lightskinned_female_diffuse3', hair=None, wig='long01', brow=None, lash=opt('--lash', 'eyelashes01'), eye='brown_eye', outfit='street', shoes='shoes02', white=True,
+        makeup=dict(skin=(.875, .715, .630), blush=(.93, .56, .54), lip=(.87, .54, .51), lip_in=(.78, .33, .34), shadow=(.70, .47, .42), brow=(.27, .19, .155), brow_z=.0180, scalp=(.085, .068, .064), iris=.136, iris_in=(.34, .21, .135), iris_out=(.085, .052, .042), part=.010, hair=((.030, .022, .020), (.200, .145, .120))),
     ),
 }
 PEOPLE['sora-pilot'] = {**PEOPLE['sora'], 'outfit': 'pilot'}      # 同一個人，換成白色駕駛服
 WHO = PEOPLE[opt('--who', 'ren')]
-for q in filter(None, opt('--shape', '').split(',')): k, v = q.split('='); (WHO['shape'] if '/' in k else WHO['macro']['race'])[k] = float(v)      # 試調五官：--shape 'nose/nose-point-up=.4'
+if '--plain' in ARGV: WHO['shape'].clear()
+for q in filter(None, opt('--shape', '').split(',')): k, v = q.split('='); (WHO['shape'] if '/' in k else WHO['macro']['race'] if k in WHO['macro']['race'] else WHO['macro'])[k] = float(v)      # 試調五官：--shape 'nose/nose-point-up=.4'
 
 
 def service(mod, name): return getattr(importlib.import_module('bl_ext.user_default.mpfb.' + mod), name)
@@ -242,7 +245,8 @@ def strands(cap, body, rig, count, seg):
 def pretty(h, rig, parts, M):
     """頭部換成自己的高解析貼圖，化妝，長出頭髮"""
     import beauty as B; from types import SimpleNamespace; from mathutils.bvhtree import BVHTree
-    H = SimpleNamespace(load=load, fblur=fblur, save=save); F = B.Face(h, rig); B.sculpt(F, h, [(parts['lash'], False), (parts['eyes'], True)], {**dict(eye=.07, eye_x=.20, lip_x=.22, lip_z=.32, lip_y=.0, smooth=80, short=.0070, chin=.001, jaw=.007), **{k: type({'smooth': 1}.get(k, 1.0))(v) for k, v in (q.split('=') for q in opt('--sculpt', '').split(',') if q)}}); F = B.Face(h, rig); me = h.data; uvl = me.uv_layers.active.data
+    H = SimpleNamespace(load=load, fblur=fblur, save=save); F = B.Face(h, rig); ('--plain' in ARGV) or B.sculpt(F, h, [(parts['lash'], False), (parts['eyes'], True)], {**dict(eye=.06, eye_x=.12, lip_x=.0, lip_z=.18, lip_y=.0, smooth=14, short=.0, chin=.0, jaw=.0), **{k: type({'smooth': 1}.get(k, 1.0))(v) for k, v in (q.split('=') for q in opt('--sculpt', '').split(',') if q)}}); F = B.Face(h, rig); me = h.data; uvl = me.uv_layers.active.data; say('量測', B.measure(F, h, parts['eyes']))
+    if '--measure' in ARGV: raise SystemExit
     cen = lambda p: sum((uvl[i].uv for i in p.loop_indices), Vector((0, 0))) / len(p.loop_indices)
     isl = [p for p in me.polygons if p.material_index == 1 and .60 < cen(p).x and .28 < cen(p).y < .90]
     uv0 = {i: uvl[i].uv.copy() for p in isl for i in p.loop_indices}; lo = np.array([min(q.x for q in uv0.values()), min(q.y for q in uv0.values())]) - .004; hi = np.array([max(q.x for q in uv0.values()), max(q.y for q in uv0.values())]) + .004
@@ -275,10 +279,15 @@ def pretty(h, rig, parts, M):
         if p.index in ids:
             for i in p.loop_indices: uvl[i].uv = uv[i]
         elif p.material_index == 1: p.material_index = 2 if abs(p.center.x) < .028 and F.chin + .012 < p.center.z < F.lip.z + .04 and F.lip.y + .004 < p.center.y < F.ey + .09 else 0
-    parts['eyes'].data.materials.append(material('eye', save(B.eye_map(H, os.path.join(A, 'eyes/materials', WHO['eye'] + '.png'), M), 'eye', 512), rough=.05))
-    if '--bald' in ARGV: return F       # 只看臉的時候省時間
-    al, co = B.long_strands(H); a, b = [np.array(c) for c in M['hair']]; hair = np.dstack([a + (b - a) * co[..., None], al])
-    parts['strands'] = B.long_hair(F, h, [parts['outfit']], rig, dict(M, wide=(1, 1.35, 2.3)[LOD]), (780, 320, 110)[LOD], (20, 11, 7)[LOD]); parts['strands'].data.materials.append(material('hair_strand', save(np.clip(hair, 0, 1), 'strand', 512), rough=.50, alpha=True)); say('長髮')
+    parts['eyes'].data.materials.append(material('eye', save(B.eye_map(H, os.path.join(A, 'eyes/materials', WHO['eye'] + '.png'), M, parts['eyes'], F), 'eye', 512), rough=.05))
+    if '--bald' in ARGV: return parts.pop('hair') and F       # 只看臉的時候省時間
+    # 頭髮：髮型的貼圖換成自己的髮絲（顏色、法線），亮帶保留一點
+    w = parts['hair']; d_ = load(os.path.join(A, 'hair', WHO['wig'], WHO['wig'] + '_diffuse.png')); d_ = np.asarray(Image.fromarray((d_ * 255).astype(np.uint8)).resize((N, N), Image.LANCZOS), np.float32) / 255
+    st = B.streaks(N); l_ = fblur(d_[..., :3].mean(2), N // 60); root = np.linspace(0, 1, N)[:, None]; a, b = [np.array(c) for c in M['hair']]; t = np.clip(st * .75 + l_ / max(l_.max(), .01) * .30 - .10, 0, 1)
+    hair = np.dstack([a + (b - a) * t[..., None], d_[..., 3]]); w.data.materials.append(material('hair', save(hair, 'hair'), save(normal_from(st * .55, 5.5), 'hair_n', min(SIZE, 1024)), rough=.46, alpha=True))
+    if LOD < 2:
+        bpy.context.view_layer.objects.active = w; md = w.modifiers.new('sub', 'SUBSURF'); md.levels = md.render_levels = 1; md.boundary_smooth = 'PRESERVE_CORNERS'; bpy.ops.object.modifier_move_to_index(modifier='sub', index=0); bpy.ops.object.modifier_apply(modifier='sub')
+    al, co = B.long_strands(H); parts['strands'] = B.long_hair(F, h, [parts['outfit']], rig, w, dict(M, wide=(1, 1.3, 2.0)[LOD]), (520, 260, 90)[LOD], (18, 11, 7)[LOD]); parts['strands'].data.materials.append(material('hair_strand', save(np.clip(np.dstack([a + (b - a) * (.15 + .95 * co[..., None]), al]), 0, 1), 'strand', 1024), rough=.46, alpha=True)); say('長髮')
     return F
 
 
@@ -292,7 +301,7 @@ def build():
         for f in ([k, k.replace('/l-', '/r-')] if '/l-' in k else [k]): TS.load_target(h, next(p for p in (os.path.join(T, f + e) for e in ('.target.gz', '.target', '.ptarget.gz')) if os.path.exists(p)), weight=w, name=f.replace('/', '-'))
     rig = HS.add_builtin_rig(h, 'default_no_toes')      # 體型調好才裝骨架，關節才會在肉裡面
     M = WHO.get('makeup')
-    kit = dict(eyes=('eyes/low-poly', 'Eyes'), lash=('eyelashes/' + WHO['lash'], 'Eyelashes'), **(dict(brow=('eyebrows/' + WHO['brow'], 'Eyebrows'), hair=('hair/' + WHO['hair'], 'Hair')) if WHO['hair'] else {}), **({} if M else dict(outfit=('clothes/' + WHO['outfit'], 'Clothes'))), shoes=('clothes/' + WHO['shoes'], 'Clothes'))
+    kit = dict(eyes=('eyes/low-poly', 'Eyes'), lash=('eyelashes/' + WHO['lash'], 'Eyelashes'), **(dict(hair=('hair/' + WHO['wig'], 'Hair')) if WHO.get('wig') else {}), **(dict(brow=('eyebrows/' + WHO['brow'], 'Eyebrows'), hair=('hair/' + WHO['hair'], 'Hair')) if WHO['hair'] else {}), **({} if M else dict(outfit=('clothes/' + WHO['outfit'], 'Clothes'))), shoes=('clothes/' + WHO['shoes'], 'Clothes'))
     parts = {k: HS.add_mhclo_asset(obj_from_npz(os.path.join(A, p)), h, asset_type=t, subdiv_levels=0, import_weights=False, import_subrig=False) for k, (p, t) in kit.items()}
     parts['body'] = h; say('人體', len(h.data.vertices))
     # 形狀定案：混合鍵烘進網格，只留身體（輔助網格與衣服蓋住的皮膚都刪掉）
@@ -378,7 +387,7 @@ def main():
     folder = opt('--shots'); os.makedirs(folder, exist_ok=True); look.studio(strength=.42)
     if WHO.get('makeup'): bpy.context.scene.view_settings.view_transform = 'Standard'
     if WHO.get('makeup'):       # 柔和的正面光，看得清楚五官
-        l = bpy.data.lights.new('key', 'AREA'); l.size = 1.2; l.energy = 24; k_ = bpy.data.lights.new('fill', 'AREA'); k_.size = 2.4; k_.energy = 22; f_ = bpy.data.objects.new('fill', k_); f_.visible_glossy = False; bpy.context.scene.collection.objects.link(f_); f_.location = (-.3, -2.6, 1.15); f_.rotation_euler = (Vector((0, 0, 1.45)) - f_.location).to_track_quat('-Z', 'Y').to_euler(); o = bpy.data.objects.new('key', l); bpy.context.scene.collection.objects.link(o); o.location = (.7, -2.2, 2.3); o.rotation_euler = (Vector((0, 0, 1.5)) - o.location).to_track_quat('-Z', 'Y').to_euler()
+        l = bpy.data.lights.new('key', 'AREA'); l.size = 1.2; l.energy = 15; k_ = bpy.data.lights.new('fill', 'AREA'); k_.size = 2.4; k_.energy = 13; f_ = bpy.data.objects.new('fill', k_); f_.visible_glossy = False; bpy.context.scene.collection.objects.link(f_); f_.location = (-.3, -2.6, 1.15); f_.rotation_euler = (Vector((0, 0, 1.45)) - f_.location).to_track_quat('-Z', 'Y').to_euler(); o = bpy.data.objects.new('key', l); bpy.context.scene.collection.objects.link(o); o.location = (.7, -2.2, 2.3); o.rotation_euler = (Vector((0, 0, 1.5)) - o.location).to_track_quat('-Z', 'Y').to_euler()
     size, n = ((960, 960), 12) if '--draft' in ARGV else ((1600, 1600), 64)
     for v in opt('--views', 'body,face').split(','):
         at = VIEWS[v]; e = rig.data.bones['eye.L'].head_local.z - .022

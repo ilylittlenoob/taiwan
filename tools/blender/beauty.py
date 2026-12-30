@@ -64,6 +64,18 @@ def sculpt(F, body, others, K):
         for v in o.data.vertices: v.co = warp(v.co, ball)
 
 
+def measure(F, body, eyes):
+    """量五官（mm）：和韓國年輕女性的 3D 量測研究比對，不靠感覺調"""
+    T, B = [BVHTree.FromPolygons([v.co for v in o.data.vertices], [tuple(p.vertices) for p in o.data.polygons]) for o in (body, eyes)]; D = Vector((0, 1, 0)); hit = lambda t, x, z: (t.ray_cast(Vector((x, -1, z)), D)[0] or Vector((0, 9, 0))).y
+    st = .0004; xs = np.arange(.008, .056, st); zs = np.arange(-.014, .014, st); op = np.array([[hit(B, x, F.ez + z) < hit(T, x, F.ez + z) for x in xs] for z in zs]); c = np.nonzero(op.sum(0) >= 2)[0]; r = np.nonzero(op.any(1))[0]; o = {}
+    V = np.array([v.co for v in body.data.vertices]); w = lambda z, y0, y1: 2e3 * max(abs(q[0]) for q in V if abs(q[2] - z) < .004 and y0 < q[1] < y1 and abs(q[0]) < .085)
+    if len(c): o.update(eye_w=(xs[c[-1]] - xs[c[0]]) * 1e3, eye_h=op.sum(0).max() * st * 1e3, inter=xs[c[0]] * 2e3, tilt=math.degrees(math.atan2(np.nonzero(op[:, c[-1]])[0].mean() - np.nonzero(op[:, c[0]])[0].mean(), c[-1] - c[0])))
+    o.update(pupil=F.ex * 2e3, cheek=w(F.ez - .022, F.ey + .02, F.ey + .062), jaw=w(F.lip.z, F.ey + .02, F.ey + .075), chin=w(F.chin + .012, -1, F.ey + .03))
+    nz = F.nose.z - .004; py = [hit(T, x, nz) for x in np.arange(.006, .030, .0005)]; o['nose_w'] = 2e3 * (.006 + .0005 * int(np.argmax(np.diff(py)))); o['nose_out'] = 1e3 * (hit(T, 0, F.nose.z - .012) - F.nose.y)
+    o.update(mouth_w=F.lw * 2e3, lips=F.lh * 2e3, eye_nose=(F.ez - F.nose.z) * 1e3, eye_seam=(F.ez - F.seam) * 1e3, seam_chin=(F.seam - F.chin) * 1e3, nose_chin=(F.nose.z - F.chin) * 1e3)
+    return ' '.join(f'{k}={v:.1f}' for k, v in o.items())
+
+
 def bake(body, faces, uv, size, attrs):
     """把頂點的位置（和其他數值）攤到貼圖上：每個像素知道自己在臉上的哪裡"""
     me = body.data; P = np.zeros((size, size, 3 + len(attrs)), np.float32); hit = np.zeros((size, size), bool)
@@ -89,23 +101,27 @@ def bake(body, faces, uv, size, attrs):
 def tone(rgb, M, H):
     """照片的膚色換成均勻透亮的膚色，只留一點自然的深淺"""
     low = np.dstack([H.fblur(rgb[..., i], 40) for i in range(3)]); d = np.clip(rgb / np.maximum(low, .05), .86, 1.10); wide = low.mean(2, keepdims=True) / low.mean()
-    return np.array(M['skin'], np.float32) * (1 + (d - 1) * .30) * np.clip(1 + (wide - 1) * .10, .95, 1.03)
+    # 保留照片裡真實的色差（血色、陰影、毛孔），只把整體的色調移到想要的膚色
+    mean = np.median(rgb.reshape(-1, 3)[::97], 0); g = np.array(M['skin'], np.float32) / mean; soft = rgb * g; k = M.get('photo', .8)
+    return np.clip(np.array(M['skin'], np.float32) * (1 - k) * (1 + (d - 1) * .5) + soft * k, 0, 1)
 
 
 def paint(F, P, hit, rgb, lashes, M, size, seed=5):
     """化妝：全部用臉上的公尺座標"""
     r = Random(seed); x, y, z, lipw = P[..., 0], P[..., 1], P[..., 2], P[..., 3]; ax = np.abs(x); front = y < F.ey + .045
     rough = np.full(x.shape, .50, np.float32); bump = np.zeros(x.shape, np.float32)
-    def lay(color, a): rgb[:] = rgb * (1 - a[..., None]) + np.array(color, np.float32) * a[..., None]
+    def lay(color, a):
+        a = a * M.get('strength', 1); rgb[:] = rgb * (1 - a[..., None]) + np.array(color, np.float32) * a[..., None]
     g = lambda cx, cz, sx, sz: np.exp(-(((ax - cx) / sx) ** 2 + ((z - cz) / sz) ** 2)) * front
+    S = M.get('make', 1)
     # 腮紅、鼻尖與下巴的血色、輪廓的陰影與亮部
     lay(M['blush'], g(F.ex + .008, F.ez - .030, .018, .0105) * .24); lay(M['blush'], g(0, F.nose.z, .008, .006) * .15); lay(M['blush'], g(0, F.chin + .012, .014, .008) * .12)
     lay(np.array(M['skin']) * [.86, .78, .75], np.clip(g(.066, F.lip.z + .012, .014, .034), 0, 1) * .30)
     lay((1, .965, .945), g(0, F.ez - .012, .0042, .017) * .10); lay((1, .965, .945), g(F.ex + .014, F.ez - .019, .014, .006) * .10)
     lay(np.array(M['skin']) * [.88, .79, .76], g(.0095, F.ez + .002, .0035, .010) * .06)      # 鼻樑兩側
     # 嘴唇：中間深、邊緣淡
-    lip = ss(.80, 1.0, lipw) * mix(.35, 1, ss(F.lw * 1.0, F.lw * .78, ax)); inner = np.exp(-((z - F.seam) / (F.lh * .50)) ** 2) * ss(F.lw * 1.05, F.lw * .45, ax)
-    lay(M['lip'], lip * .66); lay(M['lip_in'], lip * inner * .72); rough = mix(rough, .24, lip * .9); bump -= lip * np.sin(x * 2 * math.pi / .0016 + np.sin(z * 900) * .6) * .012
+    lip = ss(.84, 1.0, lipw) * mix(.35, 1, ss(F.lw * 1.0, F.lw * .78, ax)); inner = np.exp(-((z - F.seam) / (F.lh * .50)) ** 2) * ss(F.lw * 1.05, F.lw * .45, ax)
+    lay(M['lip'], lip * .58); lay(M['lip_in'], lip * inner * .62); rough = mix(rough, .24, lip * .9); bump -= lip * np.sin(x * 2 * math.pi / .0016 + np.sin(z * 900) * .6) * .012
     # 眼睛：眼影、眼線、臥蠶、睫毛陰影
     for s in 'LR':
         e = F.eye[s]; sg = 1 if s == 'L' else -1; near = (np.abs(x - e.x) < .032) & (np.abs(z - e.z) < .028) & front; iy, ix = np.nonzero(near)
@@ -125,11 +141,11 @@ def paint(F, P, hit, rgb, lashes, M, size, seed=5):
     # 眉毛：平緩、尾端微微下彎，一根一根畫
     bz = lambda t: F.ez + M['brow_z'] + .0018 * np.sin(np.minimum(t, .72) / .72 * math.pi / 2) - .0060 * np.maximum(t - .70, 0) / .30
     x0, x1 = .0155, .0540; near = (ax > x0 - .005) & (ax < x1 + .006) & (np.abs(z - F.ez - M['brow_z']) < .013) & front; iy, ix = np.nonzero(near); a = np.zeros(len(iy), np.float32); bx, bzv = ax[iy, ix], z[iy, ix]; t = np.clip((bx - x0) / (x1 - x0), 0, 1)
-    half = np.interp(t, [0, .12, .6, 1], [.0016, .0024, .0021, .0005]); a = np.maximum(a, np.exp(-((bzv - bz(t)) / (half * .95)) ** 2) * .74 * ss(-.03, .30, (bx - x0) / (x1 - x0)) * ss(1.03, .93, (bx - x0) / (x1 - x0)))
+    half = np.interp(t, [0, .12, .6, 1], [.0016, .0024, .0021, .0005]); a = np.maximum(a, np.exp(-((bzv - bz(t)) / (half * .95)) ** 2) * .74 * ss(-.05, .42, (bx - x0) / (x1 - x0)) * ss(1.03, .93, (bx - x0) / (x1 - x0)))
     pix = max(.00013, .30 / size * .55)
     for _ in range(420):
         k = r.random() ** .9; h_ = float(np.interp(k, [0, .12, .6, 1], [.0024, .0031, .0027, .0006])); px = x0 + k * (x1 - x0); pz = float(bz(k)) + r.uniform(-1, 1) * h_; ang = mix(.80, -.12, min(1, k * 1.7)) * (1 if pz < bz(k) + h_ * .4 else .35) + r.gauss(0, .12); ln = r.uniform(.0032, .0056)
-        ex_, ez_ = math.cos(ang) * ln, math.sin(ang) * ln; tt = np.clip(((bx - px) * ex_ + (bzv - pz) * ez_) / ln ** 2, 0, 1); dd = np.hypot(bx - px - tt * ex_, bzv - pz - tt * ez_); a = np.maximum(a, np.clip(1.5 - dd / (pix * (1.25 - tt * .7)), 0, 1) * r.uniform(.5, .9) * min(1, .25 + k * 4))
+        ex_, ez_ = math.cos(ang) * ln, math.sin(ang) * ln; tt = np.clip(((bx - px) * ex_ + (bzv - pz) * ez_) / ln ** 2, 0, 1); dd = np.hypot(bx - px - tt * ex_, bzv - pz - tt * ez_); a = np.maximum(a, np.clip(1.5 - dd / (pix * (1.25 - tt * .7)), 0, 1) * r.uniform(.5, .9) * min(1, .10 + k * 2.6))
     m = np.zeros(x.shape, np.float32); m[iy, ix] = a; lay(M['brow'], np.clip(m, 0, 1) * .88)
     # 頭皮：髮際線是柔和的細毛，不是一條硬邊
     hl = F.hairline(x, y); rng = np.random.default_rng(2); fuzz = rng.normal(0, 1, x.shape).astype(np.float32); sc = ss(-.004, .010, z - hl + fuzz * .0016); lay(M['scalp'], np.where(hit, sc, 0)); rough = mix(rough, .8, sc)
@@ -168,7 +184,7 @@ def lash_lines(F, lash, skin):
     return out
 
 
-def eye_map(H, src, M):
+def eye_map(H, src, M, eyes, F):
     """虹膜：深棕、外圈較深、稍微大一點；眼白乾淨"""
     a = H.load(src)[..., :3].copy(); n = a.shape[0]; lum = a @ np.array([.3, .59, .11], np.float32); a = lum[..., None] + (a - lum[..., None]) * .35; yy, xx = np.mgrid[0:n, 0:n] / n
     a = np.clip(a * [1.16, 1.15, 1.15], 0, .93)
@@ -176,91 +192,87 @@ def eye_map(H, src, M):
         d = np.hypot(xx - cx, yy - cy) / M['iris']; an = np.arctan2(yy - cy, xx - cx); fib = .5 + .5 * np.sin(an * 61 + 3 * np.sin(an * 7)) * np.sin(an * 37 + 1.3)
         c = np.array(M['iris_in'])[None, None] * (.75 + .5 * fib[..., None]); c = mix(c, np.array(M['iris_out']), ss(.38, .92, d)[..., None]); c = mix(np.array([.012, .01, .01]), c, ss(.33, .42, d)[..., None]); k = ss(1.04, .95, d)[..., None]
         base = np.where((d < 1.35)[..., None], np.array([.90, .885, .875]), a); a = base * (1 - k) + c * k
+        # 上眼皮在眼球上的影子：眼睛才不會像瞪著人
+    uv = eyes.data.uv_layers.active.data; co = {l.index: eyes.data.vertices[l.vertex_index].co for l in eyes.data.loops}
+    for s in 'LR':
+        e = F.eye[s]; k = [i for i, c in co.items() if (c.x > 0) == (s == 'L') and c.y < e.y - .006]; A_ = np.array([[uv[i].uv.x, uv[i].uv.y, 1] for i in k]); w, *_ = np.linalg.lstsq(A_, np.array([co[i].z - e.z for i in k]), rcond=None); c0 = A_.mean(0)
+        dz = xx * w[0] + (1 - yy) * w[1] + w[2]; near = np.hypot(xx - c0[0], 1 - yy - c0[1]) < .29; sh = ss(.0005, .0062, dz) * .62 * near; a *= (1 - sh[..., None] * np.array([.92, 1, 1]))
     return a
 
 
+def streaks(size, seed=9):
+    """順著髮流（貼圖的直向）的細絲：粗、中、細三層，慢慢左右飄。回傳 0～1"""
+    rng = np.random.default_rng(seed); X = np.arange(size); y = np.linspace(0, 1, size)[:, None]; out = np.zeros((size, size), np.float32)
+    for k, amp in ((size // 420 + 1, .45), (size // 160, .35), (size // 40, .20)):
+        c = rng.random(size); c = np.convolve(np.concatenate([c[-k:], c, c[:k]]), np.ones(k) / k, 'same')[k:-k]; c = (c - c.mean()) / (c.std() + 1e-6)
+        drift = (np.sin(y * 5 + k) * .006 + np.sin(y * 11 + k * 2) * .003) * size; out += amp * np.take_along_axis(np.repeat(c[None], size, 0), ((X[None] + drift) % size).astype(int), 1)
+    return np.clip(.5 + out * .30, 0, 1)
+
+
 def long_strands(H):
-    """長髮的髮束：髮根到髮梢，兩欄密、兩欄疏；同一束裡深淺不同才看得出一絲一絲"""
-    r = Random(17); W, HH = 512, 512; al = np.zeros((HH, W), np.float32); co = np.zeros((HH, W), np.float32); X = np.arange(W)
+    """髮束：髮根到髮梢，四欄由密到疏；同一束裡深淺不同才看得出一絲一絲，兩側疏、髮梢收尖，沒有硬邊"""
+    r = Random(17); W, HH = 512, 1024; al = np.zeros((HH, W), np.float32); co = np.zeros((HH, W), np.float32); X = np.arange(W)
     for c in range(4):
-        for _ in range((70, 62, 26, 16)[c]):
-            x0 = min(.97, max(.03, r.gauss(.5, .235))); end = r.uniform(.80, 1.02) - abs(x0 - .5) * .30; w = r.uniform(.6, 1.5); t = r.random(); sway = r.uniform(-.05, .05); ph = r.uniform(0, 6.3); j0 = int(r.random() ** 2 * .055 * HH)
+        for _ in range((58, 40, 20, 9)[c]):
+            x0 = min(.97, max(.03, r.gauss(.5, .19))); off = abs(x0 - .5); end = r.uniform(.72, 1.02) - off * .55; w = r.uniform(.45, 1.15); t = r.random(); sway = r.uniform(-.06, .06); ph = r.uniform(0, 6.3); j0 = int((r.random() ** 2 * .07 + off * .10) * HH)
             for j in range(j0, int(min(1, end) * HH)):
-                k = j / HH; xc = (c + .5 + (x0 - .5) * .92 * (1 - .35 * k ** 3) + sway * math.sin(k * 4 + ph) * k) * W / 4; ww = w * (1 - .75 * ss(end - .30, end, k)); lo, hi = max(int(xc - ww - 1), c * W // 4), min(int(xc + ww + 2), (c + 1) * W // 4); v = np.clip(ww - np.abs(X[lo:hi] - xc) + .5, 0, 1); m = v > al[j, lo:hi]; al[j, lo:hi][m] = v[m]; co[j, lo:hi][m] = t
+                k = j / HH; xc = (c + .5 + (x0 - .5) * .92 * (1 - .45 * k ** 3) + sway * math.sin(k * 4 + ph) * k) * W / 4; ww = w * min(1, (j - j0) / 30 + .4) * (1 - .8 * ss(end - .35, end, k)); lo, hi = max(int(xc - ww - 1), c * W // 4 + 1), min(int(xc + ww + 2), (c + 1) * W // 4 - 1); v = np.clip(ww - np.abs(X[lo:hi] - xc) + .5, 0, 1); m = v > al[j, lo:hi]; al[j, lo:hi][m] = v[m]; co[j, lo:hi][m] = t
     return al, co
 
 
-def long_hair(F, body, solids, rig, M, count, seg, seed=31):
-    """從頭皮長出來的長髮：順著分線往兩側梳，貼著頭、垂過肩膀。layer 0 是裡面打底的，2 是外面的細髮絲"""
-    r = Random(seed); me = body.data; me.calc_loop_triangles(); trees = [BVHTree.FromPolygons([v.co for v in o.data.vertices], [tuple(p.vertices) for p in o.data.polygons]) for o in [body, *solids]]
-    tri = [t for t in me.loop_triangles if t.center.z > F.ez - .09 and all(me.vertices[i].co.z > F.hairline(me.vertices[i].co.x, me.vertices[i].co.y) + .001 for i in t.vertices)]
-    cum = np.cumsum([t.area for t in tri]); cum = cum / cum[-1]; V, Fc, Nn, uvs, Wt = [], [], [], [], []; nn, sd = None, 9; px = M['part']; top = max(v.co.z for v in me.vertices)
+def long_hair(F, body, solids, rig, wig, M, count, seg, seed=31):
+    """長髮：設計師做的髮型決定輪廓與髮流（貼圖的直向就是髮流），外面再加一層細髮束，臉旁邊有修飾臉型的瀏海"""
+    r = Random(seed); trees = [BVHTree.FromPolygons([v.co for v in o.data.vertices], [tuple(p.vertices) for p in o.data.polygons]) for o in [body, *solids]]
     def push(p, h):
-        """離身體與衣服至少 h；回傳最近表面的法線"""
-        best = None
         for t in trees:
-            q, n, _, d = t.find_nearest(p, .12)
+            q, n, _, d = t.find_nearest(p, .10)
             if q is None: continue
-            if q.z > F.ez + .02 and n.dot(q - F.c) < 0: n = (q - F.c).normalized()      # 頭頂有幾個面的方向不對，髮片會翻面變黑
-            sd = (p - q).dot(n); sd = d if sd >= 0 else -d
-            if best is None or sd < best[0]: best = (sd, n, q)
-            if sd < h: p = q + n * h
-        return p, (best[1] if best else None), (best[0] if best else 9)
-    for n in range(count):
-        layer = 0 if n < count * .42 else 1 if n < count * .86 else 2
-        t = tri[int(np.searchsorted(cum, r.random()))]; a, b, c = [me.vertices[i].co for i in t.vertices]; u, v = sorted((r.random(), r.random())); p = a * u + b * (v - u) + c * (1 - v)
-        pick = r.random() if layer else 1
-        if pick < .24:      # 前額的髮際線，往兩側撥開
-            a_ = math.radians(r.triangular(0, 62, 6)) * r.choice((-1, 1)); q = trees[0].ray_cast(Vector((F.c.x, F.c.y, F.ez + .054)), Vector((math.sin(a_), -math.cos(a_), .10)))
-            for _ in range(12):
-                if q[0] is None or q[0].z > F.hairline(q[0].x, q[0].y) + .0015: break
-                q = trees[0].find_nearest(q[0] + Vector((0, .004, .006)))
-            if q[0]: p = q[0]
-        elif pick < .80:      # 外層多從分線與頭頂長出來，蓋住下面
-            y = mix(F.c.y - .092, F.c.y + .045, r.random()); q = trees[0].ray_cast(Vector((px + r.gauss(0, .0035), y, top + .1)), Vector((0, 0, -1)))
-            if q[0] and q[0].z > F.hairline(q[0].x, q[0].y): p = q[0]
-        side = 1 if p.x > px else -1; ang = math.degrees(math.atan2(abs(p.x), -(p.y - F.c.y))); frame = ang < 42 and abs(p.x) < .05 and p.y < F.c.y - .062 and layer
-        edge = r.uniform(-.004, .007) - (.004 if frame else 0); h = (.0035, .0085, .0125)[layer] * r.uniform(.8, 1.25); rootz = p.z; end = F.ez - r.gauss(.375, .035) + (0 if layer else .03); front = p.y < F.c.y - .012 and r.random() < .62
-        if frame and r.random() < .45: end = F.chin - r.uniform(-.004, .065)       # 修飾臉型的短一點的髮束
-        d = Vector((side * .9, .25, .1)); W = (.021, .017, .011)[layer] * r.uniform(.8, 1.2) * M.get('wide', 1); col = r.choice((0, 1)) if layer < 2 else r.choice((2, 3)); total = (rootz - end) * 1.24 + abs(p.x - px) * .3; st = total / seg; wave = r.uniform(0, 6.3); i0 = len(V); pts = []; jit = Vector((r.gauss(0, .035), r.gauss(0, .04), 0))
-        tx = side * (r.uniform(.046, .094) if front else min(.085, abs(r.gauss(0, .045)))); ty = F.c.y + (r.uniform(-.052, -.040) if front else r.uniform(.070, .095)); z0, z1 = F.ez - r.uniform(.045, .080), F.ez - (.195 if front else .150); at0 = None
-        steps = [.45 + 1.1 * ss(.15, .55, (i + .5) / seg) for i in range(seg)]; tot = sum(steps); run = 0; ks = []
-        for s in range(seg + 1):
-            hh = h * min(1, .35 + run * 7) + .0018; q = p.copy(); sub = 4; st = total * steps[s - 1] / tot if s else 0
-            for _ in range(sub if s else 1):
-                hz = q.z - F.ez; w = max(0, min(1, (hz - .015) / .075)); rx = min(1, abs(q.x - px) / .075)
-                back = max(0, min(1, (q.y - F.c.y + .02) / .06)); goal = Vector((side * mix(1.0, .30, rx) * (1 - back * .45), mix(-.02, .55, back), mix(-.9, -.35, 1 - rx) - back * .5)) + jit
-                d = (d * .45 + goal.lerp(Vector((0, .02 if not front else -.05, -1)), 1 - w).normalized() * .55).normalized()
-                if s: q = q + d * (st / sub)
-                # 下巴以下分成兩路：前面的垂在鎖骨前，後面的垂在背後，不會堆在肩膀上
-                if q.z < z0:
-                    if at0 is None: at0 = q.copy()
-                    m = float(ss(z0, z1, q.z)); q.x, q.y = mix(at0.x, tx, m), (mix(at0.y, ty, m) if q.z > z1 else q.y)
-                q, nn, sd = push(q, hh)
-                # 不遮住臉：前面的頭髮沿著額頭的弧線撥到臉的外側
-                if s and q.y < F.c.y - .030 and F.chin - .05 < q.z < F.ez + .070:
-                    lim = float(np.interp(q.z - F.ez, [F.chin - F.ez - .05, F.chin - F.ez, F.lip.z - F.ez, 0, .012, .028, .040, .049, .057], [.042, .046, .054, .0625, .0600, .0480, .0310, .0130, 0])) + edge
-                    if abs(q.x) < lim: q.x = side * lim
-            p = q; run += steps[s - 1] / tot if s else 0; pts.append((p.copy(), nn)); ks.append(run)
-        for _ in range(3):      # 磨掉小轉折，頭髮的弧線才順
-            pts = [pts[0]] + [((pts[i - 1][0] + pts[i][0] * 2 + pts[i + 1][0]) / 4, (pts[i - 1][1] or pts[i][1] or Vector((0, 0, 1))) + (pts[i][1] or Vector((0, 0, 1))) * 2 + (pts[i + 1][1] or pts[i][1] or Vector((0, 0, 1)))) for i in range(1, seg)] + [pts[-1]]; pts = [(p, n_.normalized() if n_ is not None and n_.length > .01 else n_) for p, n_ in pts]
-        pts = [(push(p, h + (.007 if p.z < F.chin - .06 else 0))[0], n_) if i and p.z < F.ez else (p, n_) for i, (p, n_) in enumerate(pts)]      # 磨順之後再推出來一次，胸前才不會穿出頭髮
-        for s, (p, nn) in enumerate(pts):
-            k = ks[s]; t_ = (pts[min(s + 1, seg)][0] - pts[max(s - 1, 0)][0]).normalized(); N = Vector((p.x, p.y - F.c.y, 0)); N = N.normalized() if N.length > .01 else Vector((0, 0, 1))
-            N = N.lerp(nn or N, .55 if p.z > F.ez - .05 else .25); N = (N - t_ * N.dot(t_)); N = N.normalized() if N.length > .05 else Vector((0, -1, 0)); sd = N.cross(t_).normalized(); w = W * float(np.interp(k, [0, .1, .4, .85, 1], [.45, .95, 1.05, .85, .28])) / 2
-            curl = N * (-.010 * max(0, k - .86) / .14) if layer and not front else Vector(); wv = sd * math.sin(k * 5 + wave) * .0035 * k
-            hd = float(ss(F.chin - .10, F.chin + .005, p.z))
-            for e in (-1, 1): V.append(p + curl + wv + sd * w * e - N * .0012); Nn.append((N + sd * e * .55).normalized()); uvs.append(((col + .5 + e * .485) / 4, 1 - (.004 + .992 * k))); Wt.append(hd)
+            if q.z > F.ez + .02 and n.dot(q - F.c) < 0: n = (q - F.c).normalized()
+            if (p - q).dot(n) < h: p = q + n * h
+        return p
+    for v in wig.data.vertices:
+        if v.co.z < F.ez - .03: v.co = push(v.co, .004)
+    me = wig.data; uvl = me.uv_layers.active.data; main = [p for p in me.polygons if max(uvl[i].uv.x for i in p.loop_indices) < .625]; g = 512
+    P, hit = bake(wig, main, {i: tuple(uvl[i].uv) for p in main for i in p.loop_indices}, g, []); V, Fc, Nn, uvs = [], [], [], []
+    def at(u, v):
+        x, y = min(g - 1, max(0, int(u * g))), min(g - 1, max(0, int((1 - v) * g))); return Vector(P[y, x]) if hit[y, x] else None
+    def card(pts, W, col, taper=(.35, .9, 1, .75, .22)):
+        i0 = len(V); n = len(pts) - 1
+        for s, p in enumerate(pts):
+            k = s / n; t = (pts[min(s + 1, n)] - pts[max(s - 1, 0)]).normalized(); N = Vector((p.x, p.y - F.c.y, max(0, p.z - F.ez - .02) * 1.2)).normalized(); N = (N - t * N.dot(t)).normalized(); sd = N.cross(t).normalized(); w = W * float(np.interp(k, [0, .12, .5, .85, 1], taper)) / 2
+            for e in (-1, 1): V.append(p + sd * w * e - N * .0008); Nn.append((N + sd * e * .5).normalized()); uvs.append(((col + .5 + e * .48) / 4, 1 - (.004 + .992 * k)))
             if s: i = i0 + s * 2; Fc.append((i - 2, i, i + 1, i - 1))
-    def twisted(f):      # 折到背面的小片會變成黑斑：拿掉，旁邊的髮片會蓋住
-        a, b, c, d = [V[i] for i in f]; return (c - a).cross(d - b).normalized().dot(sum((Nn[i] for i in f), Vector()).normalized()) < .30
-    Fc = [f for f in Fc if not twisted(f)]
+    def smooth(pts, n=3):
+        for _ in range(n): pts = [pts[0]] + [(pts[i - 1] + pts[i] * 2 + pts[i + 1]) / 4 for i in range(1, len(pts) - 1)] + [pts[-1]]
+        return pts
+    for n in range(count):
+        u, v1 = r.uniform(.02, .60), None; col = np.nonzero(hit[:, int(u * g)])[0]
+        if len(col) < g * .3: continue
+        a, b = 1 - col[0] / g, 1 - col[-1] / g; a -= (r.random() ** 2.2) * .30 * (a - b); b += r.random() * .10 * (a - b); du = r.uniform(-.006, .006); lift = r.uniform(.0008, .0038); pts = []
+        for s in range(seg + 1):
+            k = s / seg; p = at(u + du * math.sin(k * 5), a + (b - a) * k)
+            if p is None: continue
+            N = Vector((p.x, p.y - F.c.y, max(0, p.z - F.ez - .02) * 1.2)).normalized(); pts.append(p + N * (lift * min(1, .3 + k * 3) + .004 * k * k * r.random()))
+        if len(pts) < seg * .7 or max((b_ - a_).length for a_, b_ in zip(pts, pts[1:])) > .16: continue
+        pts = smooth(pts); card([push(p, .005) if p.z < F.ez - .05 else p for p in pts], r.uniform(.010, .019) * M.get('wide', 1), r.choice((0, 1, 1, 2)))
+    # 修飾臉型的長瀏海：由分線往兩側撥，沿著顴骨外側垂到下巴
+    fr = trees[0]; bangs = M.get('bangs', 30) * max(.4, count / 520)
+    for n in range(int(bangs) * 2):
+        sg = 1 if n % 2 else -1; k_ = (n // 2 + r.random()) / bangs; dep = mix(.0, .040, k_); up = mix(.066, .083, k_); x0 = M['part'] + sg * .0015; end = F.ez - mix(.085, .165, r.random()); out = r.uniform(-.003, .004)
+        c = [Vector((x0, F.c.y - .092 + dep, F.ez + up)), Vector((sg * .022, F.c.y - .096 + dep * .8, F.ez + .068)), Vector((sg * .047 + out * sg, F.c.y - .078 + dep * .4, F.ez + .044)), Vector((sg * (.0625 + out), F.c.y - .054 + dep * .2, F.ez + .006)), Vector((sg * (.0665 + out), F.c.y - .046, F.ez - .035)), Vector((sg * (.0620 + out), F.c.y - .050, F.ez - .080)), Vector((sg * (.068 + out * 2), F.c.y - .052, end))]
+        pts = []
+        for s in range(seg + 1):      # Catmull-Rom
+            t = s / seg * (len(c) - 1); i = min(int(t), len(c) - 2); f = t - i; q = [c[max(i - 1, 0)], c[i], c[i + 1], c[min(i + 2, len(c) - 1)]]
+            pts.append((q[1] * 2 + (q[2] - q[0]) * f + (q[0] * 2 - q[1] * 5 + q[2] * 4 - q[3]) * f * f + (q[1] * 3 - q[0] - q[2] * 3 + q[3]) * f ** 3) * .5)
+        h = r.uniform(.0025, .0085); pts = [push(p, h) for p in pts]; card(smooth(pts, 2), r.uniform(.007, .013) * M.get('wide', 1), r.choice((0, 1, 2, 2, 3)))
     m = bpy.data.meshes.new('human_strands'); m.from_pydata(V, [], Fc); uv = m.uv_layers.new(name='UVMap')
     for l in m.loops: uv.data[l.index].uv = uvs[l.vertex_index]
     m.polygons.foreach_set('use_smooth', [True] * len(m.polygons)); m.normals_split_custom_set_from_vertices(Nn)
-    o = bpy.data.objects.new('human_strands', m); bpy.context.scene.collection.objects.link(o); o.parent = rig
-    gh, gs = o.vertex_groups.new(name='head'), o.vertex_groups.new(name='spine01')      # 下半段跟著上背，轉頭時髮尾留在肩上
-    for i, w in enumerate(Wt):
-        if w > 0: gh.add([i], w, 'REPLACE')
-        if w < 1: gs.add([i], 1 - w, 'REPLACE')
-    md = o.modifiers.new('rig', 'ARMATURE'); md.object = rig; return o
+    o = bpy.data.objects.new('human_strands', m); bpy.context.scene.collection.objects.link(o); o.parent = rig; md = o.modifiers.new('rig', 'ARMATURE'); md.object = rig
+    for q in (o, wig):      # 下半段跟著上背，轉頭時髮尾留在肩上
+        q.vertex_groups.clear(); gh, gs = q.vertex_groups.new(name='head'), q.vertex_groups.new(name='spine01')
+        for v in q.data.vertices:
+            w = float(ss(F.chin - .10, F.chin + .005, v.co.z))
+            if w > 0: gh.add([v.index], w, 'REPLACE')
+            if w < 1: gs.add([v.index], 1 - w, 'REPLACE')
+    return o
