@@ -17,6 +17,9 @@ export interface Mesh {
   /** 招牌的貼圖座標 */
   uv?: Float32Array;
   index: Uint32Array;
+  /** 背景程式先算好的：線性的頂點色、外接球 [x, y, z, 半徑] */
+  linear?: Uint16Array;
+  ball?: Float32Array;
 }
 /** 每 5 個數一個：x、y、z、旋轉、大小 */
 export type Spots = Float32Array;

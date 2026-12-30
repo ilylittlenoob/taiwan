@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { drain } from '../core/pause';
 import { rng } from '../core/math';
 import { FACADE, type Patch } from './kit';
 import { FLOOR, K, SHEETS, WALLS } from './tile';
@@ -41,7 +42,9 @@ export function unitBox(): THREE.BufferGeometry {
 }
 
 /** list 裡的建築合成一個 InstancedMesh（國道兩旁與新竹的遠方建築共用） */
-export function boxMesh(unit: THREE.BufferGeometry, material: THREE.Material, b: Boxes, list: number[], heightAt: (x: number, z: number) => number): THREE.InstancedMesh {
+export const boxMesh = (...args: Parameters<typeof boxSteps>): THREE.InstancedMesh => drain(boxSteps(...args));
+
+export function* boxSteps(unit: THREE.BufferGeometry, material: THREE.Material, b: Boxes, list: number[], heightAt: (x: number, z: number) => number): Generator<void, THREE.InstancedMesh> {
   const g = new THREE.BufferGeometry();
   for (const k of ['position', 'normal']) g.setAttribute(k, unit.getAttribute(k).clone());
   g.setIndex(unit.index!.clone());
@@ -50,7 +53,8 @@ export function boxMesh(unit: THREE.BufferGeometry, material: THREE.Material, b:
   const mesh = new THREE.InstancedMesh(g, material, list.length);
   const m = new THREE.Matrix4();
   const c = new THREE.Color();
-  list.forEach((k, i) => {
+  for (const [i, k] of list.entries()) {
+    if (i % 100 === 99) yield;
     const kind = b.kind[k];
     const [x, z, w, d, levels] = [b.x[k], b.z[k], b.w[k], b.d[k], b.levels[k]];
     const r = rng(k * 7 + 3);
@@ -73,7 +77,7 @@ export function boxMesh(unit: THREE.BufferGeometry, material: THREE.Material, b:
     floors.set([-below / f, levels, sheet ? SHEETS[Math.floor(r() * SHEETS.length)] : kind === K.Temple ? 0xb05c26 : 0x96938c], i * 3);
     const pal = WALLS[kind];
     mesh.setColorAt(i, c.set(pal[Math.floor(r() * pal.length)]).multiplyScalar(0.9 + r() * 0.15));
-  });
+  }
   g.setAttribute('aBays', new THREE.InstancedBufferAttribute(bays, 4));
   g.setAttribute('aFloors', new THREE.InstancedBufferAttribute(floors, 3));
   mesh.receiveShadow = true;
@@ -120,6 +124,7 @@ export class Skyline {
   swap(tile: string, loaded: boolean): void {
     for (const { mesh, index, matrix } of this.byTile.get(tile) ?? []) {
       mesh.setMatrixAt(index, loaded ? HIDDEN : matrix);
+      mesh.instanceMatrix.addUpdateRange(index * 16, 16);
       mesh.instanceMatrix.needsUpdate = true;
     }
   }

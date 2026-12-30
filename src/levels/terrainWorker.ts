@@ -5,7 +5,7 @@
  */
 import type * as THREE from 'three';
 import { levelCore, loadById } from './registry';
-import { coarseTiles, paint, planTiles, terrainGeometries, vergeGeometries, type TilePlan } from './TerrainMesh';
+import { coarseTiles, joinTiles, paint, planTiles, terrainGeometries, vergeGeometries, type TilePlan } from './TerrainMesh';
 import { placePlants, plantRules, type PlantBatch, type PlantRule } from './Vegetation';
 import type { Mesh } from '../city/tile';
 import { houseMesh } from './scenery/houses';
@@ -67,8 +67,7 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
       });
       const plants = placePlants(rules, corridor.road, field, base, span);
       for (const p of plants) transfer.push(p.matrices.buffer);
-      const parts = terrainGeometries(def, corridor, q, span, plan)
-        .filter((p) => p.tag === 'tile')
+      const parts = joinTiles(terrainGeometries(def, corridor, q, span, plan).filter((p) => p.tag === 'tile'))
         .map((p) => {
           paint(p.geometry, base);
           return pack(p.geometry, p.cast, transfer);

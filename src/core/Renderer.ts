@@ -59,7 +59,9 @@ export class Renderer {
   private rays: GodRaysEffect | null = null;
   private blur: SpeedBlur | null = null;
   private volume: Volumetrics | null = null;
-  private volumePass: EffectPass | null = null;
+  /** 只有需要時才跑的步驟：濕路面反射 */
+  private wetPass: EffectPass | null = null;
+  private blurPass: EffectPass | null = null;
   private focus: DepthOfFieldEffect | null = null;
   private exposure = new ExposureFlare();
   private grade = new ColorGrade();
@@ -79,7 +81,7 @@ export class Renderer {
   private cpu = 0;
   private frame: FrameTimer;
   private timers: PassTimers | null = null;
-  private cube: { target: WebGLCubeRenderTarget; camera: CubeCamera; face: number } | null = null;
+  private cube: { target: WebGLCubeRenderTarget; camera: CubeCamera; face: number; tick: number } | null = null;
   /** 是否量測各後製步驟的 GPU 時間（除錯面板開啟時） */
   timing = false;
 
@@ -89,6 +91,7 @@ export class Renderer {
     private readonly camera: PerspectiveCamera,
   ) {
     this.gl = new WebGLRenderer({ canvas, antialias: false, stencil: false, powerPreference: 'high-performance' });
+    this.gl.debug.checkShaderErrors = import.meta.env.DEV; // 正式版不等編譯訊息，換材質時才不會卡住
     this.frame = new FrameTimer(this.gl);
     this.gl.shadowMap.enabled = true;
     this.gl.shadowMap.type = PCFShadowMap; // 新版 three 的 PCF 即為柔邊，PCFSoft 已棄用
@@ -112,10 +115,12 @@ export class Renderer {
     const cam = this.camera;
     const c = (this.composer = new EffectComposer(this.gl, { frameBufferType: HalfFloatType }));
     c.addPass(new RenderPass(this.scene, cam));
-    if (q.ssrSteps) c.addPass(new EffectPass(cam, new WetReflection(cam, q.ssrSteps)));
-    if (q.ssgi) c.addPass(new EffectPass(cam, new BounceLight(cam)));
+    this.wetPass = q.ssrSteps ? new EffectPass(cam, new WetReflection(cam, q.ssrSteps)) : null;
+    if (this.wetPass) c.addPass(this.wetPass);
     this.contact = q.contactShadows ? new ContactShadows(cam) : null;
-    if (this.contact) c.addPass(new EffectPass(cam, this.contact));
+    // 合成一個步驟：少一次全螢幕的讀寫
+    const near = [...(q.ssgi ? [new BounceLight(cam)] : []), ...(this.contact ? [this.contact] : [])];
+    if (near.length) c.addPass(new EffectPass(cam, ...near));
     if (q.ao !== 'off') {
       const ao = new N8AOPostPass(this.scene, cam);
       ao.setQualityMode(q.ao === 'half' ? 'Medium' : 'High');
@@ -123,8 +128,8 @@ export class Renderer {
       c.addPass(ao);
     }
     if (q.fogSteps || q.cloudSteps || q.cloudSeaSteps)
-      c.addPass((this.volumePass = new EffectPass(cam, (this.volume = new Volumetrics(cam, { fog: q.fogSteps, clouds: q.cloudSteps, sea: q.cloudSeaSteps, glow: !!env.glow }, q.aa === 'taa')))));
-    else this.volume = this.volumePass = null;
+      c.addPass((this.volume = new Volumetrics(cam, { fog: q.fogSteps, clouds: q.cloudSteps, sea: q.cloudSeaSteps, glow: !!env.glow }, q.aa === 'taa')));
+    else this.volume = null;
     // 景深要在 TAA 之前：讀的深度和畫面是同一次抖動，樹梢邊緣才不會有碎點
     if (q.depthOfField || this.photo) {
       this.focus = new DepthOfFieldEffect(cam, { focusDistance: 0, focusRange: 1, bokehScale: 1.6, resolutionScale: 0.5 });
@@ -133,7 +138,8 @@ export class Renderer {
     this.taa = q.aa === 'taa' ? new TemporalAA(cam, () => this.car) : null;
     if (this.taa) c.addPass(this.taa);
     this.blur = q.motionBlur ? new SpeedBlur() : null;
-    if (this.blur) c.addPass(new EffectPass(cam, this.blur));
+    this.blurPass = this.blur ? new EffectPass(cam, this.blur) : null;
+    if (this.blurPass) c.addPass(this.blurPass);
     this.rays = q.godRays
       ? new GodRaysEffect(cam, env.sunDisc, {
           blendFunction: BlendFunction.ADD,
@@ -146,6 +152,12 @@ export class Renderer {
           resolutionScale: 0.4,
         })
       : null;
+    if (this.rays) {
+      // 晚上、陰天或背對太陽時沒有光芒，不必先畫遮罩再模糊
+      const { rays } = this;
+      const update = rays.update.bind(rays);
+      rays.update = (...args) => void (rays.blendMode.opacity.value > 0.002 && update(...args));
+    }
     this.exposure = new ExposureFlare();
     this.grade = new ColorGrade();
     const tone = [new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC }), this.grade];
@@ -203,14 +215,15 @@ export class Renderer {
     this.frame = new FrameTimer(this.gl);
   }
 
-  /** 車身的即時環境反射：每幀更新 cube 的一面。 */
+  /** 車身的即時環境反射：每 carReflection 幀更新 cube 的一面。 */
   updateReflections(q: Quality, car: Object3D): void {
     if (!q.carReflection) return;
     if (!this.cube) {
       const target = new WebGLCubeRenderTarget(256, { type: HalfFloatType, generateMipmaps: true, minFilter: LinearMipmapLinearFilter });
-      this.cube = { target, camera: new CubeCamera(0.5, 6000, target), face: 0 };
+      this.cube = { target, camera: new CubeCamera(0.5, 1500, target), face: 0, tick: 0 };
       this.scene.add(this.cube.camera);
       for (let i = 0; i < 6; i++) this.cubeFace(car);
+      target.texture.needsPMREMUpdate = true;
       car.traverse((o) => {
         const m = (o as Mesh).material as MeshPhysicalMaterial | undefined;
         if (m && /^(paint_|glass)/.test(m.name)) {
@@ -220,7 +233,14 @@ export class Renderer {
         }
       });
     }
+    const c = this.cube;
+    if (++c.tick % q.carReflection) {
+      // 六面都更新後才重算粗糙度層級；和畫面分在不同幀做，每幀的時間才平均
+      if (c.face === 5 && c.tick % q.carReflection === 1) c.target.texture.needsPMREMUpdate = true;
+      return;
+    }
     this.cubeFace(car);
+    if (q.carReflection === 1 && c.face === 5) c.target.texture.needsPMREMUpdate = true;
   }
 
   private cubeFace(car: Object3D): void {
@@ -240,7 +260,6 @@ export class Renderer {
     c.target.texture.generateMipmaps = f === 5;
     this.gl.setRenderTarget(c.target, f);
     this.gl.render(this.scene, c.camera.children[f] as PerspectiveCamera);
-    if (f === 5) c.target.texture.needsPMREMUpdate = true; // 六面都更新後才重算粗糙度層級
     this.gl.setRenderTarget(before);
     car.visible = true;
     this.gl.shadowMap.autoUpdate = shadows;
@@ -267,6 +286,11 @@ export class Renderer {
     this.cube = null;
   }
 
+  /** 量得到 GPU 時間；量不到時只能看幀間隔，會受螢幕更新率限制 */
+  get measured(): boolean {
+    return this.frame.ms !== null;
+  }
+
   /** 這一幀實際需要的時間（秒）；瀏覽器不能量 GPU 時就用幀間隔 */
   cost(elapsed: number): number {
     const gpu = this.timing ? this.passTimes.reduce((s, [n, ms]) => s + (n.startsWith('·') ? 0 : ms), 0) : this.frame.ms;
@@ -291,7 +315,9 @@ export class Renderer {
     if (!this.composer) return;
     if (this.taa) this.taa.jitter();
     this.volume?.set(env);
-    if (this.volume && this.volumePass) this.volumePass.enabled = this.volume.active;
+    if (this.volume) this.volume.enabled = this.volume.active;
+    const e = env.preset;
+    if (this.wetPass) this.wetPass.enabled = !!env.glow || Math.max(e.wet, e.rain, e.snow) > 0.02;
     this.contact?.set(env.light.dir, 0.62 * (1 - env.preset.overcast * 0.75) * (1 - env.mist * 0.7) * (1 - env.light.night * 0.5));
     if (this.focus) {
       // 焦點放在車子，前景與遠山略微失焦；車速越快景深越淺
@@ -320,7 +346,10 @@ export class Renderer {
       env.sunDisc.material.color,
     );
     const fast = clamp((speed - 12) / 30, 0, 1);
-    if (this.blur) this.blur.amount = fast * 1.6;
+    if (this.blur && this.blurPass) {
+      this.blur.amount = fast * 1.6;
+      this.blurPass.enabled = fast > 0.01;
+    }
     this.lens?.set(new Vector2(p.x * 0.5 + 0.5, p.y * 0.5 + 0.5), this.cockpit ? 0.32 * strength * onScreen * (1 - env.mist * 0.8) : 0);
     this.grade.set(this.photo?.grade ?? env.preset.grade, this.photo?.vignette ?? 0.3 + fast * 0.15);
     this.composer.render(dt);

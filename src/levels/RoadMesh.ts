@@ -1,3 +1,4 @@
+import { drain, type Step } from '../core/pause';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Quality } from '../core/quality';
@@ -132,8 +133,10 @@ export function roadKit(q: Quality): RoadKit {
 }
 
 /** 一段道路：路面、標線、貼花、落葉、護欄與駁坎。材質用 kit 裡共用的。 */
-export function roadSection(road: RoadPath, edges: Record<Side, EdgePlan>, ice: Float32Array, ditch: boolean, q: Quality, kit: RoadKit, span: Span): THREE.Group {
-  const group = new THREE.Group();
+export const roadSection = (...args: Parameters<typeof roadSteps>): THREE.Group => drain(roadSteps(...args));
+
+/** 分步：行駛中載入時每幀做一點；group 是要放進去的群組 */
+export function* roadSteps(road: RoadPath, edges: Record<Side, EdgePlan>, ice: Float32Array, ditch: boolean, q: Quality, kit: RoadKit, span: Span, group = new THREE.Group()): Generator<Step, THREE.Group> {
   const add = (g: THREE.BufferGeometry, m: THREE.Material, cast = false) => {
     const mesh = new THREE.Mesh(g, m);
     mesh.receiveShadow = true;
@@ -146,16 +149,21 @@ export function roadSection(road: RoadPath, edges: Record<Side, EdgePlan>, ice: 
   for (let i = 0; i < frost.length; i++) frost[i] = ice[road.wrap(span.from + Math.floor(i / 3))];
   surface.setAttribute('ice', new THREE.BufferAttribute(frost, 1));
   add(surface, kit.asphalt).userData.timer = '路面';
+  yield;
   if (q.road && kit.decal) {
     kit.decals ??= planDecals(road);
     const ds = road.length / road.segments;
-    group.add(buildDecals(road, kit.decals.filter((d) => d.s >= span.from * ds && d.s < span.to * ds), kit.decal), ...buildLitter(road, kit, span));
+    group.add(buildDecals(road, kit.decals.filter((d) => d.s >= span.from * ds && d.s < span.to * ds), kit.decal));
+    yield;
+    group.add(...buildLitter(road, kit, span));
+    yield;
   }
   // 熱熔標線有幾公釐厚，兩側是斜邊
   const strip = (center: number, width: number, from: number, to: number) =>
     ribbon(road, (i) => [[-0.5, 0.002], [-0.42, 0.012], [0.42, 0.012], [0.5, 0.002]].map(([o, h]) => road.point(i, center + width * o, h)), from, to);
   const ds = road.length / road.segments;
   for (const m of road.w.markings) {
+    yield;
     const mat = m.color === 'yellow' ? kit.yellow : kit.white;
     if (!m.dash) {
       add(strip(m.at, m.width, span.from, span.to), mat);
@@ -174,7 +182,9 @@ export function roadSection(road: RoadPath, edges: Record<Side, EdgePlan>, ice: 
       for (const g of dashes) g.dispose();
     }
   }
+  yield;
   const parts = edgeGeometries(road, edges, ditch, span);
+  yield;
   for (const g of parts.gutters) add(g, kit.gutter);
   for (const g of parts.walls) add(g, kit.stone, true);
   for (const g of parts.concrete) add(g, kit.stone, true);

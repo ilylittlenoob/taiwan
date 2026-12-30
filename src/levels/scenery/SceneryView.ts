@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { BOX, boxMesh, unitBox } from '../../city/boxes';
+import { drain } from '../../core/pause';
+import { BOX, boxSteps, unitBox } from '../../city/boxes';
 import { FACADE, patch, type Patch } from '../../city/kit';
 import { geometry } from '../../city/CityStream';
 import type { Mesh } from '../../city/tile';
@@ -28,6 +29,7 @@ export class SceneryView {
   private readonly boxes: THREE.Material;
   private readonly unit = unitBox();
   private cells: Cell[] = [];
+  private making: { c: Cell; steps: Generator<void, THREE.InstancedMesh> } | null = null;
   private lights: THREE.Points | null = null;
   private readonly radius: number;
   private readonly cast: boolean;
@@ -69,7 +71,7 @@ export class SceneryView {
     yield;
     for (const list of tall.values())
       for (let i = 0; i < list.length; i += 700) {
-        this.root.add(this.build(list.slice(i, i + 700)));
+        this.root.add(yield* this.build(list.slice(i, i + 700)));
         yield;
       }
     yield* this.glitter(this.q);
@@ -97,8 +99,24 @@ export class SceneryView {
       } else if (!c.mesh && d < this.radius) wait.push({ c, d });
     }
     wait.sort((a, b) => a.d - b.d);
-    for (const { c } of wait.slice(0, budget)) this.root.add((c.mesh = this.build(c.list)));
-    return wait.length <= budget;
+    if (budget > 1) {
+      for (const { c } of wait.slice(0, budget)) this.root.add((c.mesh = drain(this.build(c.list))));
+      return wait.length <= budget;
+    }
+    // 行駛中：一格分成幾幀建
+    if (!this.making && wait.length) this.making = { c: wait[0].c, steps: this.build(wait[0].c.list) };
+    const job = this.making;
+    if (job) {
+      for (const until = performance.now() + 1.5; performance.now() < until; ) {
+        const r = job.steps.next();
+        if (!r.done) continue;
+        this.making = null;
+        if (job.c.mesh) r.value.dispose();
+        else this.root.add((job.c.mesh = r.value));
+        break;
+      }
+    }
+    return !wait.length;
   }
 
   /** 路旁完整建築的一段 */
@@ -121,8 +139,8 @@ export class SceneryView {
     this.boxes.dispose();
   }
 
-  private build(list: number[]): THREE.InstancedMesh {
-    const mesh = boxMesh(this.unit, this.boxes, this.scenery.boxes, list, (x, z) => this.field.sample(x, z).height);
+  private *build(list: number[]): Generator<void, THREE.InstancedMesh> {
+    const mesh = yield* boxSteps(this.unit, this.boxes, this.scenery.boxes, list, (x, z) => this.field.sample(x, z).height);
     mesh.castShadow = this.cast;
     return mesh;
   }

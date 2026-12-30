@@ -5,6 +5,9 @@ import type { Quality } from '../core/quality';
  * 多級陰影：每一級是一盞方向相同的平行光，涵蓋鏡頭前方越來越遠的範圍。
  * 由 atmosphere.ts 改寫過的光照 shader 挑選要用哪一級。
  */
+/** 各級陰影 [每幾幀更新一次, 第幾幀] */
+const TURN = [[1, 0], [2, 0], [4, 1], [4, 3]];
+
 export class SunShadows {
   readonly root = new THREE.Group();
   readonly lights: THREE.DirectionalLight[];
@@ -97,8 +100,8 @@ export class SunShadows {
         if (!stale) return;
         this.bake = { at: camera.position.clone(), dir: dir.clone(), objects, time };
       }
-      // 遠處的級數變化慢，輪流更新以節省繪製
-      if (!first && i >= 2 && l !== this.baked && this.frame % 4 !== i % 4) return;
+      // 車子附近每幀更新；其他變化慢，輪流更新，每一幀最多多畫一級
+      if (!first && l !== this.baked && this.frame % TURN[i][0] !== TURN[i][1]) return;
       const texel = (2 * this.radii[i]) / l.shadow.mapSize.x;
       const p = camera.position.clone().addScaledVector(forward, this.centers[i] ?? 0).applyMatrix4(inv);
       // 對齊陰影貼圖的格子，邊緣才不會閃爍

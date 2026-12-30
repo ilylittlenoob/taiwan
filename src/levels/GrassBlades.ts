@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { drain } from '../core/pause';
 import { fbm, lerp, rng, smoothstep } from '../core/math';
 import { weathered } from '../env/atmosphere';
 import type { Vec3 } from './geometry';
@@ -33,6 +34,7 @@ export class GrassBlades {
   readonly root = new THREE.Group();
   readonly material: THREE.Material;
   private readonly cells: Cell[] = [];
+  private making: { c: Cell; steps: Generator<void, THREE.Mesh> } | null = null;
   private readonly blade: THREE.BufferGeometry;
 
   constructor(
@@ -61,10 +63,22 @@ export class GrassBlades {
         c.mesh.removeFromParent();
         c.mesh = null;
       } else if (d < RANGE + 14 && !c.mesh && budget > 0) {
+        if (all) this.root.add((c.mesh = drain(this.grow(c))));
+        else if (!this.making) this.making = { c, steps: this.grow(c) };
         budget--;
-        this.root.add((c.mesh = this.grow(c)));
       }
       if (c.mesh) c.mesh.visible = d < RANGE + 14;
+    }
+    // 一格分成幾幀長
+    const job = this.making;
+    if (!job) return;
+    for (const until = performance.now() + 1; performance.now() < until; ) {
+      const r = job.steps.next();
+      if (!r.done) continue;
+      this.making = null;
+      if (job.c.mesh) r.value.geometry.dispose();
+      else this.root.add((job.c.mesh = r.value));
+      break;
     }
   }
 
@@ -72,10 +86,12 @@ export class GrassBlades {
     this.blade.dispose();
   }
 
-  private grow(c: Cell): THREE.Mesh {
+  private *grow(c: Cell): Generator<void, THREE.Mesh> {
     const { field } = this;
     const r = rng(c.start * 2 + (c.side > 0 ? 1 : 0) + 77);
-    const rows = Array.from({ length: CELL + 1 }, (_, i) => {
+    const rows: { section: Vec3[]; cover: number[] }[] = [];
+    for (let i = 0; i <= CELL; i++) {
+      if (i % 2) yield;
       const section = OFFSETS.map((o) => this.corridor.at(c.side, c.start + i, o));
       // 每個頂點的草叢疏密
       const cover = section.map(([x, y, z], k) => {
@@ -84,14 +100,16 @@ export class GrassBlades {
         const patchy = smoothstep(0.3, 0.5, fbm(x * 0.09 + 2, z * 0.09, 3));
         return smoothstep(1.3, 0.8, steep) * patchy * (1 - forestAt(y + this.base, x, z) * 0.8) * (field.sample(x, z).flat > 0.02 ? 0 : 1);
       });
-      return { section, cover };
-    });
+      rows.push({ section, cover });
+    }
+    yield;
     const offsets = OFFSETS;
     const want = Math.round((TO - FROM) * CELL * 2 * DENSITY * this.density);
     const base = new Float32Array(want * 4);
     const shape = new Float32Array(want * 4);
     let n = 0;
     for (let i = 0; i < want; i++) {
+      if (i % 500 === 499) yield;
       const along = r() * CELL;
       const off = FROM + r() * (TO - FROM);
       const [roll, turn, size, tone] = [r(), r(), r(), r()];

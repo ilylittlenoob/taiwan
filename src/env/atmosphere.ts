@@ -146,8 +146,11 @@ const ASPHALT = (parallax: boolean) => /* glsl */ `
     vec3 rv = normalize(cameraPosition - vWPos);
     vec2 slide = vec2(dot(rv, rT), dot(rv, rB)) / max(dot(rv, rN), 0.2) * 0.016 * smoothstep(14.0, 7.0, rd);
     float deep = 0.0, was = 1.0;
+    // 找高度不必各向異性取樣：先算好層級，迴圈裡用 textureLod 便宜很多
+    float fine = log2(max(max(length(rdx), length(rdy)), 1e-6));
+    float grainLod = max(fine - 1.0 + log2(float(textureSize(uGrain, 0).x)), 0.0), crackLod = max(fine - 3.0 + log2(float(textureSize(uCracks, 0).x)), 0.0);
     for (int i = 0; i < 12; i++) {
-      float h = textureGrad(uGrain, (rp - slide * deep) * 0.5, rdx * 0.5, rdy * 0.5).a * 0.5 + textureGrad(uCracks, (rp - slide * deep) * 0.125, rdx * 0.125, rdy * 0.125).a * 0.5;
+      float h = textureLod(uGrain, (rp - slide * deep) * 0.5, grainLod).a * 0.5 + textureLod(uCracks, (rp - slide * deep) * 0.125, crackLod).a * 0.5;
       float gap = 1.0 - h - deep;
       if (gap <= 0.0) { deep -= (1.0 / 12.0) * gap / min(gap - was, -0.001); break; }
       was = gap;

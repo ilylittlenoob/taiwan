@@ -4,15 +4,16 @@ import { lotSurfaces } from './Landmarks';
 import * as THREE from 'three';
 import { freeMaterial } from './geometry';
 import { cheapen } from '../core/cheapen';
+import { drain, Gradually, type Step } from '../core/pause';
 import type { Quality } from '../core/quality';
 import { buildingKit, buildingSection, type BuildingKit } from './Buildings';
 import type { Level } from './Level';
-import { buildProps } from './Props';
+import { propSteps } from './Props';
 import { buildGroundCollision, buildRoadCollision } from './RoadCollision';
-import { roadKit, roadSection, type RoadKit } from './RoadMesh';
+import { roadKit, roadSteps, type RoadKit } from './RoadMesh';
 import type { Span } from './RoadPath';
 import { planProps, type RoadProp } from './roadside';
-import { coarseTiles, terrainGeometries, terrainMaterials, terrainMesh, vergeGeometries, type TerrainPart, type TilePlan } from './TerrainMesh';
+import { coarseTiles, joinTiles, terrainGeometries, terrainMaterials, terrainMesh, vergeGeometries, type TerrainPart, type TilePlan } from './TerrainMesh';
 import type { PackedGeometry, WorkerReply, WorkerRequest } from './terrainWorker';
 import { vegetationKit, vegetationSection, type VegetationKit } from './Vegetation';
 import { houseMesh } from './scenery/houses';
@@ -37,6 +38,8 @@ interface Section {
   /** 路緣坡面，物理碰撞也用 */
   verge: THREE.BufferGeometry[] | null;
   coarse: THREE.Mesh | null;
+  /** 還沒建完的路面、護欄、路牌 */
+  steps: Generator<Step> | null;
   /** 地形 worker 的工作編號，釋放後回來的結果丟掉 */
   job: number;
   colliders: RAPIER.Collider[] | null;
@@ -75,7 +78,14 @@ export class LevelStream {
   private readonly swapped = new Map<THREE.Material, THREE.Material>();
   private worker: Worker | null = null;
   private ready = false;
+  /** worker 準備好、粗地形也有了（或不用 worker）：可以離開載入畫面 */
+  get settled(): boolean {
+    return !this.worker || (this.ready && this.sections.some((s) => s.coarse));
+  }
+
   private jobs = 0;
+  /** 行駛中載入的工作，每幀做一點 */
+  private readonly work = new Gradually();
   private physics: { world: RAPIER.World; barriers: Set<number> } | null = null;
   private readonly radius: number;
 
@@ -117,6 +127,7 @@ export class LevelStream {
         tiles: null,
         verge: null,
         coarse: null,
+        steps: null,
         job: 0,
         colliders: null,
       });
@@ -162,6 +173,10 @@ export class LevelStream {
         bd = d;
       }
     }
+    if (this.work.busy) {
+      this.work.run(4);
+      return false;
+    }
     if (best) {
       this.load(best, false);
       return false;
@@ -203,10 +218,13 @@ export class LevelStream {
         else if (dc > PHYSICS_RADIUS + 150) this.collide(s, false);
       }
     }
-    if (next) this.load(next, false);
+    // worker 還在準備時，遠處先用粗地形；在主執行緒算一段要半秒，會整個停住
+    if (next && !this.work.busy && (this.ready || !this.worker || best < 40)) this.load(next, best < 40 && !this.ready);
+    this.work.run();
   }
 
   dispose(): void {
+    this.work.clear();
     this.worker?.terminate();
     this.worker = null;
     if (this.physics) for (const s of this.sections) this.collide(s, false);
@@ -234,23 +252,48 @@ export class LevelStream {
 
   private load(s: Section, sync: boolean): void {
     if (s.group) {
+      if (sync) this.settle(s);
       if (sync && !s.tiles) this.syncTiles(s);
       return;
     }
+    const group = new THREE.Group();
+    s.group = group;
+    this.root.add(group);
+    s.steps = this.build(s, group, sync || !this.worker);
+    if (sync || !this.worker) this.settle(s);
+    else this.work.add(s.steps);
+  }
+
+  /** 分步建的還沒做完就要用到：馬上做完 */
+  private settle(s: Section): void {
+    if (s.steps) drain(s.steps);
+    s.steps = null;
+  }
+
+  private *build(s: Section, group: THREE.Group, sync: boolean): Generator<Step> {
     const { level, q, kits } = this;
     const { road, edges, ice, def, corridor } = level;
-    const group = new THREE.Group();
-    group.add(roadSection(road, edges, ice, !!def.highway, q, kits.road, s.span));
-    if (s.props.length || s.span.from === 0 || s.span.to === road.segments) group.add(buildProps(road, s.props, { edges, corridor, fixes: def.fixes?.props }, s.span));
+    // 途中被釋放（開太快、傳送）就停下來
+    const gone = () => s.group !== group;
+    for (const step of roadSteps(road, edges, ice, !!def.highway, q, kits.road, s.span, group)) {
+      yield step;
+      if (gone()) return;
+    }
+    yield;
+    if (gone()) return;
+    if (s.props.length || s.span.from === 0 || s.span.to === road.segments) group.add(yield* propSteps(road, s.props, { edges, corridor, fixes: def.fixes?.props }, s.span));
+    yield;
+    if (gone()) return;
     const houses = s.buildings.length ? buildingSection(s.buildings, corridor!, kits.houses) : null;
     if (houses) group.add(houses);
+    yield;
+    if (gone()) return;
     const bridges = corridor ? bridgeSection(corridor, kits.bridges, s.span) : null;
     if (bridges) group.add(bridges);
     this.finish(group);
-    s.group = group;
-    this.root.add(group);
     group.traverse((o) => o instanceof THREE.InstancedMesh && this.track.add(o));
-    if (sync || !this.worker || !this.ready) this.syncTiles(s);
+    s.steps = null;
+    if (sync) this.syncTiles(s);
     else {
       s.job = ++this.jobs;
       this.send({ type: 'tiles', job: s.job, from: s.span.from, to: s.span.to });
@@ -260,28 +303,54 @@ export class LevelStream {
   private syncTiles(s: Section): void {
     const { def, corridor } = this.level;
     s.job = 0;
-    const tiles = terrainGeometries(def, corridor!, this.q, s.span, this.plan).filter((p) => p.tag === 'tile');
+    const tiles = joinTiles(terrainGeometries(def, corridor!, this.q, s.span, this.plan).filter((p) => p.tag === 'tile'));
     this.setTiles(s, tiles, vergeGeometries(corridor!, s.span), vegetationSection(this.kits.plants, s.span), this.view && def.scenery ? houseMesh(def.scenery, corridor!, s.span) : undefined);
   }
 
-  private setTiles(s: Section, parts: TerrainPart[], verge: THREE.BufferGeometry[], plants: THREE.Group, houses?: Mesh): void {
+  private setTiles(...args: Parameters<LevelStream['tileSteps']>): void {
+    drain(this.tileSteps(...args));
+  }
+
+  /** 先藏起來一塊一塊放進場景（每幀一塊，分散上傳顯示卡的時間），都好了才換掉粗地形 */
+  private *tileSteps(s: Section, parts: TerrainPart[], verge: THREE.BufferGeometry[], plants: THREE.Group, houses?: Mesh): Generator<Step> {
+    const { job } = s;
     const { def } = this.level;
     const { ground, verge: front } = this.kits;
     const tiles = new THREE.Group();
     for (const p of parts) tiles.add(terrainMesh(p, def, ground, front));
     for (const g of verge) tiles.add(terrainMesh({ geometry: g, cast: true, tag: 'verge' }, def, ground, front));
+    yield;
     tiles.add(plants);
     if (houses && this.view) tiles.add(this.view.houses(houses));
+    if (!s.group || s.job !== job) return void this.free(tiles); // 等待時已經釋放
     s.verge = verge;
     plants.traverse((o) => o instanceof THREE.InstancedMesh && this.track.add(o));
     this.finish(tiles);
     s.tiles = tiles;
     this.root.add(tiles);
     if (s.coarse) s.coarse.visible = false;
+    const wait = tiles.children.flatMap((o) => (o === plants ? [...o.children] : [o]));
+    if (job) {
+      // 近處（地形、坡面）立刻出現，其餘每幀兩個
+      const later = wait.filter((o) => o instanceof THREE.InstancedMesh || o.userData.timer === '建築');
+      for (const o of later) o.layers.disable(0);
+      for (let i = 0; i < later.length; i += 2) {
+        yield true;
+        for (const o of later.slice(i, i + 2)) o.layers.enable(0);
+      }
+    }
+  }
+
+  private free(g: THREE.Object3D): void {
+    g.traverse((o) => {
+      if (o instanceof THREE.InstancedMesh) o.dispose();
+      if (o instanceof THREE.Mesh && !o.geometry.userData.shared) o.geometry.dispose();
+    });
   }
 
   private unload(s: Section): void {
     s.job = 0;
+    s.steps = null;
     for (const key of ['group', 'tiles'] as const) {
       const g = s[key];
       if (!g) continue;
@@ -375,13 +444,13 @@ export class LevelStream {
       } else {
         const s = this.sections.find((x) => x.job === m.job && m.job > 0);
         if (!s || !s.group) return;
-        this.setTiles(
+        this.work.add(this.tileSteps(
           s,
           m.parts.map((p) => ({ geometry: this.unpack(p), cast: p.cast, tag: 'tile' as const })),
           m.verge.map((p) => this.unpack(p)),
           vegetationSection(this.kits.plants, s.span, m.plants),
           m.houses,
-        );
+        ));
       }
     };
     const { viewDistance, terrainCell, shadowFar, grass, props, detailedTrees } = this.q;

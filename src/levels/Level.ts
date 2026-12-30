@@ -38,6 +38,8 @@ function today(): Date {
 
 /** 分段載入：道路關卡是 LevelStream，城市是 CityStream */
 export interface WorldStream {
+  /** 背景程式準備好了沒；沒有這個欄位就是不用等 */
+  readonly settled?: boolean;
   readonly root: Group;
   attach(world: RAPIER.World): Set<number>;
   prepare(x: number, z: number): void;
@@ -158,6 +160,11 @@ export class Level {
   warm(x: number, z: number): boolean {
     if (this.stream && !this.stream.warm(x, z)) return false;
     return this.view?.update(x, z) ?? true;
+  }
+
+  /** 背景的地形程式準備好了；載入畫面等到這時才收起來 */
+  get settled(): boolean {
+    return this.stream?.settled ?? true;
   }
 
   /** 車子下面的路面已經有碰撞體 */

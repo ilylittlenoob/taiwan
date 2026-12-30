@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { END_MARGIN } from './RoadCollision';
 import { type RoadPath, type Span } from './RoadPath';
 import type { Corridor } from './Corridor';
+import { drain } from '../core/pause';
+import { mergeSteps } from './mergeStatic';
 import type { EdgePlan, RoadProp, Side } from './roadside';
 
 type Draw = (c: CanvasRenderingContext2D, w: number, h: number) => void;
@@ -15,7 +17,9 @@ const orange = () => new THREE.MeshStandardMaterial({ color: 0xf26a0c, roughness
 const mirror = () => new THREE.MeshStandardMaterial({ color: 0xf2f6f8, metalness: 1, roughness: 0.04, envMapIntensity: 1.4 });
 
 /** 把 planProps 的結果變成模型。 */
-export function buildProps(road: RoadPath, props: RoadProp[], ground: PropGround = {}, span: Span = road.all): THREE.Group {
+export const buildProps = (...args: Parameters<typeof propSteps>): THREE.Group => drain(propSteps(...args));
+
+export function* propSteps(road: RoadPath, props: RoadProp[], ground: PropGround = {}, span: Span = road.all): Generator<void, THREE.Group> {
   const group = new THREE.Group();
   const cache = new Map<string, THREE.Group>();
 
@@ -28,6 +32,7 @@ export function buildProps(road: RoadPath, props: RoadProp[], ground: PropGround
     o.position.set(...at.position);
     o.rotation.y = at.yaw;
     group.add(o);
+    yield;
   }
 
   if (!road.closed) for (const i of [END_MARGIN, road.samples.length - 1 - END_MARGIN]) if (i >= span.from && i < span.to) group.add(barricade(road, i));
@@ -35,7 +40,8 @@ export function buildProps(road: RoadPath, props: RoadProp[], ground: PropGround
     o.castShadow = true;
     o.receiveShadow = true;
   });
-  return group;
+  yield;
+  return yield* mergeSteps(group);
 }
 
 /** 路邊設施的位置與朝向（底部中心）。畫面與關卡掃描共用。 */

@@ -33,7 +33,7 @@ class Mirror {
   readonly camera = new THREE.PerspectiveCamera();
 
   render(gl: THREE.WebGLRenderer, scene: THREE.Scene, eye: THREE.PerspectiveCamera, at: THREE.Matrix4, hidden: THREE.Object3D[]): void {
-    const size = gl.getDrawingBufferSize(new THREE.Vector2()).multiplyScalar(0.5).floor();
+    const size = gl.getDrawingBufferSize(new THREE.Vector2()).multiplyScalar(0.4).floor(); // 路面本來就會把倒影抹糊
     if (this.target.width !== size.x || this.target.height !== size.y) this.target.setSize(size.x, size.y);
     const c = this.camera;
     const p = new THREE.Vector3().setFromMatrixPosition(eye.matrixWorld);
@@ -426,7 +426,11 @@ export class NeonLevel extends Level {
     if (!mirror || !mats) return;
     const U = mats.uniforms;
     U.uMirror.value = null;
+    // 倒影裡每個像素只算最近的四盞燈
+    const per = U.uNeonPer.value;
+    U.uNeonPer.value = Math.min(4, per);
     mirror.render(gl, scene, camera, U.uMirrorAt.value, [ground!]);
+    U.uNeonPer.value = per;
     U.uMirror.value = mirror.target.texture;
   }
 

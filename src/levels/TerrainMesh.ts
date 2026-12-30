@@ -20,7 +20,7 @@ const TILE = 160;
 export function buildTerrain(def: LevelDefinition, corridor: Corridor, q: Quality): THREE.Group {
   const group = new THREE.Group();
   const { ground, verge } = terrainMaterials(q);
-  for (const part of terrainGeometries(def, corridor, q)) group.add(terrainMesh(part, def, ground, verge));
+  for (const part of joinTiles(terrainGeometries(def, corridor, q))) group.add(terrainMesh(part, def, ground, verge));
   return group;
 }
 
@@ -57,6 +57,31 @@ export interface TerrainPart {
   /** 近景網格的範圍 [x0, z0, 邊長] 與格數，掃描接縫用 */
   box?: [number, number, number];
   segments?: number;
+}
+
+/** 離路較遠的網格 3×3 塊合成一個：畫面完全相同，繪製指令只剩幾分之一。掃描與接縫檢查仍用沒有合併的 */
+export function joinTiles(parts: TerrainPart[]): TerrainPart[] {
+  const out: TerrainPart[] = [];
+  const sets = new Map<string, TerrainPart[]>();
+  for (const p of parts) {
+    if (p.tag !== 'tile' || !p.box || (p.segments ?? 48) >= 48) {
+      out.push(p);
+      continue;
+    }
+    const block = TILE * 3;
+    const key = `${p.cast},${Math.floor(p.box[0] / block)},${Math.floor(p.box[1] / block)}`;
+    (sets.get(key) ?? sets.set(key, []).get(key)!).push(p);
+  }
+  for (const list of sets.values()) {
+    const geometry = list.length > 1 ? mergeGeometries(list.map((p) => p.geometry)) : list[0].geometry;
+    if (!geometry) {
+      out.push(...list);
+      continue;
+    }
+    if (list.length > 1) for (const p of list) p.geometry.dispose();
+    out.push({ geometry, cast: list[0].cast, tag: 'tile' });
+  }
+  return out;
 }
 
 type TerrainQuality = Pick<Quality, 'viewDistance' | 'terrainCell' | 'shadowFar'>;

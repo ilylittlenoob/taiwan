@@ -1,5 +1,5 @@
-import { BlendFunction, Effect, EffectAttribute } from 'postprocessing';
-import { Color, Data3DTexture, LinearFilter, Matrix4, RedFormat, RepeatWrapping, Uniform, Vector2, Vector3, type PerspectiveCamera } from 'three';
+import { Pass } from 'postprocessing';
+import { Color, Data3DTexture, HalfFloatType, LinearFilter, Matrix4, NearestFilter, RedFormat, RepeatWrapping, ShaderMaterial, Vector2, Vector3, WebGLRenderTarget, type PerspectiveCamera, type Texture, type WebGLRenderer } from 'three';
 import type { Environment } from '../env/Environment';
 import { rng } from './math';
 
@@ -25,16 +25,61 @@ export interface VolumeSteps {
   glow: boolean;
 }
 
-/** 光線步進的體積霧（濃淡不均的霧團）、體積雲與雲海。步進次數由畫質決定，0 為關閉。 */
-export class Volumetrics extends Effect {
+const FULLSCREEN = 'void main() { gl_Position = vec4(position.xy, 1.0, 1.0); }';
+
+/**
+ * 光線步進的體積霧（濃淡不均的霧團）、體積雲與雲海。步進次數由畫質決定，0 為關閉。
+ * 雲霧本身是模糊的，每 2×2 像素算一次（四分之一的量），再依深度放大疊回原解析度的畫面，物體邊緣不受影響。
+ */
+export class Volumetrics extends Pass {
   private readonly noise: Data3DTexture;
+  private readonly half = new WebGLRenderTarget(1, 1, { type: HalfFloatType, minFilter: NearestFilter, magFilter: NearestFilter, depthBuffer: false });
+  private readonly march: ShaderMaterial;
+  private readonly blend: ShaderMaterial;
   private frame = 0;
 
   constructor(private readonly view: PerspectiveCamera, private readonly steps: VolumeSteps, private readonly animate: boolean) {
-    const noise = noiseVolume();
-    super(
-      '體積雲霧',
-      /* glsl */ `
+    super('體積雲霧');
+    this.needsDepthTexture = true;
+    this.noise = noiseVolume();
+    this.blend = new ShaderMaterial({
+      depthTest: false,
+      depthWrite: false,
+      uniforms: { tNow: { value: null }, tDepth: { value: null }, tHalf: { value: this.half.texture }, uNear: { value: view.near } },
+      vertexShader: FULLSCREEN,
+      fragmentShader: /* glsl */ `
+      uniform sampler2D tNow, tHalf;
+      uniform highp sampler2D tDepth;
+      uniform float uNear;
+      // 1 / 距離（天空是 0）
+      float inv(float d) { return (1.0 - d) / uNear; }
+      void main() {
+        ivec2 at = ivec2(gl_FragCoord.xy), last = textureSize(tHalf, 0) - 1;
+        float here = inv(texelFetch(tDepth, at, 0).r);
+        vec2 p = (gl_FragCoord.xy - 0.5) * 0.5;
+        ivec2 c = ivec2(floor(p));
+        vec2 f = p - vec2(c);
+        vec4 sum = vec4(0.0);
+        float all = 0.0;
+        for (int i = 0; i < 4; i++) {
+          ivec2 o = ivec2(i & 1, i >> 1), q = min(c + o, last);
+          float w = (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y) + 0.01;
+          float there = inv(texelFetch(tDepth, q * 2, 0).r);
+          w /= 0.02 + abs(there - here) / max(max(there, here), 1e-5);
+          sum += texelFetch(tHalf, q, 0) * w;
+          all += w;
+        }
+        sum /= all;
+        gl_FragColor = vec4(texelFetch(tNow, at, 0).rgb * sum.a + sum.rgb, 1.0);
+      }`,
+    });
+    this.march = new ShaderMaterial({
+      depthTest: false,
+      depthWrite: false,
+      vertexShader: FULLSCREEN,
+      fragmentShader: /* glsl */ `
+      uniform highp sampler2D tDepth;
+      uniform vec2 uFull;
       uniform mat4 uInvViewProj;
       uniform vec3 uEye, uSun, uSunColor, uSky, uAmbient;
       uniform vec2 uSea;
@@ -70,12 +115,17 @@ export class Volumetrics extends Effect {
         d += (n3(p * vec3(0.021, 0.034, 0.021) + vec3(uSeaTime * 0.012, -uSeaTime * 0.006, 0.0)) - 0.5) * 0.17 + (n3(p * 0.075) - 0.5) * 0.06;
         return smoothstep(cut, cut + 0.13, d);
       }
-      void mainImage(const in vec4 inputColor, const in vec2 uv, const in float depth, out vec4 outputColor) {
+      void main() {
+        // 疊上去時：畫面 × veil + col
+        ivec2 at = ivec2(gl_FragCoord.xy) * 2;
+        vec2 uv = (vec2(at) + 0.5) / uFull;
+        float depth = texelFetch(tDepth, at, 0).r;
+        float veil = 1.0;
         vec4 far = uInvViewProj * vec4(vec3(uv, depth) * 2.0 - 1.0, 1.0);
         vec3 ray = far.xyz / far.w - uEye;
         float dist = depth >= 1.0 ? 1e6 : length(ray);
         vec3 dir = normalize(ray);
-        vec3 col = inputColor.rgb;
+        vec3 col = vec3(0.0);
         float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy + uFrame * 5.588238, vec2(0.06711056, 0.00583715))));
         float cosSun = dot(dir, uSun);
         float toSun = max(cosSun, 0.0);
@@ -117,6 +167,7 @@ export class Volumetrics extends Effect {
               through = 0.0;
             }
             col = col * through + glow;
+            veil *= through;
           }
         }`
             : ''
@@ -144,7 +195,9 @@ export class Volumetrics extends Effect {
             through *= 1.0 - k;
             if (through < 0.02) break;
           }
-          col = mix(col, col * through + glow, smoothstep(0.035, 0.16, dir.y));
+          float shown = smoothstep(0.035, 0.16, dir.y);
+          col = mix(col, col * through + glow, shown);
+          veil *= mix(1.0, through, shown);
         }`
             : ''
         }
@@ -165,40 +218,25 @@ export class Volumetrics extends Effect {
           }
           float k = 1.0 - exp(-sum * uMist * 0.055);
           col = mix(col, uSky * 0.8 + uSunColor * (0.03 + 0.14 * pow(toSun, 6.0)), k);
+          veil *= 1.0 - k;
           ${steps.glow ? 'col += neon * uMist * (1.0 - 0.5 * uMist) * 0.0012;' : ''}
         }`
             : ''
         }
-        outputColor = vec4(col, 1.0);
+        gl_FragColor = vec4(col, veil);
       }`,
-      {
-        blendFunction: BlendFunction.SRC,
-        attributes: EffectAttribute.DEPTH,
-        uniforms: new Map<string, Uniform>([
-          ['uInvViewProj', new Uniform(new Matrix4())],
-          ['uEye', new Uniform(new Vector3())],
-          ['uSun', new Uniform(new Vector3())],
-          ['uSunColor', new Uniform(new Color())],
-          ['uSky', new Uniform(new Color())],
-          ['uAmbient', new Uniform(new Color())],
-          ['uTime', new Uniform(0)],
-          ['uMist', new Uniform(0)],
-          ['uCover', new Uniform(0)],
-          ['uSea', new Uniform(new Vector2())],
-          ['uSeaTime', new Uniform(0)],
-          ['uSeaNoise', new Uniform(null)],
-          ['uHaze', new Uniform(0)],
-          ['uFrame', new Uniform(0)],
-          ['uNoise', new Uniform(noise)],
-          ...(steps.glow ? ([['uGlow', new Uniform(null)], ['uGlowMin', new Uniform(new Vector3())], ['uGlowSize', new Uniform(new Vector3(1, 1, 1))]] as [string, Uniform][]) : []),
-        ]),
+      uniforms: {
+        tDepth: { value: null }, uFull: { value: new Vector2(1, 1) },
+        uInvViewProj: { value: new Matrix4() }, uEye: { value: new Vector3() }, uSun: { value: new Vector3() }, uSunColor: { value: new Color() },
+        uSky: { value: new Color() }, uAmbient: { value: new Color() }, uTime: { value: 0 }, uMist: { value: 0 }, uCover: { value: 0 },
+        uSea: { value: new Vector2() }, uSeaTime: { value: 0 }, uSeaNoise: { value: null }, uHaze: { value: 0 }, uFrame: { value: 0 }, uNoise: { value: this.noise },
+        ...(steps.glow ? { uGlow: { value: null }, uGlowMin: { value: new Vector3() }, uGlowSize: { value: new Vector3(1, 1, 1) } } : {}),
       },
-    );
-    this.noise = noise;
+    });
   }
 
   set(env: Environment): void {
-    const u = (n: string) => this.uniforms.get(n)!;
+    const u = (n: string) => this.march.uniforms[n];
     const l = env.light;
     u('uInvViewProj').value.multiplyMatrices(this.view.matrixWorld, this.view.projectionMatrixInverse);
     u('uEye').value.copy(this.view.position);
@@ -226,12 +264,34 @@ export class Volumetrics extends Effect {
 
   /** 這個畫面有沒有東西要畫；沒有就整個略過 */
   get active(): boolean {
-    const u = (n: string) => this.uniforms.get(n)!.value;
+    const u = (n: string) => this.march.uniforms[n].value;
     return (!!this.steps.fog && u('uMist') > 0.02) || (!!this.steps.clouds && u('uCover') > 0) || (!!this.steps.sea && u('uSea').y > u('uSea').x);
+  }
+
+  override setDepthTexture(depth: Texture): void {
+    this.march.uniforms.tDepth.value = this.blend.uniforms.tDepth.value = depth;
+  }
+
+  override setSize(w: number, h: number): void {
+    this.march.uniforms.uFull.value.set(w, h);
+    this.half.setSize(Math.ceil(w / 2), Math.ceil(h / 2));
+  }
+
+  override render(gl: WebGLRenderer, input: WebGLRenderTarget, output: WebGLRenderTarget | null): void {
+    this.fullscreenMaterial = this.march;
+    gl.setRenderTarget(this.half);
+    gl.render(this.scene, this.camera);
+    this.blend.uniforms.tNow.value = input.texture;
+    this.fullscreenMaterial = this.blend;
+    gl.setRenderTarget(this.renderToScreen ? null : output);
+    gl.render(this.scene, this.camera);
   }
 
   override dispose(): void {
     this.noise.dispose();
+    this.half.dispose();
+    this.march.dispose();
+    this.blend.dispose();
     super.dispose();
   }
 }

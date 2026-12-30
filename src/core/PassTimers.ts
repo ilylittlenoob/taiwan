@@ -44,6 +44,7 @@ export class PassTimers {
   private busy = false;
   private turn = 0;
   private passes = 0;
+  private list: readonly Pass[] = [];
   private gl: WebGL2RenderingContext | null = null;
   private group = 0;
 
@@ -52,6 +53,7 @@ export class PassTimers {
     if (!gl.getExtension('EXT_disjoint_timer_query_webgl2')) return;
     this.gl = gl;
     this.passes = passes.length;
+    this.list = passes;
     passes.forEach((pass, index) => {
       const effects = (pass as unknown as { effects?: { name: string }[] }).effects;
       const name = effects?.map((e) => e.name.replace('Effect', '')).join('+') || (pass.name ?? '').replace('Pass', '') || 'N8AO';
@@ -87,6 +89,7 @@ export class PassTimers {
    */
   begin(): void {
     const gl = this.gl;
+    if (gl && this.enabled && !this.busy) while (this.list[this.turn % (this.passes + 1)]?.enabled === false) this.turn++; // 這次沒有用到的步驟
     if (!gl || !this.enabled || this.busy || this.turn % (this.passes + 1) !== this.passes) return;
     const groups = new Map<string, Mesh[]>();
     this.scene.traverseVisible((o) => {

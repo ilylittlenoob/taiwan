@@ -469,6 +469,7 @@ export class Game {
     env.update(0, { camera: this.chase.camera, velocity: new Vector3(), s: 0, remaining: Infinity });
     this.dark = this.lights = env.light.night > 0.5 || env.preset.rain > 0.3;
     this.restart();
+    for (const until = performance.now() + 8000; !level.settled && performance.now() < until; ) await new Promise((r) => setTimeout(r, 30));
     this.loading.hidden = true;
   }
 
@@ -776,7 +777,7 @@ export class Game {
     }
 
     if (this.probe && this.state !== 'loading') {
-      const verdict = this.probe.update(elapsed, this.renderer.cost(elapsed), this.quality.targetFps);
+      const verdict = this.probe.update(elapsed, this.renderer.cost(elapsed), this.renderer.measured ? this.quality.targetFps : Math.min(60, this.quality.targetFps));
       if (verdict) this.probe = null;
       const i = QUALITY_ORDER.indexOf(this.settings.quality);
       if (verdict === 'slow' && i > 0) {

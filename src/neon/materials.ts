@@ -57,16 +57,16 @@ const LIGHTS = (clustered: boolean, mirror: boolean) => /* glsl */ `
         ivec2 at = ivec2((id * 4) % ${TEX.w}, id * 4 / ${TEX.w});
         vec4 A = texelFetch(uNeonTex, at, 0);
         vec4 B = texelFetch(uNeonTex, at + ivec2(1, 0), 0);
-        vec4 C = texelFetch(uNeonTex, at + ivec2(2, 0), 0);
-        vec3 tint = texelFetch(uNeonTex, at + ivec2(3, 0), 0).rgb * neonFlick(B.w);
-        // 正由有陰影的聚光燈接手的路燈
-        if (C.w > 0.5) for (int k = 0; k < ${MAX_SPOTS}; k++) if (int(uNeonSpot[k].x) == id) tint *= 1.0 - uNeonSpot[k].y;
         vec3 seg = B.xyz - A.xyz, toA = A.xyz - np;
         float along = clamp(-dot(toA, seg) / max(dot(seg, seg), 1e-4), 0.0, 1.0);
         vec3 to = toA + seg * along;
         float d2 = dot(to, to);
         float w = max(1.0 - d2 * d2 / (A.w * A.w * A.w * A.w), 0.0);
-        if (w <= 0.0) continue;
+        if (w <= 0.0) continue; // 照不到這裡的燈，不必再讀其他資料
+        vec4 C = texelFetch(uNeonTex, at + ivec2(2, 0), 0);
+        vec3 tint = texelFetch(uNeonTex, at + ivec2(3, 0), 0).rgb * neonFlick(B.w);
+        // 正由有陰影的聚光燈接手的路燈
+        if (C.w > 0.5) for (int k = 0; k < ${MAX_SPOTS}; k++) if (int(uNeonSpot[k].x) == id) tint *= 1.0 - uNeonSpot[k].y;
         vec3 dir = to / sqrt(d2 + 0.01);
         float face = dot(C.xyz, C.xyz) < 0.1 ? 1.0 : clamp(0.25 - dot(dir, C.xyz), 0.0, 1.0);
         vec3 e = tint * (w * w * face);

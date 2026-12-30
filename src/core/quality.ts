@@ -100,12 +100,12 @@ export interface Quality {
 
 export const QUALITY: Record<QualityId, Quality> = {
   ultra: {
-    label: '超高', targetFps: 60, fpsCap: 0,
+    label: '超高', targetFps: 100, fpsCap: 0,
     cascades: 4, shadowMap: 4096, shadowFar: 4000, shadowRadius: 2, bakedShadow: 0, lampShadows: true,
-    bloom: true, ao: 'half', aa: 'taa', ssrSteps: 44, godRays: true, fogSteps: 24, cloudSteps: 36, motionBlur: true, flare: true, depthOfField: true,
+    bloom: true, ao: 'half', aa: 'taa', ssrSteps: 44, godRays: true, fogSteps: 24, cloudSteps: 36, motionBlur: true, flare: true, depthOfField: false,
     ssgi: true, contactShadows: true, aerial: true, lens: true, road: 2, terrainDetail: true, blades: 1, detailedTrees: true, carDetail: true, cloudSeaSteps: 26,
     cloudSeaLayers: 1, rainDrops: 6000, grass: 1, props: 1, particles: 1, traffic: 1, streetRange: 640, streetDetail: true, viewDistance: 8000, fogWall: false,
-    stream: 2600, terrainCell: 1, cheapMaterials: false, carLod: 0, carReflection: 1, anisotropy: 16, neonLights: 12, neonShadows: 2, neonMirror: true, neonSigns: 4096, neonDetail: 2,
+    stream: 2600, terrainCell: 1, cheapMaterials: false, carLod: 0, carReflection: 2, anisotropy: 16, neonLights: 12, neonShadows: 2, neonMirror: true, neonSigns: 4096, neonDetail: 2,
     spatialAudio: true, voices: 40,
   },
   high: {
@@ -193,7 +193,7 @@ export const CUSTOM = {
       f30: { label: '30', set: { fpsCap: 30, targetFps: 30 } },
       f60: { label: '60', set: { fpsCap: 60, targetFps: 60 } },
       f120: { label: '120', set: { fpsCap: 120, targetFps: 120 } },
-      free: { label: '不鎖', set: { fpsCap: 0, targetFps: 60 } },
+      free: { label: '不鎖', set: { fpsCap: 0 } },
     },
   },
 } satisfies Record<string, { label: string; options: Record<string, Option> }>;
