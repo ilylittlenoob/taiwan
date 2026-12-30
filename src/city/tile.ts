@@ -346,7 +346,8 @@ function streets(city: City, edges: Edge[], road: MeshBuilder, marks: MeshBuilde
       // 高的緩坡不可以伸到低的車道中間：窄的匝道上，走正中的車輪會被墊起來
       const [x, y, z] = top(p);
       const free = middleOfLane(city, e, x + ux * 0.5, y, z + uz * 0.5) + 0.5 - 1.1;
-      return full - Math.max(0, full - Math.max(0.5, free)) * clamp((down - 0.6) / 0.3, 0, 1);
+      // 高的路面本來就壓在正中上方的（快匯合了）照常補滿
+      return full - Math.max(0, full - Math.max(0.5, free)) * clamp((down - 0.6) / 0.3, 0, 1) * clamp((free - 0.1) / 0.4, 0, 1);
     };
     /** 緩坡貼在牆上的高度：收窄的地方坡度不變、只補到半高，開上去的車輪才不會撞到又窄又陡的坡 */
     const lip = (p: Spot): number[] => {
