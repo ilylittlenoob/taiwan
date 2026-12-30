@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { checkModels } from '../traffic/modelCheck';
 import { MODEL_LIST, MODELS } from '../traffic/models';
-import { bytes, checkDriver, CHECK_HUMAN } from '../driver/check';
+import { checkDriver } from '../driver/check';
 import { buildCar } from './buildCar';
 import { CARS, groundOf, type CarSpec } from './cars';
 import { modelPath, parseGlbCar } from './glbCar';
@@ -232,7 +232,7 @@ export async function checkFull(car: CarSpec, read: (file: string) => Promise<Ui
     const raw = await read(modelPath(car, lod));
     const model = await parseGlbCar(car, raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer);
     out.push(...checkCar(car, model), ...checkGlb(car, model, lod));
-    if (car.driver && lod === 2) for (const i of await checkDriver(model, car.driver, car.gears.length, car.shiftTime, bytes(await read(CHECK_HUMAN)))) out.push({ car: car.id, kind: 'driver', ...i });
+    if (car.driver && lod === 2) for (const i of await checkDriver(model, car.driver, car.gears.length, car.shiftTime, read)) out.push({ car: car.id, kind: 'driver', ...i });
   }
   return out;
 }

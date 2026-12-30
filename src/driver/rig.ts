@@ -32,6 +32,8 @@ export class Rig {
     space: THREE.Object3D,
     /** 身高縮放：1 是建模時的身高 */
     readonly scale = 1,
+    /** 建模時的身高（公尺） */
+    readonly tall = 1.75,
   ) {
     space.updateWorldMatrix(true, true);
     const toRoot = space.matrixWorld.clone().invert();

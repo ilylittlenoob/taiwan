@@ -136,15 +136,18 @@ export class CarVisual {
 
   /** 坐在駕駛座上的人；車款沒有掛載點時是 null */
   driver: DriverVisual | null = null;
+  /** 目前坐的是誰 */
+  who = '';
   private lastSpeed = 0;
   private push = 0;
 
   /** 讓駕駛坐上車 */
-  async seat(lod: number): Promise<void> {
+  async seat(lod: number, who: string): Promise<void> {
     const body = this.root.getObjectByName('glb_body');
     if (!body || !this.car.driver) return;
     try {
-      this.driver = await DriverVisual.load(body, this.car.driver, lod, this.glow_);
+      this.driver = await DriverVisual.load(body, this.car.driver, lod, this.glow_, who);
+      this.who = who;
     } catch (err) {
       console.warn('無法載入駕駛模型', err);
     }

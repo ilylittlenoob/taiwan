@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import { glowLit, loader, type CabinGlow } from '../vehicle/glbCar';
-import { CROWN, Driver, HANDBRAKE_PULL, PEDAL, type DriverInput } from './Driver';
+import { Driver, HANDBRAKE_PULL, PEDAL, type DriverInput } from './Driver';
 import { bonesOf, measure } from './measure';
 import { Rig } from './rig';
+import { personById, type Person } from './people';
 import type { DriverMounts } from './types';
 
 /** 自己的頭：車內視角不畫，免得擋住鏡頭 */
-const HEAD = /^(skin_head|eye|lash|brow|hair|hair_strand|teeth)$/;
+const HEAD = /^(skin_head|skin_mouth|eye|lash|brow|hair|hair_strand|teeth)$/;
 /** 各級畫質用哪一級的人（quality.carLod → human 的級） */
 const LOD = [0, 1, 1, 2];
 
@@ -26,14 +27,15 @@ export class DriverVisual {
     /** 車身節點（座標原點在地面） */
     body: THREE.Object3D,
     mounts: DriverMounts,
+    who: Person = personById('ren'),
     /** 身高（公尺） */
-    height = CROWN,
+    height = who.tall,
     glow: CabinGlow | null = null,
   ) {
     this.root.name = 'driver';
-    const k = height / CROWN;
+    const k = height / who.tall;
     model.updateMatrixWorld(true);
-    this.rig = new Rig(bonesOf(model), model, k);
+    this.rig = new Rig(bonesOf(model), model, k, who.tall);
     this.driver = new Driver(this.rig, mounts, measure(model, this.rig));
     model.scale.setScalar(k);
     this.root.add(model);
@@ -55,9 +57,10 @@ export class DriverVisual {
     this.apply();
   }
 
-  static async load(body: THREE.Object3D, mounts: DriverMounts, carLod: number, glow: CabinGlow | null = null, height?: number): Promise<DriverVisual> {
-    const gltf = await loader().loadAsync(import.meta.env.BASE_URL + humanPath(LOD[carLod] ?? 1));
-    return new DriverVisual(gltf.scene, body, mounts, height, glow);
+  static async load(body: THREE.Object3D, mounts: DriverMounts, carLod: number, glow: CabinGlow | null = null, id = 'ren', height?: number): Promise<DriverVisual> {
+    const who = personById(id);
+    const gltf = await loader().loadAsync(import.meta.env.BASE_URL + humanPath(LOD[carLod] ?? 1, who.id));
+    return new DriverVisual(gltf.scene, body, mounts, who, height, glow);
   }
 
   /** 車內視角藏起自己的頭；其他視角與倒影看得到 */

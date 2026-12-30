@@ -40,8 +40,24 @@ PEOPLE = {
         tall=1.75, skin='young_lightskinned_male_diffuse3', hair=opt('--hair', 'short02'), brow=opt('--brow', 'eyebrow009'), part=1, lash='eyelashes01', eye='brown_eye',
         outfit='male_casualsuit06', shoes='shoes02', tee=(.33, .36, .40),
     ),
+    # 二十多歲的女性，原創的長相（不是任何真人）：小臉、大眼、柔和的平眉、自然妝、長直髮
+    'sora': dict(
+        macro=dict(gender=0.0, age=.50, muscle=.50, weight=.40, proportions=1.0, height=.56, cupsize=.42, firmness=.75, race=dict(asian=.95, caucasian=.05, african=.0)),
+        shape={
+            'eyes/l-eye-scale-incr': .95, 'eyes/l-eye-height2-decr': .12, 'eyes/l-eye-corner2-up': .30, 'eyes/l-eye-bag-decr': .6, 'eyes/l-eye-epicanthus-out': .20,
+            'nose/nose-scale-horiz-decr': .35, 'nose/nose-nostrils-width-decr': .50, 'nose/nose-width3-decr': .15, 'nose/nose-point-width-decr': .70, 'nose/nose-volume-decr': .55, 'nose/nose-point-up': .25, 'nose/nose-scale-vert-decr': .45, 'nose/nose-trans-up': .20,
+            'mouth/mouth-scale-horiz-decr': .75, 'mouth/mouth-scale-vert-decr': .30, 'mouth/mouth-upperlip-height-decr': .20, 'mouth/mouth-lowerlip-height-decr': .35, 'mouth/mouth-angles-up': .40, 'mouth/mouth-laugh-lines-out': .3, 'mouth/mouth-cupidsbow-incr': .40, 'mouth/mouth-trans-up': .30,
+            'chin/chin-width-decr': .55, 'chin/chin-height-decr': .35, 'chin/chin-bones-decr': .50, 'chin/chin-jaw-drop-decr': .50, 'chin/chin-triangle': .15, 'cheek/l-cheek-bones-decr': .30, 'cheek/l-cheek-volume-incr': .30, 'eyes/l-eye-eyefold-convex': .5,
+            'head/head-oval': .85, 'head/head-scale-horiz-decr': .30, 'neck/neck-scale-horiz-decr': .50, 'neck/neck-scale-depth-decr': .35, 'neck/neck-scale-vert-incr': .15,
+            'breast/nipple-point-decr': 1.0, 'torso/measure-waist-circ-decr': .25, 'stomach/stomach-tone-incr': .5,
+        },
+        tall=1.66, skin='young_lightskinned_female_diffuse3', hair=None, brow=None, lash=opt('--lash', 'eyelashes01'), eye='brown_eye', outfit='street', shoes='shoes02', white=True,
+        makeup=dict(skin=(.915, .775, .705), blush=(.93, .56, .54), lip=(.87, .54, .51), lip_in=(.78, .33, .34), shadow=(.70, .47, .42), brow=(.24, .165, .135), brow_z=.0190, scalp=(.085, .068, .064), iris=.150, iris_in=(.25, .15, .095), iris_out=(.055, .035, .030), part=.010, hair=((.070, .054, .050), (.185, .140, .126))),
+    ),
 }
+PEOPLE['sora-pilot'] = {**PEOPLE['sora'], 'outfit': 'pilot'}      # 同一個人，換成白色駕駛服
 WHO = PEOPLE[opt('--who', 'ren')]
+for q in filter(None, opt('--shape', '').split(',')): k, v = q.split('='); (WHO['shape'] if '/' in k else WHO['macro']['race'])[k] = float(v)      # 試調五官：--shape 'nose/nose-point-up=.4'
 
 
 def service(mod, name): return getattr(importlib.import_module('bl_ext.user_default.mpfb.' + mod), name)
@@ -60,6 +76,7 @@ def fblur(a, r):
 
 
 def save(a, name, size=SIZE, quality=88):
+    name = f"{opt('--who', 'ren')}{opt('--tag', '')}-{name}"
     im = Image.fromarray(np.clip(a * 255 + .5, 0, 255).astype(np.uint8)); im = im.resize((min(size, im.width),) * 2, Image.LANCZOS) if im.width > size else im
     p = os.path.join(CACHE, f'{name}-{LOD}.png'); im.save(p); return p
 
@@ -107,8 +124,10 @@ def cloth_maps():
     return save(rgb, 'cloth', min(SIZE, 2048)), save(nm, 'cloth_n', min(SIZE, 1024))
 
 
-def tinted(path, name, size, tint=None, sat=1.0, alpha=True, gain=1.0):
-    a = load(path).copy(); lum = a[..., :3] @ np.array([.3, .59, .11]); a[..., :3] = lum[..., None] + (a[..., :3] - lum[..., None]) * sat
+def tinted(path, name, size, tint=None, sat=1.0, alpha=True, gain=1.0, white=False):
+    a = load(path).copy()
+    if white: l_ = a[..., :3].mean(2); a[..., :3] = (np.clip(.74 + (blur(np.dstack([l_] * 3), 3)[..., 0] / max(np.median(l_), .02) - 1) * .12, .45, .92) / gain)[..., None]      # 深色皮鞋改成白色
+    lum = a[..., :3] @ np.array([.3, .59, .11]); a[..., :3] = lum[..., None] + (a[..., :3] - lum[..., None]) * sat
     if tint is not None: a[..., :3] *= np.array(tint)
     a[..., :3] *= gain
     if alpha:       # 透明處的底色向外擴，縮小後邊緣才不會泛白
@@ -220,6 +239,49 @@ def strands(cap, body, rig, count, seg):
     return o
 
 
+def pretty(h, rig, parts, M):
+    """頭部換成自己的高解析貼圖，化妝，長出頭髮"""
+    import beauty as B; from types import SimpleNamespace; from mathutils.bvhtree import BVHTree
+    H = SimpleNamespace(load=load, fblur=fblur, save=save); F = B.Face(h, rig); B.sculpt(F, h, [(parts['lash'], False), (parts['eyes'], True)], {**dict(eye=.07, eye_x=.20, lip_x=.22, lip_z=.32, lip_y=.0, smooth=80, short=.0070, chin=.001, jaw=.007), **{k: type({'smooth': 1}.get(k, 1.0))(v) for k, v in (q.split('=') for q in opt('--sculpt', '').split(',') if q)}}); F = B.Face(h, rig); me = h.data; uvl = me.uv_layers.active.data
+    cen = lambda p: sum((uvl[i].uv for i in p.loop_indices), Vector((0, 0))) / len(p.loop_indices)
+    isl = [p for p in me.polygons if p.material_index == 1 and .60 < cen(p).x and .28 < cen(p).y < .90]
+    uv0 = {i: uvl[i].uv.copy() for p in isl for i in p.loop_indices}; lo = np.array([min(q.x for q in uv0.values()), min(q.y for q in uv0.values())]) - .004; hi = np.array([max(q.x for q in uv0.values()), max(q.y for q in uv0.values())]) + .004
+    uv = {i: ((q.x - lo[0]) / (hi[0] - lo[0]), (q.y - lo[1]) / (hi[1] - lo[1])) for i, q in uv0.items()}
+    # 全身的膚色
+    rgb = load(os.path.join(A, 'skins/textures', WHO['skin'] + '.png'))[..., :3]; full = B.tone(rgb, M, H); say('膚色')
+    T = os.path.join(DATA, 'ub/extensions/user_default/mpfb/data/textures'); nl = np.asarray(Image.open(os.path.join(T, 'mpfb_fingernails.jpg')).convert('L').resize((full.shape[0],) * 2, Image.BILINEAR), np.float32) / 255; nl = nl if nl.mean() < .5 else 1 - nl
+    full = full * (1 - nl[..., None] * .55) + np.array([.93, .66, .63]) * nl[..., None] * .55
+    skin = bpy.data.materials['skin']; col = next(q for q in skin.node_tree.nodes if q.type == 'TEX_IMAGE' and not q.image.colorspace_settings.is_data); col.image = bpy.data.images.load(save(full, 'skin'))
+    # 衣服：由身體長出來。駕駛服的手套直接畫在手上
+    O = importlib.import_module('outfit'); marks = O.Marks(rig, h); O.plain(h, rig)
+    def dress(o, name, rgb, bump, rough):
+        nm = save(normal_from(bump * rgb.shape[0] / 2048, 5.5), name + '_n', min(SIZE, 1024)); r = None
+        if not np.isscalar(rough): r = save(np.dstack([np.ones_like(rough), rough, np.zeros_like(rough)]), name + '_orm', 512)
+        o.data.materials.clear(); o.data.materials.append(material(name, save(np.clip(rgb, 0, 1), name), nm, r, rough=rough if np.isscalar(rough) else .5)); say('衣服', name)
+    ids = [p.index for p in isl]; parts['outfit'] = O.MAKE[WHO['outfit']](marks, h, rig, B, H, SIZE, dress, parts['shoes'])
+    me = h.data; uvl = me.uv_layers.active.data; isl = [me.polygons[i] for i in ids]      # 合併物件之後，舊的參照會失效
+    if WHO['outfit'] == 'pilot':
+        hs = [p for p in me.polygons if abs(p.center.x) > marks.elbow[0]]; ng = 1024; P, hit = B.bake(h, hs, {i: tuple(uvl[i].uv) for p in hs for i in p.loop_indices}, ng, []); _, on = O.gloves(marks, P, hit, np.zeros((ng, ng, 3), np.float32)); on = np.asarray(Image.fromarray(on.astype(np.float32)).resize((full.shape[0],) * 2, Image.BILINEAR))[..., None]
+        full = full * (1 - on) + np.array([.86, .865, .885]) * on * np.clip(1 + (full.mean(2, keepdims=True) / np.array(M['skin']).mean() - 1) * .5, .8, 1.05); col.image = bpy.data.images.load(save(full, 'skin')); col.image.reload()
+    # 頭：裁出那一塊放大
+    N = SIZE; n = full.shape[0]; box = (int(lo[0] * n), int((1 - hi[1]) * n), int(hi[0] * n), int((1 - lo[1]) * n)); crop = lambda a: np.dstack([np.asarray(Image.fromarray(a[..., i].astype(np.float32)).resize((N, N), Image.BICUBIC, box=box)) for i in range(a.shape[2])])
+    base = np.clip(crop(full), 0, 1).astype(np.float32); li = h.vertex_groups['lips'].index; lw = np.array([sum(g.weight for g in v.groups if g.group == li) for v in me.vertices], np.float32)
+    P, hit = B.bake(h, isl, uv, N, [lw]); say('臉的位置圖'); tree = BVHTree.FromPolygons([v.co for v in me.vertices], [tuple(p.vertices) for p in me.polygons])
+    lines = B.lash_lines(F, parts['lash'], tree); B.upper_only(parts['lash'], lines); out, rough, bump = B.paint(F, P, hit, base, lines, M, N); rng = np.random.default_rng(4); pore = fblur(rng.random((N, N), np.float32), 1); pore = np.clip((pore - pore.mean()) / pore.std() - .6, 0, 2)
+    nm = normal_from(bump - pore * .0045 * N / 2048, 5.5); orm = np.dstack([np.ones_like(rough), rough, np.zeros_like(rough)]); say('化妝')
+    inner = bpy.data.materials['skin_head'].copy(); inner.name = 'skin_mouth'; bpy.data.materials.remove(bpy.data.materials['skin_head']); face = material('skin_head', save(out, 'face'), save(nm, 'face_n'), save(orm, 'face_orm', N // 2)); me.materials[1] = face; me.materials.append(inner); q = next(q for q in inner.node_tree.nodes if q.type == 'TEX_IMAGE' and not q.image.colorspace_settings.is_data); q.image = bpy.data.images.load(save(rgb, 'mouth', 512))
+    ids = {p.index for p in isl}
+    for p in me.polygons:
+        if p.index in ids:
+            for i in p.loop_indices: uvl[i].uv = uv[i]
+        elif p.material_index == 1: p.material_index = 2 if abs(p.center.x) < .028 and F.chin + .012 < p.center.z < F.lip.z + .04 and F.lip.y + .004 < p.center.y < F.ey + .09 else 0
+    parts['eyes'].data.materials.append(material('eye', save(B.eye_map(H, os.path.join(A, 'eyes/materials', WHO['eye'] + '.png'), M), 'eye', 512), rough=.05))
+    if '--bald' in ARGV: return F       # 只看臉的時候省時間
+    al, co = B.long_strands(H); a, b = [np.array(c) for c in M['hair']]; hair = np.dstack([a + (b - a) * co[..., None], al])
+    parts['strands'] = B.long_hair(F, h, [parts['outfit']], rig, dict(M, wide=(1, 1.35, 2.3)[LOD]), (780, 320, 110)[LOD], (20, 11, 7)[LOD]); parts['strands'].data.materials.append(material('hair_strand', save(np.clip(hair, 0, 1), 'strand', 512), rough=.50, alpha=True)); say('長髮')
+    return F
+
+
 def build():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     out = sys.stdout; addon_utils.enable('bl_ext.user_default.mpfb', default_set=True)
@@ -229,7 +291,8 @@ def build():
     for k, w in WHO['shape'].items():
         for f in ([k, k.replace('/l-', '/r-')] if '/l-' in k else [k]): TS.load_target(h, next(p for p in (os.path.join(T, f + e) for e in ('.target.gz', '.target', '.ptarget.gz')) if os.path.exists(p)), weight=w, name=f.replace('/', '-'))
     rig = HS.add_builtin_rig(h, 'default_no_toes')      # 體型調好才裝骨架，關節才會在肉裡面
-    kit = dict(eyes=('eyes/low-poly', 'Eyes'), lash=('eyelashes/' + WHO['lash'], 'Eyelashes'), brow=('eyebrows/' + WHO['brow'], 'Eyebrows'), hair=('hair/' + WHO['hair'], 'Hair'), outfit=('clothes/' + WHO['outfit'], 'Clothes'), shoes=('clothes/' + WHO['shoes'], 'Clothes'))
+    M = WHO.get('makeup')
+    kit = dict(eyes=('eyes/low-poly', 'Eyes'), lash=('eyelashes/' + WHO['lash'], 'Eyelashes'), **(dict(brow=('eyebrows/' + WHO['brow'], 'Eyebrows'), hair=('hair/' + WHO['hair'], 'Hair')) if WHO['hair'] else {}), **({} if M else dict(outfit=('clothes/' + WHO['outfit'], 'Clothes'))), shoes=('clothes/' + WHO['shoes'], 'Clothes'))
     parts = {k: HS.add_mhclo_asset(obj_from_npz(os.path.join(A, p)), h, asset_type=t, subdiv_levels=0, import_weights=False, import_subrig=False) for k, (p, t) in kit.items()}
     parts['body'] = h; say('人體', len(h.data.vertices))
     # 形狀定案：混合鍵烘進網格，只留身體（輔助網格與衣服蓋住的皮膚都刪掉）
@@ -244,11 +307,11 @@ def build():
     # 身高：整個人連骨架等比縮放到指定的高度
     top = max((h.matrix_world @ v.co).z for v in h.data.vertices); low = min((o.matrix_world @ v.co).z for o in (h, parts['shoes']) for v in o.data.vertices)
     s = WHO['tall'] / (top - low); say('原本身高', round(top - low, 3))
-    M = Matrix.Scale(s, 4) @ Matrix.Translation((0, 0, -low))
+    MX = Matrix.Scale(s, 4) @ Matrix.Translation((0, 0, -low))
     for o in [rig, *parts.values()]:
         if o.parent and o.parent is not rig: o.parent = rig
-        o.data.transform(M @ o.matrix_world) if o.type == 'MESH' else None
-    rig.data.transform(M @ rig.matrix_world); rig.matrix_world = Matrix.Identity(4)
+        o.data.transform(MX @ o.matrix_world) if o.type == 'MESH' else None
+    rig.data.transform(MX @ rig.matrix_world); rig.matrix_world = Matrix.Identity(4)
     for o in parts.values(): o.matrix_parent_inverse = Matrix.Identity(4); o.matrix_basis = Matrix.Identity(4)
     rig.name = 'human_rig'
     # 材質
@@ -261,15 +324,16 @@ def build():
     h.data.materials.append(skin); h.data.materials.append(face)
     for p in h.data.polygons: p.material_index = int(onhead[list(p.vertices)].all())
     g = lambda k, m: parts[k].data.materials.append(m)
-    cl = cloth_maps(); g('outfit', material('cloth', *cl, rough=.86))
+    if M: pretty(h, rig, parts, M)
+    else: g('outfit', material('cloth', *cloth_maps(), rough=.86))
     tuck(h, parts['outfit'], parts['shoes'])
-    g('shoes', material('shoe', tinted(os.path.join(A, 'clothes', WHO['shoes'], WHO['shoes'] + '_diffuse.png'), 'shoe', SIZE // 2, sat=.1, gain=.38, alpha=False), rough=.5))
-    g('hair', material('hair', tinted(os.path.join(A, 'hair', WHO['hair'], WHO['hair'] + '_diffuse.png'), 'hair', SIZE, sat=.2, gain=.22), rough=.95, alpha=True))
-    g('brow', material('brow', tinted(os.path.join(A, 'eyebrows', WHO['brow'], WHO['brow'] + '.png'), 'brow', 512, sat=.3, gain=.6), rough=.8, alpha=True))
+    g('shoes', material('shoe', tinted(os.path.join(A, 'clothes', WHO['shoes'], WHO['shoes'] + '_diffuse.png'), 'shoe', SIZE // 2, sat=.1, gain=.38, alpha=False, **(dict(white=True) if M else {})), rough=.5))
+    if WHO['hair']: g('hair', material('hair', tinted(os.path.join(A, 'hair', WHO['hair'], WHO['hair'] + '_diffuse.png'), 'hair', SIZE, sat=.2, gain=.22), rough=.95, alpha=True))
+    if WHO['hair']: g('brow', material('brow', tinted(os.path.join(A, 'eyebrows', WHO['brow'], WHO['brow'] + '.png'), 'brow', 512, sat=.3, gain=.6), rough=.8, alpha=True))
     lash = next(os.path.join(r, f) for r, _, fs in os.walk(os.path.join(A, 'eyelashes', WHO['lash'])) for f in fs if f.endswith('.png'))
     g('lash', material('lash', tinted(lash, 'lash', 512, sat=0, gain=.3), rough=.8, alpha=True))
-    g('eyes', material('eye', tinted(os.path.join(A, 'eyes/materials', WHO['eye'] + '.png'), 'eye', 512, alpha=False, sat=.42, gain=1.35), rough=.08))
-    if LOD < 2: parts['strands'] = strands(parts['hair'], h, rig, (1700, 650)[LOD], (6, 4)[LOD]); g('strands', material('hair_strand', strand_maps(), rough=.68, alpha=True))
+    if not M: g('eyes', material('eye', tinted(os.path.join(A, 'eyes/materials', WHO['eye'] + '.png'), 'eye', 512, alpha=False, sat=.42, gain=1.35), rough=.08))
+    if LOD < 2 and WHO['hair']: parts['strands'] = strands(parts['hair'], h, rig, (1700, 650)[LOD], (6, 4)[LOD]); g('strands', material('hair_strand', strand_maps(), rough=.68, alpha=True))
     # 骨頭權重：每點最多四根
     for o in parts.values():
         names = {b.name for b in rig.data.bones}
@@ -291,7 +355,7 @@ HEAD_BONES = {'head', 'jaw', 'neck03', 'special01', 'special03', 'special04', *(
 
 VIEWS = {  # 相機、看向哪裡、焦距
     'body': ((1.5, 1.35, 4.2), (0, .9, 0), 60), 'back': ((-1.5, 1.35, -4.2), (0, .9, 0), 60), 'face': ((.28, 1.68, .95), (0, 1.62, .03), 75), 'side': ((1.0, 1.66, .15), (0, 1.62, .03), 75),
-    'hand': None, 'bend': ((1.3, 1.5, 1.5), (.35, 1.2, .1), 55),
+    'front': None, 'full': None, 'fullback': None, 'q': None, 'prof': None, 'bust': None, 'hand': None, 'bend': ((1.3, 1.5, 1.5), (.35, 1.2, .1), 55),
 }
 
 
@@ -312,13 +376,17 @@ def main():
     if not opt('--shots'): return
     import look
     folder = opt('--shots'); os.makedirs(folder, exist_ok=True); look.studio(strength=.42)
+    if WHO.get('makeup'): bpy.context.scene.view_settings.view_transform = 'Standard'
+    if WHO.get('makeup'):       # 柔和的正面光，看得清楚五官
+        l = bpy.data.lights.new('key', 'AREA'); l.size = 1.2; l.energy = 24; k_ = bpy.data.lights.new('fill', 'AREA'); k_.size = 2.4; k_.energy = 22; f_ = bpy.data.objects.new('fill', k_); f_.visible_glossy = False; bpy.context.scene.collection.objects.link(f_); f_.location = (-.3, -2.6, 1.15); f_.rotation_euler = (Vector((0, 0, 1.45)) - f_.location).to_track_quat('-Z', 'Y').to_euler(); o = bpy.data.objects.new('key', l); bpy.context.scene.collection.objects.link(o); o.location = (.7, -2.2, 2.3); o.rotation_euler = (Vector((0, 0, 1.5)) - o.location).to_track_quat('-Z', 'Y').to_euler()
     size, n = ((960, 960), 12) if '--draft' in ARGV else ((1600, 1600), 64)
     for v in opt('--views', 'body,face').split(','):
-        at = VIEWS[v]
+        at = VIEWS[v]; e = rig.data.bones['eye.L'].head_local.z - .022
+        at = {'front': ((0, e + .01, 1.25), (0, e, .03), 135), 'full': ((1.35, 1.25, 4.3), (0, .82, 0), 68), 'fullback': ((-1.6, 1.25, -4.2), (0, .82, 0), 68), 'q': ((.62, e + .03, 1.08), (0, e, .02), 135), 'prof': ((1.25, e, .10), (0, e, .02), 100), 'bust': ((.35, e - .02, 1.9), (0, e - .16, 0), 80)}.get(v, at)
         if v == 'hand':
             w = rig.matrix_world @ rig.pose.bones['finger3-1.L'].head; c = (w.x, w.z, -w.y); at = ((c[0] + .16, c[1] + .38, c[2] + .28), c, 75)
         if v == 'bend': pose(rig, {'lowerarm01.L': ((.5, 0, .85), -95), 'upperarm01.L': ((1, 0, 0), -55), 'wrist.L': ((1, 0, 0), 35)})
-        look.shoot(os.path.join(folder, v + '.png'), *at, size=size, samples=n, exposure=.2); say('渲染', v)
+        look.shoot(os.path.join(folder, v + '.png'), *at, size=size, samples=n, exposure=0 if WHO.get('makeup') else .2); say('渲染', v)
 
 
 main()

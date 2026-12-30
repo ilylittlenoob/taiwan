@@ -29,7 +29,7 @@
 - `node tools/crop-dsm.mjs`：由 `data/dsm/`（全島一個 tif 或各縣市分幅）算出國道兩側建築的實測高度 `data/highway-dsm.bin.gz`（已提交）。可以分批：這次沒涵蓋的格子保留原有內容。全線 419／419 格都是實測；重跑後要再跑 `build-scenery.py`
 - `python3 tools/fetch-scenery.py` 下載國道兩側的建築與土地使用，`python3 tools/build-scenery.py` 產生 `public/levels/highway/scenery/`（4 km 一格，約 9 分鐘；輪廓資料漏掉的房子依門牌補上，規則和城市共用 `tools/infill_core.py`；`ONLY=格子,格子` 加上輸出資料夾可以只試幾格。景觀沒有碰撞體，掃描可用 `--no-drive`；重建後開發伺服器要重開）。檢視時可用 `/?level=highway&month=6` 指定水田的月份
 
-- **駕駛角色**：`bash tools/fetch-human.sh` 下載 MPFB 與 MakeHuman 素材到 `data/human/`（不提交，約半分鐘）；`BPY_PYTHON=<python> node tools/build-human.mjs [ren] [--lod 0,1,2]` 產生 `public/models/human-<角色>-<0..2>.glb`（約 6、2.5、0.8 萬面，20 秒）。長相、身材、衣服寫在 `tools/blender/human.py` 的 `PEOPLE`；看外觀：`<python> tools/blender/human.py --lod 0 --shots <資料夾> --views face,side,body,hand,bend --draft`（不要同時跑兩份同一級的，貼圖暫存檔會互相蓋掉）
+- **駕駛角色**：`bash tools/fetch-human.sh` 下載 MPFB 與 MakeHuman 素材到 `data/human/`（不提交，約半分鐘）；`BPY_PYTHON=<python> node tools/build-human.mjs [ren|sora|sora-pilot] [--lod 0,1,2]` 產生 `public/models/human-<角色>-<0..2>.glb`（約 6、2.5、0.8 萬面，20 秒）。長相、身材、衣服寫在 `tools/blender/human.py` 的 `PEOPLE`；看外觀：`<python> tools/blender/human.py --lod 0 --shots <資料夾> --views face,side,body,hand,bend --draft`（同一個角色不要同時跑兩份同一級的，貼圖暫存檔會互相蓋掉；同時試兩種臉用 `--tag`，`--shape 名稱=值`、`--sculpt 名稱=值` 試調五官，`--bald` 不長頭髮比較快；視角另有 front、q、prof、bust、full、fullback）
 - 駕駛動作檢視：`/debug/driver.html?car=kaze86&view=cockpit|look|over|hands|rim|knob|feet|side|inner|front|outside&height=1.75`，按鈕可用 1、0.25、0.1 倍速播放每個換檔、打方向盤、手煞車；截圖用 `&act=2-3&at=0.18&clean=1`
 - `npm run scan-cars`：車輛模型穿模檢查（Node）：輪胎壓縮 3 cm（紅）／8 cm（黃）含前輪打滿、排氣管露出與噴火節點、內裝穿出車身、後照鏡貼合。改 `cars/` 的外型或 `buildCar.ts` 後要紅 0（`tests/carCheck.test.ts` 也會檢查）。AI 車款一起檢查（`src/traffic/modelCheck.ts`）：網格封口、面朝外（反了會看穿）、z-fighting、車尾牌照、車燈懸空
 - `BPY_PYTHON=<python> node tools/build-car.mjs <yoruha|akarai|gale|genbu> [--lod 0,1]`：用 Blender 重建原創車款，寫出 `public/models/<車>-<0..3>.glb`（四級約 44、16、7、3 萬面；每台約兩分鐘）。Blender 兩種來源都可以：`pip install bpy` 的 Python 3.13（`BPY_PYTHON`），或安裝好的 Blender（`BLENDER=<blender 執行檔>`）。看外觀：`<python> tools/blender/<車>.py --lod 1 --shots <資料夾> --views front34,rear34,cabin [--draft] [--open]`；存成 Blender 檔：`--blend <檔.blend>`
@@ -78,6 +78,7 @@
 | 四台原創賽博龐克車（夜刃、赤雷、風城、玄武）：Blender 腳本建模、四級精細度、剪刀門／一般車門、主動尾翼、會動的儀表螢幕與類比指針、全息地圖、底盤燈、可升降懸吊、混合動力 | 完成，待使用者看圖與試玩後修改 |
 | 其他十三台車改用 Blender 重做（外觀、內裝、指針儀表、四級精細度；掀燈、可動尾翼）；四台原創車減面後的破碎反光一起修好 | 完成，待試玩。AI 車流沒有重做 |
 | 駕駛角色第一階段：寫實真人（MPFB）、手握方向盤與換手、H 檔換檔、手煞車、踩踏板、看彎內、呼吸眨眼（Kaze 86） | 完成，待使用者看圖確認 |
+| 女性駕駛（韓系長相、長直髮）與兩套衣服：黑色背心配刷白寬褲、白色駕駛服；車庫可以換駕駛 | 完成，待使用者看圖確認 |
 | 駕駛角色第二～四階段：角色自訂頁、全部車輛、下車走動；後照鏡真實反射；AI 汽機車與行人重做（共用同一套人物） | 未開始，每階段等使用者確認 |
 | 新地圖「新竹 2087」：東門城前 200 公尺的一條街與圓環（迎曦門、騎樓店面、空橋、高架、空中交通、行人撐傘、招牌光源、濕路面倒影；深夜小雨、黃昏雨後、深夜暴雨、黎明濃霧） | 第一段完成，待使用者看圖確認後再擴大（紅 0）。未在真機量過 fps |
 | 「新竹 2087」擴大到 1 km × 1 km：城隍廟夜市、新竹車站、科技園區、頭前溪 | 未開始 |
@@ -215,6 +216,7 @@ tests/
 - **減面要連法線一起算**（`tools/build-car.mjs` 的 `simplify`，車身鈑件權重較高）：只看位置的話，鈑件縫邊會出現破碎的反光。車頂、後飾板這種異色鈑件用 `Shell.take` 從車殼切出來，不可另外貼一片，減面後會互相穿出。
 - **駕駛**：人物只跟著物理做動作，不可反過來拖慢操作。車上會動的節點：`shift_lever`、`handbrake_lever`、`pedal_clutch/brake/throttle`、`seat_driver`（`Cabin.node` 產生）；掛載點的數字由 `<python> tools/blender/street.py --car <id> --lod 2 --driver` 印出。車內鏡頭在角色的眼睛，只藏頭部的材質（`DriverVisual` 的 `HEAD`）。改動後 `scan-cars` 用 1.50、1.75、1.95 m 各播一遍全部動作，`tests/driver.test.ts` 檢查時間軸。
 - **角色模型**：先調體型（`shape`）再裝骨架，順序反了關節會跑到肉外面；每個頂點都要有權重（沒有的會拉成長刺）。髮片、睫毛不減面。衣服鞋子不可有真實品牌的圖案。
+- **女性角色**（sora）：臉、妝、長髮在 `tools/blender/beauty.py`（用臉上的公尺座標畫妝，頭部有自己的貼圖），衣服在 `outfit.py`（由身體網格長出來，`MAKE` 加一個函式就是一套新衣服）。長相是原創的成年人，不可照真實人物的照片做臉。可選的駕駛列在 `src/driver/people.ts`，新增後 `scan-cars` 會一起檢查。
 - **指針儀表的車**：`cabin.screen: 'analog'`，一定要有 `needle_rpm`、`needle_speed`；中間有小螢幕的才有 `pano_screen`。
 - **新增車輛**＝在 `vehicle/cars/` 新增一個檔案，不用改其他程式。換成外部模型填 `modelUrl`，換成錄音填 `sound.samples`。只用虛構名稱。
 - **轉向**：搖桿行程對應前輪側滑角（抓地力），不是固定的轉向角；手感在 `steer.rate`、`steer.reach` 與 `tire.peakFront` 調整。車身穩定輔助只阻尼「轉得比路線快」的部分。

@@ -47,8 +47,6 @@ export interface Controls {
   column: number;
 }
 
-/** 建模時的身高 */
-export const CROWN = 1.75;
 /** 踏板踩到底轉幾弧度 */
 export const PEDAL = { clutch: 0.27, brake: 0.13, throttle: 0.17 };
 /** 踏板軸心相對於踏板面（car.py 的 pedals） */
@@ -195,7 +193,7 @@ export class Driver {
     }
     this.controls.seat = hi;
     this.hip.set(car.hip[0], seatY, car.hip[2] + hi);
-    const trunk = CROWN * rig.scale - rig.restAt('upperleg01L').y;
+    const trunk = rig.tall * rig.scale - rig.restAt('upperleg01L').y;
     this.recline = (car.recline * Math.PI) / 180;
     while (this.hip.y + trunk * Math.cos(this.recline * 0.8) > car.roof - 0.015 && this.recline < (car.recline + 7) * 0.01745) this.recline += 0.01;
   }

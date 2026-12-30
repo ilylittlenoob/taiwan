@@ -1,4 +1,4 @@
-// 產生角色模型：BPY_PYTHON=<python> node tools/build-human.mjs [ren] [--lod 0,1,2]
+// 產生角色模型：BPY_PYTHON=<python> node tools/build-human.mjs [ren|sora|sora-pilot] [--lod 0,1,2]
 // 先跑 tools/fetch-human.sh。三級：0 近看與車內、1 一般、2 手機與路人。輸出 public/models/human-<角色>-<級>.glb
 import { Logger, NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS, EXTMeshoptCompression } from '@gltf-transform/extensions';

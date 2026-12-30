@@ -604,7 +604,7 @@ export class Game {
     saveSettings(this.settings);
     this.applyAudio();
     this.fps.hidden = !this.settings.showFps;
-    if (carById(this.settings.car) !== this.visual.car) void this.loadCar();
+    if (carById(this.settings.car) !== this.visual.car || (this.visual.driver && this.visual.who !== this.settings.driver)) void this.loadCar();
     else this.applyLook();
     this.applyCarOptions();
     const next = this.wanted();
@@ -722,7 +722,7 @@ export class Game {
     const job = ++this.carJob;
     const spec = carById(this.settings.car);
     const visual = await CarVisual.create(spec, this.quality.carLod);
-    await visual.seat(this.quality.carLod);
+    await visual.seat(this.quality.carLod, this.settings.driver);
     if (job !== this.carJob) return visual.dispose(); // 快速切換時只留最後一台
     if (this.quality.cheapMaterials) cheapen(visual.root);
     visual.rebind();

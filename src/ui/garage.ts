@@ -1,4 +1,5 @@
 import { CARS, carById, peakOutput, type CarSpec } from '../vehicle/cars';
+import { PEOPLE, personById } from '../driver/people';
 import type { MenuPage } from './Menu';
 import type { GameActions } from './pages';
 
@@ -53,6 +54,7 @@ export function garagePage(a: GameActions): MenuPage {
         confirm: () => a.menu.back(),
       },
       { label: '塗裝', hint: car.description, value: () => paint.label, change: (d) => { s.paints[car.id] = step(car.paints, paint, d).id; a.apply(); } },
+      ...(car.driver ? [{ label: '駕駛', hint: personById(s.driver).hint, value: () => personById(s.driver).label, change: (d: number) => { s.driver = step(PEOPLE, personById(s.driver), d).id; a.apply(); } }] : []),
       ...(car.shape.wing ? [{ label: '尾翼', hint: '所有車共用這個設定', value: () => (s.spoiler ? '開' : '關'), change: () => { s.spoiler = !s.spoiler; a.apply(); } }] : []),
       { label: '選用這台車', confirm: () => a.menu.back() },
     ],

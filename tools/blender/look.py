@@ -33,7 +33,7 @@ def shoot(path, at, to, lens=60, size=(1280, 720), samples=48, exposure=0):
     if c.name not in s.collection.objects: s.collection.objects.link(c)
     s.camera = c; c.data.lens = lens; c.data.clip_start = 0.01; c.location = G(at)
     c.rotation_euler = (Vector(G(to)) - Vector(G(at))).to_track_quat('-Z', 'Y').to_euler()
-    s.render.engine = 'CYCLES'; s.cycles.samples = samples; s.cycles.use_denoising = True; s.cycles.max_bounces = 8
+    s.render.engine = 'CYCLES'; s.cycles.samples = samples; s.cycles.use_denoising = True; s.cycles.max_bounces = 8; s.cycles.transparent_max_bounces = 64
     s.render.resolution_x, s.render.resolution_y = size
     s.view_settings.exposure = exposure
     s.render.filepath = path

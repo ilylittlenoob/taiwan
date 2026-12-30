@@ -28,6 +28,8 @@ const VIEWS: Record<string, View | null> = {
   side: { pos: [hx + 2.0, hy + 0.4, hz + 0.25], at: [hx, hy + 0.2, hz + 0.3], fov: 42 },
   inner: { pos: [hx - 1.9, hy + 0.4, hz + 0.25], at: [hx, hy + 0.2, hz + 0.3], fov: 42 },
   front: { pos: [hx - 0.15, hy + 0.85, hz + 1.9], at: [hx, hy + 0.4, hz], fov: 32 },
+  face: { pos: [hx - 0.12, hy + 0.66, hz + 0.72], at: [hx, hy + 0.60, hz - 0.12], fov: 27 },
+  bust: { pos: [hx + 0.25, hy + 0.62, hz + 1.0], at: [hx, hy + 0.45, hz - 0.1], fov: 36 },
   outside: { pos: [3.6, 1.5, 2.8], at: [0.1, 0.75, -0.1], fov: 30 },
 };
 const name = q.get('view') ?? 'cockpit';
@@ -64,7 +66,7 @@ model.traverse((o) => {
   if (!['cockpit', 'look', 'outside', 'front'].includes(name) && /^(body_shell|door|roof|headliner|glass|windshield|rear_glass|quarter|pillar|cabin_door|liner|mirror|fuel|.*window)/.test(o.name)) o.visible = false;
 });
 scene.add(model);
-const person = await DriverVisual.load(model.getObjectByName('glb_body')!, car.driver!, Number(q.get('human') ?? 0), null, Number(q.get('height') ?? 1.75));
+const person = await DriverVisual.load(model.getObjectByName('glb_body')!, car.driver!, Number(q.get('human') ?? 0), null, q.get('who') ?? 'sora', q.has('height') ? Number(q.get('height')) : undefined);
 const steering = model.getObjectByName('steering_wheel')!;
 const inside = name === 'cockpit' || name === 'look';
 person.headless = inside;

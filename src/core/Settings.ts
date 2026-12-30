@@ -4,6 +4,7 @@ import { restoreWheel } from '../input/WheelSource';
 import { GROUPS, type GroupVolumes } from '../audio/groups';
 import { OUTPUT_MODES, type OutputMode } from '../audio/spatial';
 import { CARS, DEFAULT_CAR } from '../vehicle/cars';
+import { PEOPLE } from '../driver/people';
 import { COUNTER_LEVELS, ESC_MODES, type CounterLevel, type EscMode } from '../vehicle/VehicleSim';
 import { CUSTOM, customOptions, type CustomGraphics, type CustomKey, type QualityId } from './quality';
 import { RESOLUTION_MODES, type ResolutionMode } from './resolution';
@@ -21,6 +22,8 @@ export interface GameSettings {
   car: string;
   /** 每台車各自的塗裝 */
   paints: Record<string, string>;
+  /** 駕駛是誰（driver/people.ts） */
+  driver: string;
   spoiler: boolean;
   flames: boolean;
   /** 0~100 */
@@ -50,6 +53,7 @@ export const defaultSettings = (): GameSettings => ({
   counter: 'low',
   car: DEFAULT_CAR,
   paints: {},
+  driver: PEOPLE[0].id,
   spoiler: true,
   flames: true,
   volume: 70,
@@ -70,6 +74,7 @@ const CHOICES: Partial<Record<keyof GameSettings, readonly string[]>> = {
   transmission: ['auto', 'manual'],
   clutch: ['auto', 'manual'],
   car: CARS.map((c) => c.id),
+  driver: PEOPLE.map((p) => p.id),
   esc: ESC_MODES,
   counter: COUNTER_LEVELS,
   output: OUTPUT_MODES,
