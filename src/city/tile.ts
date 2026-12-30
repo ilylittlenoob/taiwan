@@ -339,7 +339,8 @@ function streets(city: City, edges: Edge[], road: MeshBuilder, marks: MeshBuilde
         const low = city.nearest(x, z, null, 12, (o) => o !== e && !o.bridge && !o.tunnel);
         return !low || low.distance > low.half + 0.5;
       }) ? GUTTER : 0);
-      /** 旁邊並排著低一點的車道（剛分開的匝道、側車道）：低多少；沒有是 0 */
+      /** 旁邊並排著低一點的車道（剛分開的匝道、側車道）：低多少；沒有是 0。reach 是緩坡最寬能鋪多寬，不可以伸進那條車道中間 */
+      let reach = 9;
       const step = (t: number) => {
         const s = e.s[i] + (e.s[i + 1] - e.s[i]) * t;
         // 有護欄的地方過不去，不用補
@@ -348,6 +349,7 @@ function streets(city: City, edges: Edge[], road: MeshBuilder, marks: MeshBuilde
         const beside = city.nearest(q[0] + ox * 0.5, q[2] + oz * 0.5, q[1], 12, (o) => o !== e, 1.5);
         if (!beside || beside.distance > beside.half + 0.4) return 0;
         const drop = q[1] - surface(city, beside, q[0] + ox * 0.5, q[2] + oz * 0.5);
+        reach = Math.min(reach, beside.distance + 0.5 - beside.half * 0.82);
         return drop > 0.05 && drop < 0.9 ? drop : 0;
       };
       let low0 = step(0);
@@ -367,7 +369,7 @@ function streets(city: City, edges: Edge[], road: MeshBuilder, marks: MeshBuilde
         // 兩片路面之間補一段緩坡：不補的話是一道直的台階，車輪滑出去就回不來，車底會卡在邊緣
         // 頭尾漸變到零，斜坡才不會突然冒出來擋在車道上。底下照常有路緣側面
         if (low0 || low1) {
-          const foot = (t: number, low: number) => (low ? out(t, -low - 0.05, 0.3 + low * 2.4) : out(t, 0, 0.01));
+          const foot = (t: number, low: number) => (low ? out(t, -low - 0.05, Math.max(0.1 + low, Math.min(0.3 + low * 2.4, reach))) : out(t, 0, 0.01));
           face(p(t0, 0), p(t1, 0), foot(t1, low1), foot(t0, low0), col);
         }
         low0 = low1;

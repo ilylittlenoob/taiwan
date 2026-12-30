@@ -190,7 +190,7 @@ tests/
 - **新增或修改車輛（玩家的車與 AI 車）之後，必須執行 npm run scan-cars，紅色必須為 0。**
 - **隱私**：家的住址與座標只能放在 `config/home.local.json`（已在 .gitignore），不可提交，也不可出現在畫面、存檔、報告、測試或註解；畫面只顯示「家」。
 - **城市路網**：不要手改 `roads.json`；高低不對就改 `settle.ts` 再重跑 `bake-city.mjs`（六個城市都要重跑、重掃），只有一處解不開就加進 `cities.json` 的 `shift`、`drop`、`lift`、`merge`。改 `tile.ts` 後六個城市都要重掃。
-- **城市的坡度**：`settle.ts` 的 `FAST`、`curves` 依各等級常見車速限制路面往下彎的曲率（0.35 g），開快車才不會起飛。快速道路依 220 km/h 設計，台68 開 250 也貼著路面（`tests/bridges.test.ts`）；匝道太密的臺北用 `cities.json` 的 `expressway` 降到 150。磨圓後高架疊得近的地方可能差幾十公分，用 `cities.json` 的 `lift` 逐點調。
+- **城市的坡度**：`settle.ts` 的 `FAST`、`curves` 依各等級常見車速限制路面往下彎的曲率（0.35 g），開快車才不會起飛。快速道路依 220 km/h 設計，台68 開 250 也貼著路面（`tests/bridges.test.ts`）；`cities.json` 有填 `expressway` 的城市才啟用（連同下面並排匝道的規則）；臺北匝道太密、已依舊規則逐點調好，沒有填。磨圓後高架疊得近的地方可能差幾十公分，用 `cities.json` 的 `lift` 逐點調。
 - **並排的高低路面**：由同高處分出去、一直並排的匝道不是上下層（`solve` 的 `beside`），當成上下層的話主線會被抬高幾公尺，匯入處留下台階，車子會卡住。剩下 5～90 公分的落差由 `tile.ts` 的 `step` 補緩坡（有護欄的地方不補），不可留直的台階。
 - **城市的路寬**：`build-city.py` 的 `HALF` 是各等級下限、`WIDE` 是上限，依兩旁房子的距離決定（同一條街一致），房子跟著新的路寬切；改這兩個表要從 `build-city.py` 重跑。`settle.ts` 先用較窄的 `LEAN`、`squeeze` 解高低關係（用寬的路解會多出幾十處錯層），定案後 `widths` 才放寬到不碰高度不同的別條路為止，沿線漸變（`Edge.w` 各頂點半寬，`half` 是最寬處）。量「離路邊多遠」一律用當地的寬度：`city.at().half`、`city.nearest().half`，不要用 `edge.half`。
 - **城市的護欄**：`tile.ts` 的 `railRuns` 決定哪些里程有護欄。橋與引道、同一條路的前後段用 `through(city, node)` 配對，兩段在節點的寬度與邊緣方向（`offsets`）相同，護欄才接得起來；過了橋頭沿引道延伸，斷開的一端逐漸降低。鐵路的高度在 `rails.ts`（從橋下穿過或抬到橋上）。

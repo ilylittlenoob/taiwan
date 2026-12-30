@@ -272,11 +272,12 @@ function solve(city: City, rounds: number, banked: boolean, log: (s: string) => 
       let sign = 0;
       if (!ends && !flat && (Math.abs(mid) > 1.6 || low(e) !== low(o))) sign = low(e) ? -1 : low(o) ? 1 : Math.sign(mid);
       // 很短的匝道和它接上的那條路：高度各自漸變到會合，硬分成上下層會在匯入處留下台階
-      if (sign && e.length < 60 && e !== o && [e.a, e.b].some((k) => k === o.a || k === o.b)) return;
+      const swift = !!citySetup(city.info.id).expressway;
+      if (swift && sign && e.length < 60 && e !== o && [e.a, e.b].some((k) => k === o.a || k === o.b)) return;
       // 夾在主線中間或旁邊、由同樣的高度往下（往上）分開的匝道：一直並排，不是誰在誰上面。
       // 硬分開的話主線會被抬高、匝道會被壓低，匯入處留下台階；重疊的寬度由 widths 收窄
       const beside = Math.min(Math.abs(dy[0]), Math.abs(dy[dy.length - 1])) < 1.6 && run.every((q) => Math.abs(q.dot) > 0.95 && q.side * run[0].side > 0 && Math.abs(q.side) > 3.6);
-      if (sign && beside && !low(e) && !low(o) && e !== o) return;
+      if (swift && sign && beside && !low(e) && !low(o) && e !== o) return;
       // 路口本身的坡面由 joinCrossings 處理，這裡只管並行的岔路
       for (const q of run) {
         if (ends && Math.abs(q.dot) < 0.35) continue;
@@ -418,9 +419,10 @@ function solve(city: City, rounds: number, banked: boolean, log: (s: string) => 
 /**
  * 各等級常見的「開很快」（km/h）與豎曲線的曲率上限：這個車速下，路面往下彎的加速度不超過 0.35 g，
  * 再快 1.6 倍輪胎才會離地。
- * 快速道路依 220 設計，開到 250 也貼著路面；匝道太密、抬不平的城市用 cities.json 的 `expressway` 調低。
+ * cities.json 有填 `expressway` 的城市，快速道路依那個車速設計：220 的話開到 250 也貼著路面，並排的匝道也不會被當成上下層。
+ * 沒填的城市（臺北）匝道密、已經依原本的規則逐點調好，不要直接套用。
  */
-const FAST = [130, 220, 100, 90, 75, 55, 40, 80];
+const FAST = [130, 120, 100, 90, 75, 55, 40, 80];
 const curves = (city: City) => FAST.map((v, i) => (0.35 * 9.81) / (((i === 1 && citySetup(city.info.id).expressway) || v) / 3.6) ** 2);
 
 /** 節點上直直接下去的路段：主要的一對，十字路口再加上橫街的那一對 */
