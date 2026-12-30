@@ -47,6 +47,13 @@ export default {
     { id: 'white', label: '冰川白', upper: 0xf2f2ee, lower: 0xf2f2ee },
     { id: 'silver', label: '月光銀', upper: 0xa8adb2, lower: 0xa8adb2, metalness: 0.75 },
   ],
+  modelUrl: 'models/stuttgart-gt3-{lod}.glb',
+  eye: [0.36, 1.014, -0.47],
+  lamp: [0.61, 0.64, 2.1],
+  cabin: {
+    screen: 'analog', doors: 'swing',
+    glow: { color: [0.13, 0.11, 0.08], at: [[-0.35, 0.81, 0.23], [0, 0.81, 0.23], [0.36, 0.81, 0.23]], room: [0.9, -2, 0.82] },
+  },
   shape: {
     front: 2.24, rear: -2.33, corner: 0.4, halfWidth: 0.926, taperFront: 0.08, taperRear: 0.05, flare: [0.02, 0.05], arch: 0.437, bow: [0.24, 0.12], smooth: true,
     belt: [[-2.33, 0.88], [-2.1, 0.96], [-1.4, 0.97], [-0.4, 0.9], [0.6, 0.83], [1.4, 0.76], [1.95, 0.68], [2.24, 0.58]],

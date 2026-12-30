@@ -46,6 +46,13 @@ export default {
     { id: 'blue', label: '電光藍', upper: 0x0f3f9e, lower: 0x0f3f9e, metalness: 0.35 },
     { id: 'grey', label: '灰鐵', upper: 0x4d5257, lower: 0x4d5257, metalness: 0.6 },
   ],
+  modelUrl: 'models/rai-evo9-{lod}.glb',
+  eye: [0.36, 1.134, -0.35],
+  lamp: [0.651, 0.673, 2.09],
+  cabin: {
+    screen: 'analog', doors: 'swing',
+    glow: { color: [0.13, 0.11, 0.08], at: [[-0.35, 0.93, 0.35], [0, 0.93, 0.35], [0.36, 0.93, 0.35]], room: [0.9, -1.5, 0.94] },
+  },
   shape: {
     front: 2.23, rear: -2.23, corner: 0.27, halfWidth: 0.87, taperFront: 0.055, taperRear: 0.045, flare: [0.024, 0.028], arch: 0.407, bow: [0.13, 0.07], smooth: true,
     belt: [[-2.23, 0.97], [-2.0, 1.01], [-1.3, 1.02], [-0.4, 0.97], [0.72, 0.95], [1.4, 0.89], [1.95, 0.84], [2.23, 0.77]],

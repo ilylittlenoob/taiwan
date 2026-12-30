@@ -42,6 +42,13 @@ export default {
     { id: 'green', label: '賽車綠', upper: 0x0f3524, lower: 0x0f3524, metalness: 0.2 },
     { id: 'white', label: '純白', upper: 0xeeeeea, lower: 0xeeeeea },
   ],
+  modelUrl: 'models/kaze-roadster-{lod}.glb',
+  eye: [0.335, 1.034, -0.42],
+  lamp: [0.47, 0.799, 1.99],
+  cabin: {
+    screen: 'analog', doors: 'swing',
+    glow: { color: [0.13, 0.11, 0.08], at: [[-0.35, 0.83, 0.28], [0, 0.83, 0.28], [0.335, 0.83, 0.28]], room: [0.9, -0.9, 0.82] },
+  },
   shape: {
     front: 1.97, rear: -1.97, corner: 0.36, halfWidth: 0.825, taperFront: 0.07, taperRear: 0.06, flare: [0.012, 0.014], arch: 0.372, bow: [0.17, 0.12], smooth: true,
     belt: [[-1.97, 0.74], [-1.8, 0.83], [-1.3, 0.86], [-0.6, 0.845], [0.1, 0.835], [0.6, 0.85], [1.2, 0.79], [1.7, 0.69], [1.88, 0.62], [1.97, 0.54]],

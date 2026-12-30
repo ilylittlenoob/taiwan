@@ -43,6 +43,13 @@ export default {
     { id: 'white', label: '珍珠白', upper: 0xf0f0ec, lower: 0xf0f0ec },
     { id: 'blue', label: '海藍', upper: 0x123f94, lower: 0x123f94, metalness: 0.3 },
   ],
+  modelUrl: 'models/hayate-sport-{lod}.glb',
+  eye: [0.36, 1.164, -0.29],
+  lamp: [0.629, 0.71, 1.79],
+  cabin: {
+    screen: 'analog', doors: 'swing',
+    glow: { color: [0.13, 0.11, 0.08], at: [[-0.35, 0.96, 0.41], [0, 0.96, 0.41], [0.36, 0.96, 0.41]], room: [0.9, -1.77, 1] },
+  },
   shape: {
     front: 1.93, rear: -1.93, corner: 0.25, halfWidth: 0.855, taperFront: 0.06, taperRear: 0.045, flare: [0.014, 0.02], arch: 0.4, bow: [0.16, 0.08], smooth: true,
     belt: [[-1.93, 0.98], [-1.5, 1.0], [-0.6, 0.97], [0.3, 0.95], [0.78, 0.98], [1.3, 0.92], [1.7, 0.88], [1.93, 0.81]],

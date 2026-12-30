@@ -49,6 +49,13 @@ export default {
     { id: 'red', label: '赤紅', upper: 0x9e1219, lower: 0x9e1219 },
     { id: 'black', label: '黑', upper: 0x141518, lower: 0x141518, metalness: 0.4 },
   ],
+  modelUrl: 'models/kaiju-r32-{lod}.glb',
+  eye: [0.355, 1.084, -0.42],
+  lamp: [0.6, 0.639, 2.16],
+  cabin: {
+    screen: 'analog', doors: 'swing',
+    glow: { color: [0.13, 0.11, 0.08], at: [[-0.35, 0.88, 0.28], [0, 0.88, 0.28], [0.355, 0.88, 0.28]], room: [0.9, -1.75, 0.87] },
+  },
   shape: {
     front: 2.3, rear: -2.25, corner: 0.3, halfWidth: 0.878, taperFront: 0.06, taperRear: 0.045, flare: [0.018, 0.024], arch: 0.385, bow: [0.14, 0.07], smooth: true,
     belt: [[-2.25, 0.92], [-2.0, 0.97], [-1.3, 0.98], [-0.4, 0.94], [0.65, 0.9], [1.35, 0.85], [1.95, 0.78], [2.3, 0.7]],

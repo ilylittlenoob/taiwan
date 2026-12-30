@@ -100,8 +100,8 @@ export interface CarSpec {
 
 /** Blender 車款的座艙（glbCar.ts、ui/headunit/carScreens.ts） */
 export interface GlbCabin {
-  /** 儀表螢幕的版面：弧形全景、類比儀表中間的小方塊、映像管、軍規多螢幕 */
-  screen: 'jet' | 'street' | 'crt' | 'mil';
+  /** 儀表螢幕的版面：弧形全景、類比儀表中間的小方塊、映像管、軍規多螢幕；analog 是一般車的指針儀表（有些車中間有小螢幕） */
+  screen: 'jet' | 'street' | 'crt' | 'mil' | 'analog';
   /** 車門：剪刀門往上掀，或一般往外開 */
   doors: 'scissor' | 'swing';
   /** 儀表與氣氛燈照亮車內：線性顏色、三個發光點（y 是離地高度）、車室範圍 [半寬, 後, 前] */

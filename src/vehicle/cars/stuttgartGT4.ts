@@ -45,6 +45,13 @@ export default {
     { id: 'grey', label: '粉筆灰', upper: 0xb7b8b2, lower: 0xb7b8b2 },
     { id: 'black', label: '黑', upper: 0x131416, lower: 0x131416, metalness: 0.4 },
   ],
+  modelUrl: 'models/stuttgart-gt4-{lod}.glb',
+  eye: [0.355, 1.024, -0.47],
+  lamp: [0.608, 0.64, 2.04],
+  cabin: {
+    screen: 'analog', doors: 'swing',
+    glow: { color: [0.13, 0.11, 0.08], at: [[-0.35, 0.82, 0.23], [0, 0.82, 0.23], [0.355, 0.82, 0.23]], room: [0.9, -1.32, 0.82] },
+  },
   shape: {
     front: 2.18, rear: -2.28, corner: 0.38, halfWidth: 0.9, taperFront: 0.08, taperRear: 0.05, flare: [0.02, 0.035], arch: 0.432, bow: [0.22, 0.1], smooth: true,
     belt: [[-2.28, 0.94], [-2.05, 1.0], [-1.3, 1.0], [-0.4, 0.92], [0.6, 0.84], [1.4, 0.76], [1.9, 0.66], [2.18, 0.56]],

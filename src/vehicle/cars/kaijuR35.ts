@@ -50,6 +50,13 @@ export default {
     { id: 'black', label: '深夜黑', upper: 0x16171a, lower: 0x16171a, metalness: 0.5 },
     { id: 'white', label: '珍珠白', upper: 0xeeeeea, lower: 0xeeeeea, metalness: 0.2 },
   ],
+  modelUrl: 'models/kaiju-r35-{lod}.glb',
+  eye: [0.36, 1.114, -0.32],
+  lamp: [0.707, 0.664, 2.24],
+  cabin: {
+    screen: 'analog', doors: 'swing',
+    glow: { color: [0.13, 0.11, 0.08], at: [[-0.35, 0.91, 0.38], [0, 0.91, 0.38], [0.36, 0.91, 0.38]], room: [0.9, -1.98, 0.97] },
+  },
   shape: {
     front: 2.38, rear: -2.33, corner: 0.36, halfWidth: 0.948, taperFront: 0.06, taperRear: 0.04, flare: [0.022, 0.03], arch: 0.442, bow: [0.18, 0.08], smooth: true,
     belt: [[-2.33, 0.98], [-2.1, 1.02], [-1.4, 1.02], [-0.5, 0.97], [0.75, 0.93], [1.45, 0.87], [2.0, 0.81], [2.25, 0.76], [2.38, 0.71]],

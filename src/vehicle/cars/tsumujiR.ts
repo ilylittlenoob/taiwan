@@ -44,6 +44,13 @@ export default {
     { id: 'blue', label: '群青', upper: 0x10286e, lower: 0x10286e, metalness: 0.4 },
     { id: 'silver', label: '鈦銀', upper: 0x9a9fa4, lower: 0x9a9fa4, metalness: 0.75 },
   ],
+  modelUrl: 'models/tsumuji-r-{lod}.glb',
+  eye: [0.35, 1.004, -0.52],
+  lamp: [0.5, 0.794, 2.16],
+  cabin: {
+    screen: 'analog', doors: 'swing',
+    glow: { color: [0.13, 0.11, 0.08], at: [[-0.35, 0.8, 0.18], [0, 0.8, 0.18], [0.35, 0.8, 0.18]], room: [0.9, -1.68, 0.77] },
+  },
   shape: {
     front: 2.14, rear: -2.14, corner: 0.46, halfWidth: 0.872, taperFront: 0.09, taperRear: 0.08, flare: [0.022, 0.03], arch: 0.397, bow: [0.26, 0.17], smooth: true,
     belt: [[-2.14, 0.8], [-1.95, 0.88], [-1.4, 0.92], [-0.6, 0.85], [0.55, 0.82], [1.2, 0.8], [1.7, 0.69], [2.0, 0.56], [2.14, 0.47]],

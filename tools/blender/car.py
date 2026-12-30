@@ -383,7 +383,7 @@ class Shell(Body):
     def __init__(self, m, spec, wall=.016):
         super().__init__(m, cage_skin(spec), wall)
         self.spec = spec; S = self.skin
-        A, R, TX = spec['axle'], spec['r'], spec['tx']; x0 = TX - .335; W = R + .038
+        A, R, TX = spec['axle'], spec['r'], spec['tx']; x0 = TX - .335; W = R + spec.get('gap', .038)
         def well(z, s, r, seg):
             c = lathe('well', [(0, x0), (r - .188, x0), (r - .058, x0 + .10), (r - .018, x0 + .18), (r, x0 + .22), (r, 1.4), (0, 1.4)], seg); c.location = G((0, R, z)); apply_transform(c)
             return c if s > 0 else _mx(c)
@@ -481,7 +481,7 @@ def assemble(m, b, loose, doors, hinge):
         node = empty(f'door_{k}_hinge', (s * hinge[0], hinge[1], hinge[2])); groups = {}
         for o in doors[k]:
             groups.setdefault(('mirror_' if o.name.startswith('mirror') else 'door_in_') + o.data.materials[0].name, []).append(o)
-        for o in [b.parts[f'door_{k}'], b.parts[f'door_glass_{k}'], *(join(f'{n}_{k}', g) for n, g in groups.items())]:
+        for o in [b.parts[f'door_{k}'], *([b.parts[f'door_glass_{k}']] if f'door_glass_{k}' in b.parts else []), *(join(f'{n}_{k}', g) for n, g in groups.items())]:
             apply_transform(o); o.data.transform(Matrix.Translation(-node.location)); o.parent = node
     for o in bpy.context.scene.objects:
         if o.type != 'MESH': continue
@@ -570,7 +570,7 @@ class Cabin:
 
     def well(self, z, y):
         """輪拱佔掉的空間：這個高度、里程的內裝最多能到多寬"""
-        q = self.b.spec; W = q['r'] + .038 + .03
+        q = self.b.spec; W = q['r'] + q.get('gap', .038) + .03
         return q['tx'] - .335 - .025 if math.hypot(abs(z) - q['axle'], y - q['r']) < W else 9
 
     def done(self):
@@ -830,7 +830,7 @@ def run(build, views, name):
         path = os.path.abspath(opt('--out')); bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', export_apply=True, export_yup=True, export_image_format='WEBP', export_image_quality=88, export_cameras=False, export_lights=False, export_attributes=False); say('匯出', path)
     if not opt('--shots'): return
     folder = opt('--shots'); os.makedirs(folder, exist_ok=True); look.studio('--dark' in ARGV)
-    draft = '--draft' in ARGV; size, n = ((960, 540), 20) if draft else ((1920, 1080), int(opt('--samples', 64)))
+    draft = '--draft' in ARGV; size, n = ((800, 450), 8) if draft else ((1920, 1080), int(opt('--samples', 64)))
     if '--open' in ARGV: views['open']()
     glass = bpy.data.materials['glass'].node_tree.nodes['Principled BSDF'].inputs['Alpha']
     bpy.data.materials['glass'].node_tree.nodes['Principled BSDF'].inputs['Specular IOR Level'].default_value = .12   # 棚燈的倒影會像破面，渲染時壓低

@@ -3,9 +3,10 @@
 // Blender 兩種來源都可以：pip install bpy 的 Python（--python，或環境變數 BPY_PYTHON），或安裝好的 Blender（--blender，或 BLENDER）
 import { Logger, NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS, EXTMeshoptCompression } from '@gltf-transform/extensions';
-import { dedup, prune, quantize, reorder, simplify, weld } from '@gltf-transform/functions';
+import { compactPrimitive, dedup, prune, quantize, reorder, weld } from '@gltf-transform/functions';
 import { MeshoptDecoder, MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -19,15 +20,20 @@ if (!car || car.startsWith('-')) throw new Error('要指定車款，例如 node 
 const blender = opt('--blender', process.env.BLENDER);
 const python = opt('--python', process.env.BPY_PYTHON ?? 'python3');
 const lods = opt('--lod', '0,1,2,3').split(',').map(Number);
-const script = path.join(root, 'tools/blender', `${car}.py`);
+// 四台原創車各有自己的腳本；一般車款共用 street.py，造型在 street_cars.py
+const own = path.join(root, 'tools/blender', `${car}.py`);
+const shared = !existsSync(own);
+const script = shared ? path.join(root, 'tools/blender/street.py') : own;
 const temp = path.join(root, 'data/models');
 await mkdir(temp, { recursive: true });
 await mkdir(path.join(root, 'public/models'), { recursive: true });
 
+if (shared) execFileSync('node', [path.join(root, 'tools/car-specs.mjs'), path.join(temp, 'cars.json')], { stdio: 'inherit' });
+
 const run = (lod) =>
   new Promise((ok, fail) => {
     const raw = path.join(temp, `${car}-${lod}.glb`);
-    const own = ['--lod', String(lod), '--out', raw];
+    const own = [...(shared ? ['--car', car] : []), '--lod', String(lod), '--out', raw];
     const p = blender ? spawn(blender, ['-b', '-P', script, '--', ...own]) : spawn(python, [script, ...own]);
     let log = '';
     for (const s of [p.stdout, p.stderr]) s.on('data', (d) => (log += d));
@@ -55,6 +61,27 @@ const strip = (doc) => {
     }
 };
 
+/**
+ * 減面：誤差連法線一起算。只看位置的話，平坦鈑件上的點會被大量合併，
+ * 剩下的長三角形拿到切口的法線，縫邊就會出現破碎的反光。
+ */
+const NORMAL_WEIGHT = 0.05;
+/** 車身鈑件是大片的光滑曲面，反光最明顯，保留得更細 */
+const PANEL = /^(paint_|carbon|gloss_black|glass)/;
+const PANEL_WEIGHT = 0.6;
+const simplify = (error) => (doc) => {
+  for (const mesh of doc.getRoot().listMeshes())
+    for (const p of mesh.listPrimitives()) {
+      const [pos, normal, index] = [p.getAttribute('POSITION'), p.getAttribute('NORMAL'), p.getIndices()];
+      if (!pos || !normal || !index) continue;
+      const w = PANEL.test(p.getMaterial()?.getName() ?? '') ? PANEL_WEIGHT : NORMAL_WEIGHT;
+      const [out] = MeshoptSimplifier.simplifyWithAttributes(new Uint32Array(index.getArray()), pos.getArray(), 3, normal.getArray(), 3, [w, w, w], null, 0, error);
+      if (!out.length) continue;
+      p.setIndices(doc.createAccessor().setType('SCALAR').setArray(out).setBuffer(index.getBuffer()));
+      compactPrimitive(p);
+    }
+};
+
 async function pack(lod) {
   const raw = await run(lod);
   const read = async () => (await io.read(raw)).setLogger(new Logger(Logger.Verbosity.ERROR));
@@ -68,7 +95,7 @@ async function pack(lod) {
     for (let i = 0; i < 9; i++) {
       const mid = i ? (lo + hi) / 2 : 0.002;
       const d = await read();
-      await d.transform(strip, dedup({ keepUniqueNames: true }), weld(), simplify({ simplifier: MeshoptSimplifier, ratio: 0, error: mid }));
+      await d.transform(strip, dedup({ keepUniqueNames: true }), weld(), simplify(mid));
       if (count(d) > TARGET[lod]) lo = mid;
       else {
         hi = mid;
@@ -86,4 +113,4 @@ async function pack(lod) {
   console.log(`${path.relative(root, out)}：${Math.round(before / 1000)}k → ${Math.round(count(doc) / 1000)}k 面，${Math.round((await stat(out)).size / 1024)} KB`);
 }
 await Promise.all(lods.map(pack));
-if (!args.includes('--keep')) await rm(temp, { recursive: true, force: true });
+if (!args.includes('--keep')) for (const lod of lods) await rm(path.join(temp, `${car}-${lod}.glb`), { force: true });

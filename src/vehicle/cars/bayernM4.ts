@@ -52,6 +52,13 @@ export default {
     { id: 'grey', label: '霧灰', upper: 0x8a8f92, lower: 0x8a8f92, metalness: 0.2 },
     { id: 'black', label: '寶石黑', upper: 0x121316, lower: 0x121316, metalness: 0.6 },
   ],
+  modelUrl: 'models/bayern-m4-{lod}.glb',
+  eye: [0.36, 1.134, -0.32],
+  lamp: [0.639, 0.728, 2.31],
+  cabin: {
+    screen: 'analog', doors: 'swing',
+    glow: { color: [0.13, 0.11, 0.08], at: [[-0.35, 0.93, 0.38], [0, 0.93, 0.38], [0.36, 0.93, 0.38]], room: [0.9, -1.9, 0.97] },
+  },
   shape: {
     front: 2.45, rear: -2.35, corner: 0.34, halfWidth: 0.94, taperFront: 0.06, taperRear: 0.04, flare: [0.024, 0.03], arch: 0.437, bow: [0.16, 0.08], smooth: true,
     belt: [[-2.35, 1.0], [-2.1, 1.03], [-1.4, 1.03], [-0.5, 0.98], [0.75, 0.95], [1.5, 0.9], [2.05, 0.83], [2.45, 0.72]],

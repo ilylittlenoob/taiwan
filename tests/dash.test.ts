@@ -1,0 +1,41 @@
+import { readFile } from 'node:fs/promises';
+import * as THREE from 'three';
+import { describe, expect, it } from 'vitest';
+import { CARS } from '../src/vehicle/cars';
+import { eyePosition } from '../src/vehicle/buildCar';
+import { modelPath, parseGlbCar } from '../src/vehicle/glbCar';
+
+/** Blender 車款：車內視角在 16:9 看得到整個車機螢幕，而且左緣不和方向盤重疊（網址影片是 HTML，會畫在方向盤前面） */
+describe('車內視角的車機螢幕', () => {
+  for (const car of CARS.filter((c) => c.modelUrl)) {
+    it(car.name, async () => {
+      const raw = await readFile(`public/${modelPath(car, 3)}`);
+      const model = await parseGlbCar(car, raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer);
+      model.updateMatrixWorld(true);
+      const cam = new THREE.PerspectiveCamera(72, 16 / 9, 0.05, 100);
+      cam.position.copy(eyePosition(car));
+      cam.lookAt(cam.position.clone().add(new THREE.Vector3(0, -0.075, 1)));
+      cam.updateMatrixWorld(true);
+      const screen = model.getObjectByName('unit_screen')!;
+      const quad = [[-1, 1], [1, 1], [1, -1], [-1, -1]].map(([x, y]) => {
+        const p = screen.localToWorld(new THREE.Vector3(x * 0.125, y * 0.07325, 0)).project(cam);
+        expect(Math.abs(p.x), '螢幕左右出了畫面').toBeLessThan(0.98);
+        expect(Math.abs(p.y), '螢幕上下出了畫面').toBeLessThan(0.98);
+        return p;
+      });
+      // 方向盤上落在螢幕高度範圍裡的點，都要在螢幕左緣的左邊
+      const [a, d] = [quad[0], quad[3]];
+      const v = new THREE.Vector3();
+      let over = -Infinity;
+      model.getObjectByName('steering_wheel')!.traverse((o) => {
+        const pos = (o as THREE.Mesh).geometry?.getAttribute('position');
+        if (!pos) return;
+        for (let i = 0; i < pos.count; i++) {
+          o.localToWorld(v.fromBufferAttribute(pos, i)).project(cam);
+          if (v.y <= a.y && v.y >= d.y) over = Math.max(over, v.x - (d.x + ((a.x - d.x) * (v.y - d.y)) / (a.y - d.y)));
+        }
+      });
+      expect(over, '方向盤和螢幕重疊').toBeLessThan(0);
+    });
+  }
+});

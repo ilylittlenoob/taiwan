@@ -51,7 +51,7 @@ export function stubCanvas(): void {
 }
 
 /** 外殼：輪胎與內裝不可穿過的面 */
-const SHELL = /^(body_shell|door_[LR]|(windshield|rear_glass|(door|quarter)_glass_[LR]|rear_window_[LR])|rear_door_[LR]|fuel_door|body_upper|body_lower|front_bumper|rear_bumper|side_skirt|arch_lip|hood|rear_deck|cowl_panel|shoulder|roof|door_window|pillar|b_pillar|c_pillar|windshield|hatch_glass|soft_top|headliner)$/;
+const SHELL = /^(body_shell|door_[LR]|(windshield|rear_glass|(door|quarter)_glass_[LR]|rear_window_[LR])|rear_door_[LR]|roof_skin|t_top_[LR]|rear_lower|fuel_door|body_upper|body_lower|front_bumper|rear_bumper|side_skirt|arch_lip|hood|rear_deck|cowl_panel|shoulder|roof|door_window|pillar|b_pillar|c_pillar|windshield|hatch_glass|soft_top|headliner)$/;
 /** 內裝：不可穿出外殼 */
 const INTERIOR = /^(cabin_|seat_|headrest|dashboard|binnacle|console|steering_|roll_cage|tunnel|armrest|door_trim|rear_seat|shift|handbrake)/;
 
@@ -172,7 +172,8 @@ export function checkCar(car: CarSpec, model: THREE.Object3D = generated(car)): 
     // 尾管口（噴火節點前 1 cm）要在附近車殼的最後面之後
     const mouth = p.z + 0.01;
     let back = Infinity;
-    for (const { v } of shell) if (Math.abs(v.x - p.x) < 0.05 && Math.abs(v.y - p.y) < 0.05) back = Math.min(back, v.z);
+    // 只看尾管附近 25 cm：管子在保險桿下方時，那裡沒有車殼
+    for (const { v } of shell) if (v.z < p.z + 0.25 && Math.abs(v.x - p.x) < 0.05 && Math.abs(v.y - p.y) < 0.05) back = Math.min(back, v.z);
     if (back < Infinity && mouth > back + 0.005) add('red', 'exhaust', tipName, `尾管口藏在保險桿裡 ${((mouth - back) * 100).toFixed(1)} cm`);
     else if (back < Infinity && mouth < back - 0.12) add('yellow', 'exhaust', tipName, `尾管伸出太長 ${((back - mouth) * 100).toFixed(0)} cm`);
   }
@@ -183,7 +184,8 @@ export function checkCar(car: CarSpec, model: THREE.Object3D = generated(car)): 
   const key = (a: number, b: number) => `${Math.round(a / cell)},${Math.round(b / cell)}`;
   const side = new Map<string, number>();
   const top = new Map<string, number>();
-  for (const v of surfacePoints(model, SHELL, cell * 0.8)) {
+  // 鈑件上的散熱口底下有內襯（ext_liner）蓋著，也算外殼
+  for (const v of [...surfacePoints(model, SHELL, cell * 0.8), ...surfacePoints(model, /^ext_liner$/, cell * 0.8)]) {
     const k1 = key(v.z, v.y);
     side.set(k1, Math.max(side.get(k1) ?? 0, Math.abs(v.x)));
     const k2 = key(v.z, Math.abs(v.x));
@@ -236,8 +238,8 @@ export async function checkFull(car: CarSpec, read: (file: string) => Promise<Ui
 function checkGlb(car: CarSpec, model: THREE.Object3D, lod: number): CarIssue[] {
   const issues: CarIssue[] = [];
   const add = (part: string, detail: string, level: CarIssue['level'] = 'red') => issues.push({ car: car.id, level, kind: 'model', part, detail: `第 ${lod} 級：${detail}` });
-  const extra = { jet: ['wing', 'yoke_screen'], street: ['needle_rpm', 'needle_speed', 'needle_boost', 'needle_oil', 'needle_volt', 'ground_glow'], crt: [], mil: ['holo_screen'] }[car.cabin!.screen];
-  for (const n of ['steering_wheel', 'door_L_hinge', 'door_R_hinge', 'wiper_0', 'wiper_1', 'unit_screen', 'pano_screen', 'windshield', ...extra]) if (!model.getObjectByName(n)) add(n, '缺少節點');
+  const extra = { jet: ['wing', 'yoke_screen'], street: ['needle_rpm', 'needle_speed', 'needle_boost', 'needle_oil', 'needle_volt', 'ground_glow'], crt: [], mil: ['holo_screen'], analog: ['needle_rpm', 'needle_speed'] }[car.cabin!.screen];
+  for (const n of ['steering_wheel', 'door_L_hinge', 'door_R_hinge', 'wiper_0', 'wiper_1', 'unit_screen', ...(car.cabin!.screen === 'analog' ? [] : ['pano_screen']), 'windshield', ...(car.shape.popup ? ['headlight_L', 'headlight_R'] : []), ...(car.shape.wing && car.cabin!.screen === 'analog' ? ['spoiler'] : []), ...extra]) if (!model.getObjectByName(n)) add(n, '缺少節點');
   let tris = 0;
   model.traverse((o) => {
     const g = (o as THREE.Mesh).isMesh ? (o as THREE.Mesh).geometry : null;

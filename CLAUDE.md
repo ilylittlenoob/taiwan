@@ -31,6 +31,7 @@
 
 - `npm run scan-cars`：車輛模型穿模檢查（Node）：輪胎壓縮 3 cm（紅）／8 cm（黃）含前輪打滿、排氣管露出與噴火節點、內裝穿出車身、後照鏡貼合。改 `cars/` 的外型或 `buildCar.ts` 後要紅 0（`tests/carCheck.test.ts` 也會檢查）。AI 車款一起檢查（`src/traffic/modelCheck.ts`）：網格封口、面朝外（反了會看穿）、z-fighting、車尾牌照、車燈懸空
 - `BPY_PYTHON=<python> node tools/build-car.mjs <yoruha|akarai|gale|genbu> [--lod 0,1]`：用 Blender 重建原創車款，寫出 `public/models/<車>-<0..3>.glb`（四級約 44、16、7、3 萬面；每台約兩分鐘）。Blender 兩種來源都可以：`pip install bpy` 的 Python 3.13（`BPY_PYTHON`），或安裝好的 Blender（`BLENDER=<blender 執行檔>`）。看外觀：`<python> tools/blender/<車>.py --lod 1 --shots <資料夾> --views front34,rear34,cabin [--draft] [--open]`；存成 Blender 檔：`--blend <檔.blend>`
+- 一般車款（Kaze 86、Kaiju R35 等十三台）也是 Blender 建的，共用 `tools/blender/street.py`（內裝 `street_cabin.py`），造型寫在 `street_cars.py` 的 `CARS[車輛 id]`，尺寸讀 `CarSpec`（`tools/car-specs.mjs` 匯出）。重建：`BPY_PYTHON=<python> node tools/build-car.mjs kaiju-r35`；看外觀：`<python> tools/blender/street.py --car kaiju-r35 --lod 2 --shots <資料夾> --views front34,cabin --draft`；`--meta` 印出 `eye`、`lamp`、`cabin.glow` 要填的位置。改了 `CarSpec.shape` 的尺寸也要重建
 - `npm run scan -- --level taipei --no-drive --spots 'x,z;x,z'`：城市只掃這些位置所在的格子（約半分鐘），修路網時快速確認；定案前仍要整座掃
 - 開發用車輛檢視：`/debug/cars.html?view=front|rear|side|top|nose|tail|inside|cabin|wheel&car=id,id`；`&traffic=1` 看 AI 車款（`&double=1` 兩面都畫，破圖因此消失就是面方向反了；`&lit=1` 亮燈）
 
@@ -73,6 +74,7 @@
 | 快速傳送、選擇出發地點：全螢幕地圖（點選、拖圖釘、搜尋地址、常用與最近地點）、車道與方向預覽、返回上一個位置、重置到最近道路、下載還沒有地圖的區域（只有本機開發伺服器） | 完成，待試玩（搖桿以模擬訊號測過；下載的區域建築較少，因為 OSM 的輪廓不全） |
 | 服務區建築內部（加油車道、換車車庫） | 進行中（`levels/serviceArea.ts` 配置寫好，還沒接上） |
 | 四台原創賽博龐克車（夜刃、赤雷、風城、玄武）：Blender 腳本建模、四級精細度、剪刀門／一般車門、主動尾翼、會動的儀表螢幕與類比指針、全息地圖、底盤燈、可升降懸吊、混合動力 | 完成，待使用者看圖與試玩後修改 |
+| 其他十三台車改用 Blender 重做（外觀、內裝、指針儀表、四級精細度；掀燈、可動尾翼）；四台原創車減面後的破碎反光一起修好 | 完成，待試玩。AI 車流沒有重做 |
 | 新地圖「新竹 2087」：東門城前 200 公尺的一條街與圓環（迎曦門、騎樓店面、空橋、高架、空中交通、行人撐傘、招牌光源、濕路面倒影；深夜小雨、黃昏雨後、深夜暴雨、黎明濃霧） | 第一段完成，待使用者看圖確認後再擴大（紅 0）。未在真機量過 fps |
 | 「新竹 2087」擴大到 1 km × 1 km：城隍廟夜市、新竹車站、科技園區、頭前溪 | 未開始 |
 | 改車與賺錢 | 未開始 |
@@ -201,6 +203,8 @@ tests/
 - **物理步長**固定 1/120 秒。所有力先由同一時刻的狀態算完，再一起施加。
 - **路面抓地力**經由 `VehicleSim.gripScale` 調整（之後的雨、雪用這個）。
 - **Blender 車款**：腳本座標和遊戲相同（x 是駕駛側、y 向上、z 往車頭，公尺，y = 0 是地面）。車身是特徵線 → 控制網格 → Mirror + Subdivision，最後才用布林切出鈑件（縫 3.6 mm），不可用方塊拼。改了外型要用 `build-car.mjs` 重建四級，再跑 `scan-cars`。材質名稱不可帶 `.001`（遊戲靠名稱認材質）。座艙光算在材質裡（`glbCar.ts` 的 `glowLit`），不要加真的光源。螢幕版面、車門、座艙光、底盤燈寫在 `CarSpec.cabin`。
+- **減面要連法線一起算**（`tools/build-car.mjs` 的 `simplify`，車身鈑件權重較高）：只看位置的話，鈑件縫邊會出現破碎的反光。車頂、後飾板這種異色鈑件用 `Shell.take` 從車殼切出來，不可另外貼一片，減面後會互相穿出。
+- **指針儀表的車**：`cabin.screen: 'analog'`，一定要有 `needle_rpm`、`needle_speed`；中間有小螢幕的才有 `pano_screen`。
 - **新增車輛**＝在 `vehicle/cars/` 新增一個檔案，不用改其他程式。換成外部模型填 `modelUrl`，換成錄音填 `sound.samples`。只用虛構名稱。
 - **轉向**：搖桿行程對應前輪側滑角（抓地力），不是固定的轉向角；手感在 `steer.rate`、`steer.reach` 與 `tire.peakFront` 調整。車身穩定輔助只阻尼「轉得比路線快」的部分。
 - **甩尾**：車身滑移角 6～10° 之間逐漸放開到全轉向角；放手時前輪自動朝行進方向對齊。改輪胎衰退（`falloff`）、手煞車或 ESC 後要看 `tests/drift.test.ts`，F3 面板的 `[轉向]` 會列出滑移角與 yaw rate。

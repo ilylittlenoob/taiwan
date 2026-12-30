@@ -40,6 +40,13 @@ export default {
     { id: 'red', label: '紅黑', upper: 0xb0120f, lower: 0x0c0c0e },
     { id: 'silver', label: '銀黑', upper: 0xa9afb5, lower: 0x0c0c0e, metalness: 0.7 },
   ],
+  modelUrl: 'models/kaze86-{lod}.glb',
+  eye: [0.33, 1.059, -0.47],
+  lamp: [0.46, 0.784, 2.06],
+  cabin: {
+    screen: 'analog', doors: 'swing',
+    glow: { color: [0.13, 0.11, 0.08], at: [[-0.35, 0.85, 0.23], [0, 0.85, 0.23], [0.33, 0.85, 0.23]], room: [0.9, -1.74, 0.82] },
+  },
   shape: {
     front: 2.04, rear: -2.04, corner: 0.17, halfWidth: 0.812, taperFront: 0.045, taperRear: 0.035, arch: 0.377, bow: [0.06, 0.035], smooth: false,
     belt: [[-2.04, 0.91], [-1.7, 0.93], [0.6, 0.875], [1.25, 0.795], [1.8, 0.69], [2.04, 0.63]],

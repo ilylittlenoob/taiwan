@@ -43,6 +43,13 @@ export default {
     { id: 'black', label: '夜黑', upper: 0x0a0a0c, lower: 0x0a0a0c },
     { id: 'red', label: '復興紅', upper: 0xa50e10, lower: 0xa50e10 },
   ],
+  modelUrl: 'models/raijin80-{lod}.glb',
+  eye: [0.36, 1.06, -0.52],
+  lamp: [0.617, 0.54, 2.11],
+  cabin: {
+    screen: 'analog', doors: 'swing',
+    glow: { color: [0.13, 0.11, 0.08], at: [[-0.35, 0.86, 0.18], [0, 0.86, 0.18], [0.36, 0.86, 0.18]], room: [0.9, -1.88, 0.77] },
+  },
   shape: {
     front: 2.25, rear: -2.25, corner: 0.42, halfWidth: 0.895, taperFront: 0.07, taperRear: 0.05, flare: [0.02, 0.032], arch: 0.407, bow: [0.22, 0.13], smooth: true,
     belt: [[-2.25, 0.86], [-2.05, 0.95], [-1.4, 0.98], [-0.5, 0.92], [0.55, 0.88], [1.3, 0.83], [1.85, 0.75], [2.12, 0.67], [2.25, 0.61]],

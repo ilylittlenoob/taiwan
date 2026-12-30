@@ -48,6 +48,13 @@ export default {
     { id: 'white', label: '高山白', upper: 0xf0f0ec, lower: 0xf0f0ec },
     { id: 'grey', label: '鈦灰', upper: 0x585d62, lower: 0x585d62, metalness: 0.6 },
   ],
+  modelUrl: 'models/bayern-m2-{lod}.glb',
+  eye: [0.36, 1.134, -0.37],
+  lamp: [0.655, 0.733, 2.19],
+  cabin: {
+    screen: 'analog', doors: 'swing',
+    glow: { color: [0.13, 0.11, 0.08], at: [[-0.35, 0.93, 0.33], [0, 0.93, 0.33], [0.36, 0.93, 0.33]], room: [0.9, -1.8, 0.92] },
+  },
   shape: {
     front: 2.33, rear: -2.25, corner: 0.32, halfWidth: 0.94, taperFront: 0.06, taperRear: 0.04, flare: [0.03, 0.04], arch: 0.41, bow: [0.14, 0.07], smooth: true,
     belt: [[-2.25, 1.0], [-2.0, 1.03], [-1.35, 1.03], [-0.45, 0.98], [0.7, 0.95], [1.45, 0.9], [1.95, 0.83], [2.33, 0.72]],

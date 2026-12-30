@@ -15,7 +15,7 @@ export interface CarScreens {
   dispose(): void;
 }
 
-export const carScreens = (kind: GlbCabin['screen']): CarScreens => (kind === 'jet' ? new PanoScreen() : kind === 'street' ? new StreetScreen() : kind === 'crt' ? new CrtScreen() : new MilScreen());
+export const carScreens = (kind: GlbCabin['screen']): CarScreens => (kind === 'jet' ? new PanoScreen() : kind === 'street' || kind === 'analog' ? new StreetScreen(kind) : kind === 'crt' ? new CrtScreen() : new MilScreen());
 
 const FONT = "'Noto Sans TC', 'Microsoft JhengHei UI', sans-serif";
 const RATE = 20;
@@ -90,8 +90,7 @@ const gearOf = (f: UnitFrame) => (f.sim.gear < 0 ? 'R' : f.sim.gear === 0 ? 'N' 
 
 /** 赤雷：兩個類比儀表中間的小方塊。檔位、車速、導航、換檔提示 */
 class StreetScreen extends Panel {
-  readonly kind = 'street';
-  constructor() {
+  constructor(readonly kind: 'street' | 'analog' = 'street') {
     super(384, 384);
   }
 

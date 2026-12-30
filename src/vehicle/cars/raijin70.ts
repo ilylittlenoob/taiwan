@@ -44,6 +44,13 @@ export default {
     { id: 'burgundy', label: '酒紅', upper: 0x4e0c14, lower: 0x4e0c14, metalness: 0.4 },
     { id: 'silver', label: '灰銀', upper: 0x8f9499, lower: 0x55595e, metalness: 0.7 },
   ],
+  modelUrl: 'models/raijin70-{lod}.glb',
+  eye: [0.36, 1.084, -0.57],
+  lamp: [0.52, 0.799, 2.32],
+  cabin: {
+    screen: 'analog', doors: 'swing',
+    glow: { color: [0.13, 0.11, 0.08], at: [[-0.35, 0.88, 0.13], [0, 0.88, 0.13], [0.36, 0.88, 0.13]], room: [0.9, -1.92, 0.72] },
+  },
   shape: {
     front: 2.3, rear: -2.3, corner: 0.2, halfWidth: 0.865, taperFront: 0.05, taperRear: 0.04, flare: [0.012, 0.018], arch: 0.402, bow: [0.08, 0.05], smooth: false,
     belt: [[-2.3, 0.9], [-1.95, 0.94], [-0.8, 0.93], [0.5, 0.9], [1.3, 0.83], [2.0, 0.71], [2.3, 0.63]],
