@@ -67,6 +67,11 @@ export interface Quality {
   particles: number;
   /** AI 車流的數量 0~1 */
   traffic: number;
+  /** 路上的車用最精細、中等模型的距離（公尺），再遠用最粗的 */
+  trafficLod: [number, number];
+  /** 路人的精細度用到幾公尺；crowd 是車子附近的路人數 */
+  crowdLod: [number, number];
+  crowd: number;
   /** 城市的街景（招牌、冷氣機、電線、機車、近處的樹）顯示半徑，公尺 */
   streetRange: number;
   /** 關閉時街景只留路燈、電線桿與停著的車，建築是方塊加窗戶 */
@@ -106,7 +111,7 @@ export const QUALITY: Record<QualityId, Quality> = {
     cascades: 4, shadowMap: 4096, shadowFar: 4000, shadowRadius: 2, bakedShadow: 0, lampShadows: true,
     bloom: true, ao: 'half', aa: 'taa', ssrSteps: 44, godRays: true, fogSteps: 24, cloudSteps: 36, motionBlur: true, flare: true, depthOfField: false,
     ssgi: true, contactShadows: true, aerial: true, lens: true, road: 2, terrainDetail: true, blades: 1, detailedTrees: true, carDetail: true, cloudSeaSteps: 26,
-    cloudSeaLayers: 1, rainDrops: 6000, grass: 1, props: 1, particles: 1, traffic: 1, streetRange: 640, streetDetail: true, viewDistance: 8000, fogWall: false,
+    cloudSeaLayers: 1, rainDrops: 6000, grass: 1, props: 1, particles: 1, traffic: 1, trafficLod: [45, 150], crowdLod: [14, 45], crowd: 90, streetRange: 640, streetDetail: true, viewDistance: 8000, fogWall: false,
     stream: 2600, terrainCell: 1, cheapMaterials: false, carLod: 0, carReflection: 2, anisotropy: 16, neonLights: 12, neonShadows: 2, neonMirror: true, neonSigns: 4096, neonDetail: 2, neonRange: 170,
     spatialAudio: true, voices: 40,
   },
@@ -115,7 +120,7 @@ export const QUALITY: Record<QualityId, Quality> = {
     cascades: 3, shadowMap: 2048, shadowFar: 900, shadowRadius: 1.5, bakedShadow: 0, lampShadows: true,
     bloom: true, ao: 'half', aa: 'smaa', ssrSteps: 26, godRays: false, fogSteps: 14, cloudSteps: 0, motionBlur: false, flare: true, depthOfField: false,
     ssgi: false, contactShadows: false, aerial: false, lens: false, road: 1, terrainDetail: false, blades: 0, detailedTrees: false, carDetail: true, cloudSeaSteps: 0,
-    cloudSeaLayers: 14, rainDrops: 4200, grass: 0.6, props: 0.6, particles: 0.7, traffic: 0.8, streetRange: 450, streetDetail: true, viewDistance: 5000, fogWall: false,
+    cloudSeaLayers: 14, rainDrops: 4200, grass: 0.6, props: 0.6, particles: 0.7, traffic: 0.8, trafficLod: [30, 110], crowdLod: [10, 34], crowd: 64, streetRange: 450, streetDetail: true, viewDistance: 5000, fogWall: false,
     stream: 2200, terrainCell: 1, cheapMaterials: false, carLod: 1, carReflection: 0, anisotropy: 16, neonLights: 8, neonShadows: 2, neonMirror: false, neonSigns: 4096, neonDetail: 2, neonRange: 150,
     spatialAudio: true, voices: 32,
   },
@@ -124,7 +129,7 @@ export const QUALITY: Record<QualityId, Quality> = {
     cascades: 2, shadowMap: 1024, shadowFar: 200, shadowRadius: 1, bakedShadow: 0, lampShadows: false,
     bloom: true, ao: 'off', aa: 'fxaa', ssrSteps: 0, godRays: false, fogSteps: 0, cloudSteps: 0, motionBlur: false, flare: false, depthOfField: false,
     ssgi: false, contactShadows: false, aerial: false, lens: false, road: 0, terrainDetail: false, blades: 0, detailedTrees: false, carDetail: false, cloudSeaSteps: 0,
-    cloudSeaLayers: 8, rainDrops: 2400, grass: 0.3, props: 0.3, particles: 0.4, traffic: 0.5, streetRange: 220, streetDetail: true, viewDistance: 3000, fogWall: true,
+    cloudSeaLayers: 8, rainDrops: 2400, grass: 0.3, props: 0.3, particles: 0.4, traffic: 0.5, trafficLod: [18, 70], crowdLod: [6, 22], crowd: 36, streetRange: 220, streetDetail: true, viewDistance: 3000, fogWall: true,
     stream: 1600, terrainCell: 1.5, cheapMaterials: false, carLod: 2, carReflection: 0, anisotropy: 8, neonLights: 0, neonShadows: 0, neonMirror: false, neonSigns: 2048, neonDetail: 1, neonRange: 110,
     spatialAudio: true, voices: 22,
   },
@@ -133,7 +138,7 @@ export const QUALITY: Record<QualityId, Quality> = {
     cascades: 1, shadowMap: 1024, shadowFar: 50, shadowRadius: 1, bakedShadow: 260, lampShadows: false,
     bloom: false, ao: 'off', aa: 'fxaa', ssrSteps: 0, godRays: false, fogSteps: 0, cloudSteps: 0, motionBlur: false, flare: false, depthOfField: false,
     ssgi: false, contactShadows: false, aerial: false, lens: false, road: 0, terrainDetail: false, blades: 0, detailedTrees: false, carDetail: false, cloudSeaSteps: 0,
-    cloudSeaLayers: 4, rainDrops: 1200, grass: 0.06, props: 0.15, particles: 0.2, traffic: 0.3, streetRange: 130, streetDetail: false, viewDistance: 1500, fogWall: true,
+    cloudSeaLayers: 4, rainDrops: 1200, grass: 0.06, props: 0.15, particles: 0.2, traffic: 0.3, trafficLod: [8, 36], crowdLod: [0, 10], crowd: 18, streetRange: 130, streetDetail: false, viewDistance: 1500, fogWall: true,
     stream: 1100, terrainCell: 2, cheapMaterials: true, carLod: 3, carReflection: 0, anisotropy: 8, neonLights: 0, neonShadows: 0, neonMirror: false, neonSigns: 2048, neonDetail: 0, neonRange: 70,
     spatialAudio: false, voices: 12,
   },
@@ -228,7 +233,7 @@ export function activeOption(k: CustomKey, id: QualityId, custom: CustomGraphics
 export const needsScene = (a: Quality, b: Quality) =>
   a.road !== b.road || a.terrainDetail !== b.terrainDetail || a.blades !== b.blades || a.detailedTrees !== b.detailedTrees ||
   a.grass !== b.grass || a.props !== b.props || a.viewDistance !== b.viewDistance || a.terrainCell !== b.terrainCell || a.stream !== b.stream ||
-  a.streetRange !== b.streetRange || a.streetDetail !== b.streetDetail || a.traffic !== b.traffic || a.cheapMaterials !== b.cheapMaterials ||
+  a.streetRange !== b.streetRange || a.streetDetail !== b.streetDetail || a.traffic !== b.traffic || a.trafficLod[0] !== b.trafficLod[0] || a.crowdLod[1] !== b.crowdLod[1] || a.crowd !== b.crowd || a.cheapMaterials !== b.cheapMaterials ||
   a.neonLights !== b.neonLights || a.neonShadows !== b.neonShadows || a.neonMirror !== b.neonMirror || a.neonSigns !== b.neonSigns || a.neonDetail !== b.neonDetail || a.neonRange !== b.neonRange;
 
 /** 依顯示卡資訊選擇起始畫質。tier 與 fps 來自 detect-gpu 的跑分資料。 */

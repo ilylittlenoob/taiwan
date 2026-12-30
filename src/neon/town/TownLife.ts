@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import type { City, Edge } from '../../city/CityData';
 import { clamp, damp, rng } from '../../core/math';
 import type { Quality } from '../../core/quality';
-import { BROLLY, clothing, COATS, flyer, geometryOf, person, SHAFT, umbrella } from '../life';
+import { Crowd, crowdLook, someone, type Extra } from '../../crowd/Crowd';
+import { clothing, Umbrellas } from '../../crowd/Umbrellas';
+import { flyer, geometryOf } from '../life';
 import type { NearStream } from './NearStream';
 
 /** 飛行車離車子多遠還留著、重新出現的距離 */
@@ -17,6 +19,10 @@ interface Walker {
   t: number;
   dir: 1 | -1;
   v: number;
+  who: Extra;
+  /** 走過的距離、停下來的程度 */
+  walked: number;
+  halt: number;
 }
 interface Flyer {
   e: Edge | null;
@@ -35,9 +41,10 @@ interface Flyer {
 /** 車子附近會動的東西：騎樓與路邊的行人、沿著大路上空飛的車。數量固定，離遠了就搬到前面重用 */
 export class TownLife {
   readonly root = new THREE.Group();
-  private readonly people: THREE.InstancedMesh;
-  private readonly cloth: THREE.InstancedMesh;
-  private readonly rods: THREE.InstancedMesh;
+  private readonly people: Crowd;
+  /** 走路的人與雨傘 */
+  readonly movers = new THREE.Group();
+  private readonly umbrellas: Umbrellas;
   private readonly hulls: THREE.InstancedMesh[];
   private readonly walkers: Walker[];
   private readonly flyers: Flyer[];
@@ -46,7 +53,7 @@ export class TownLife {
   private time = 0;
 
   constructor(private readonly city: City, private readonly near: NearStream, q: Quality) {
-    const count = Math.round(20 + 90 * q.props);
+    const count = Math.round(q.crowd * 1.2);
     const sky = Math.round(20 + 60 * Math.min(1, q.traffic));
     const inst = (g: THREE.BufferGeometry, m: THREE.Material, n: number) => {
       const o = new THREE.InstancedMesh(g, m, n);
@@ -56,19 +63,14 @@ export class TownLife {
       return o;
     };
     const { r } = this;
-    this.people = inst(geometryOf(person()), clothing(q, { vertexColors: true, roughness: 0.7 }, true), count);
-    const [top, rod] = umbrella().map(geometryOf);
-    this.cloth = inst(top, clothing(q, { vertexColors: true, roughness: 0.35 }, false), count);
-    this.rods = inst(rod, new THREE.MeshBasicMaterial({ vertexColors: true }), count);
+    this.people = new Crowd(count, crowdLook(q));
+    this.umbrellas = new Umbrellas(count, q, true);
+    this.movers.add(this.people.root, this.umbrellas.root);
+    this.root.add(this.movers);
+    const looks = rng(2089);
     const [hull, lights] = flyer().map(geometryOf);
-    this.hulls = [inst(hull, clothing(q, { vertexColors: true, roughness: 0.3 }, false), sky), inst(lights, new THREE.MeshBasicMaterial({ vertexColors: true }), sky)];
-    const c = new THREE.Color();
-    for (let i = 0; i < count; i++) {
-      this.people.setColorAt(i, c.setHex(COATS[Math.floor(r() * COATS.length)]).multiplyScalar(0.6 + r() * 0.8));
-      this.cloth.setColorAt(i, c.setHex(BROLLY[Math.floor(r() * BROLLY.length)]).multiplyScalar(1.3));
-      this.rods.setColorAt(i, c.setHex(SHAFT[Math.floor(r() * SHAFT.length)]).multiplyScalar(3));
-    }
-    this.walkers = Array.from({ length: count }, () => ({ id: '', p: new Float32Array(7), length: 0, t: 0, dir: 1, v: 0.8 + r() * 0.7 }));
+    this.hulls = [inst(hull, clothing(q, { vertexColors: true, roughness: 0.3 }), sky), inst(lights, new THREE.MeshBasicMaterial({ vertexColors: true }), sky)];
+    this.walkers = Array.from({ length: count }, () => ({ id: '', p: new Float32Array(7), length: 0, t: 0, dir: 1, v: 0.8 + r() * 0.7, who: someone(looks), walked: r() * 9, halt: 0 }));
     this.flyers = Array.from({ length: sky }, () => ({ e: null, s: 0, forward: true, v: 19 + r() * 13, up: 16 + r() ** 1.5 * 44, side: 2 + r() * 5, x: 0, y: 0, z: 0, yaw: 0 }));
   }
 
@@ -148,7 +150,7 @@ export class TownLife {
     f.yaw += Math.atan2(Math.sin(yaw - f.yaw), Math.cos(yaw - f.yaw)) * (1 - Math.exp(-1.8 * dt));
   }
 
-  update(dt: number, at: THREE.Vector3, rain: number, wind: number): void {
+  update(dt: number, at: THREE.Vector3, rain: number, wind: number, eye: THREE.Vector3): void {
     this.time += dt;
     if (this.near.stamp !== this.stamp) {
       this.stamp = this.near.stamp;
@@ -160,15 +162,17 @@ export class TownLife {
     const one = new THREE.Vector3(1, 1, 1);
     const pos = new THREE.Vector3();
     const none = new THREE.Matrix4().makeScale(0, 0, 0);
+    this.people.begin(eye);
     this.walkers.forEach((w, i) => {
-      if (!w.id) {
-        for (const o of [this.people, this.cloth, this.rods]) o.setMatrixAt(i, none);
-        return;
-      }
+      if (!w.id) return;
       const { p } = w;
       const [dx, dz] = [(p[3] - p[0]) / w.length, (p[5] - p[2]) / w.length];
       // 車子靠近時停下來
-      if (Math.hypot(at.x - p[0] - dx * w.t, at.z - p[2] - dz * w.t) > 3) w.t += w.dir * w.v * dt;
+      const near = Math.hypot(at.x - p[0] - dx * w.t, at.z - p[2] - dz * w.t) < 3;
+      w.halt = clamp(w.halt + (near ? dt : -dt) * 4, 0, 1);
+      const go = w.v * dt * (1 - w.halt);
+      w.t += w.dir * go;
+      w.walked += go;
       if (w.t < 0 || w.t > w.length) {
         w.t = clamp(w.t, 0, w.length);
         w.dir = -w.dir as 1 | -1;
@@ -176,24 +180,25 @@ export class TownLife {
       const u = w.t / w.length;
       pos.set(p[0] + dx * w.t - dz * w.dir * 0.28, p[1] + (p[4] - p[1]) * u, p[2] + dz * w.t + dx * w.dir * 0.28);
       const yaw = Math.atan2(dx * w.dir, dz * w.dir);
-      this.people.setMatrixAt(i, m.compose(pos, turn.setFromEuler(e.set(0, yaw, 0)), one));
+      m.makeRotationY(yaw).setPosition(pos);
       const wet = p[6] > 0.5 && rain > 0.02;
-      if (wet) {
-        const gust = (0.05 + 0.04 * Math.sin(this.time * 2.3 + i * 1.7)) * wind;
-        m.compose(pos, turn.setFromEuler(e.set(gust * Math.cos(yaw) * 0.5, yaw, gust * Math.sin(yaw) * 0.85)), one);
-      }
-      for (const o of [this.cloth, this.rods]) o.setMatrixAt(i, wet ? m : none);
+      this.people.walk(w.who, m, wet, w.walked, w.halt);
+      if (wet) this.umbrellas.add(m, this.people.handles[w.who.kind], w.who.size, i, this.time, wind);
     });
+    this.people.end();
+    this.umbrellas.end();
     this.flyers.forEach((f, i) => {
       this.fly(f, dt, at);
       m.compose(pos.set(f.x, f.y, f.z), turn.setFromEuler(e.set(0, f.yaw, 0)), one);
       for (const o of this.hulls) o.setMatrixAt(i, f.e && f.y ? m : none);
     });
-    for (const o of [this.people, this.cloth, this.rods, ...this.hulls]) o.instanceMatrix.needsUpdate = true;
+    for (const o of this.hulls) o.instanceMatrix.needsUpdate = true;
   }
 
   dispose(): void {
-    for (const o of this.root.children as THREE.InstancedMesh[]) {
+    this.people.dispose();
+    this.umbrellas.dispose();
+    for (const o of this.hulls) {
       o.geometry.dispose();
       (o.material as THREE.Material).dispose();
       o.dispose();

@@ -146,7 +146,7 @@ export class NeonTown extends CityLevel {
     mats.uniforms.uRain.value = env.preset.rain;
     const at = car ?? camera;
     near.update(at.x, at.z);
-    this.life?.update(dt, at, env.preset.rain, env.preset.wind ?? 1);
+    this.life?.update(dt, at, env.preset.rain, env.preset.wind ?? 1, camera);
     if (this.mirror) this.level(at, dt);
     this.spot.copy(at);
   }
@@ -209,6 +209,10 @@ export class NeonTown extends CityLevel {
   }
   override gateNear(): NonNullable<Gate> | null {
     return null;
+  }
+
+  override get movers(): THREE.Object3D[] {
+    return this.life ? [this.life.movers] : [];
   }
 
   override clear(): void {

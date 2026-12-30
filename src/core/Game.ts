@@ -1,3 +1,5 @@
+import { crowdLook } from '../crowd/Crowd';
+import { fleetLook } from '../traffic/Fleet';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { Mesh, PerspectiveCamera, Quaternion, Scene, Texture, Vector3, WebGLRenderTarget, type Light, type Material, type Object3D } from 'three';
 import { CarSense } from '../audio/CarSense';
@@ -458,8 +460,8 @@ export class Game {
     this.visual.root.add(lamps.root);
     this.scene.add(level.root, this.visual.root);
     this.session = { entry, mode, level, env, world, events: new RAPIER.EventQueue(true), barriers, car, lamps };
-    this.traffic = def.motorway && this.hwOptions.traffic ? new Traffic(level.road, def, world, this.quality.traffic) : null;
-    if (level.net) this.traffic = new CityTraffic(level.net.city, world, level.net.kit, this.quality.traffic);
+    this.traffic = def.motorway && this.hwOptions.traffic ? new Traffic(level.road, def, world, this.quality.traffic, fleetLook(this.quality)) : null;
+    if (level.net) this.traffic = new CityTraffic(level.net.city, world, this.quality.traffic, fleetLook(this.quality), crowdLook(this.quality));
     if (this.traffic) this.scene.add(this.traffic.root);
     this.newSmoke();
     level.adorn(env, this.guests());
@@ -707,7 +709,7 @@ export class Game {
       s.level.build(next, this.renderer.gl);
       if (s.level.net) {
         this.traffic?.dispose();
-        this.traffic = new CityTraffic(s.level.net.city, s.world, s.level.net.kit, next.traffic);
+        this.traffic = new CityTraffic(s.level.net.city, s.world, next.traffic, fleetLook(next), crowdLook(next));
         this.scene.add(this.traffic.root);
       }
       // 分段載入的關卡連碰撞體一起重建

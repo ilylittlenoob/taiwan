@@ -6,7 +6,9 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { cabinGlow, loadGlbCar } from '../src/vehicle/glbCar';
 import { buildCar, eyePosition } from '../src/vehicle/buildCar';
-import { MODEL_LIST, MODELS, modelGeometry } from '../src/traffic/models';
+import { installAtmosphere } from '../src/env/atmosphere';
+import { bakedGeometry, bakedMaterial, loadTraffic } from '../src/traffic/baked';
+import { MODEL_LIST, MODELS } from '../src/traffic/models';
 import { placeWheels } from '../src/vehicle/carCheck';
 import { CARS, groundOf } from '../src/vehicle/cars';
 
@@ -53,25 +55,21 @@ const h = (innerHeight - 30) / rows;
 // ?traffic=1：路上 AI 車的車款
 const traffic = q.get('traffic') === '1';
 const TRAFFIC_PAINTS = [0xe8e8e6, 0x8c9196, 0x2b3d5e, 0xf2c21b, 0x7a1c1c, 0xf4f4f2, 0x2a6db5, 0xd84c2a];
-/** ?double=1 兩面都畫（破圖時用來判斷是不是面的方向反了）；?lit=1 車燈亮 */
+if (traffic) {
+  installAtmosphere();
+  await loadTraffic('/models/traffic.bin.gz');
+}
+const trafficMat = bakedMaterial(q.get('cheap') === '1');
+/** ?lod=0…2 精細度；?lit=1 夜間的車燈（煞車、左轉）；?cheap=1 低畫質的材質 */
 function trafficCar(id: (typeof MODEL_LIST)[number], paint: number): THREE.Object3D {
-  const { paint: body, trim, lamps } = modelGeometry(id);
-  const side = q.get('double') === '1' ? THREE.DoubleSide : THREE.FrontSide;
   const root = new THREE.Group();
-  const add = (g: THREE.BufferGeometry, color: number) => {
-    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ side, vertexColors: true, roughness: 0.45, metalness: 0.3, color }));
-    m.castShadow = true;
-    root.add(m);
-  };
-  add(body, MODELS[id].paint ?? paint);
-  add(trim, 0xffffff);
-  const lit = q.get('lit') === '1';
-  for (const k of [-1, 1])
-    for (const [l, color] of [[lamps.tail, lit ? 0xff2a1a : 0x6a0c08], ...(lit ? [[lamps.head, 0xfff4dc]] : [])] as [typeof lamps.tail, number][]) {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(l.w, l.h, l.d), new THREE.MeshBasicMaterial({ color, toneMapped: false }));
-      m.position.set(k * l.x, l.y, l.z);
-      root.add(m);
-    }
+  const geo = bakedGeometry(id, Number(q.get('lod') ?? 0));
+  geo.setAttribute('aLamp', new THREE.InstancedBufferAttribute(new Float32Array(q.get('lit') === '1' ? [3, 4, 1] : [0.02, 0, 0]), 3));
+  const m = new THREE.InstancedMesh(geo, trafficMat, 1);
+  m.setMatrixAt(0, new THREE.Matrix4());
+  m.setColorAt(0, new THREE.Color(MODELS[id].paint ?? paint));
+  m.castShadow = m.receiveShadow = true;
+  root.add(m);
   return root;
 }
 const scenes = await Promise.all((traffic ? (MODEL_LIST as unknown as typeof list) : list).map(async (car, i) => {

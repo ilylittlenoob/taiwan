@@ -18,7 +18,8 @@ export function toon(mat: THREE.MeshStandardMaterial, glow: CabinGlow | null = n
   const lit = THREE.ShaderChunk.lights_physical_pars_fragment.replace(
     'float dotNL = saturate( dot( geometryNormal, directLight.direction ) );',
     `float dotNL = smoothstep( ${face ? '-0.45, -0.25' : '0.0, 0.12'}, dot( geometryNormal, directLight.direction ) ) * 0.66;`,
-  );
+    // 反光照真正的角度算，掠角時才不會爆亮
+  ).replace('directSpecular += irradiance *', 'directSpecular += saturate( dot( geometryNormal, directLight.direction ) ) * directLight.color *');
   mat.onBeforeCompile = (s, r) => {
     base.call(mat, s, r);
     s.fragmentShader = s.fragmentShader.replace('#include <lights_physical_pars_fragment>', lit);

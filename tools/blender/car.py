@@ -127,8 +127,13 @@ class Body:
         return shade(o)
 
 
+CJK = '/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc'   # 中文字的輪廓（文泉驛正黑）
+
+
 def text(name, s, size, mat, depth=.0004, align='CENTER'):
-    c = bpy.data.curves.new(name, 'FONT'); c.body = s; c.size = size; c.extrude = depth; c.align_x = align; c.align_y = 'CENTER'; c.resolution_u = 2
+    c = bpy.data.curves.new(name, 'FONT'); c.body = s
+    if not s.isascii(): c.font = bpy.data.fonts.load(CJK, check_existing=True)
+    c.size = size; c.extrude = depth; c.align_x = align; c.align_y = 'CENTER'; c.resolution_u = 2
     o = bpy.data.objects.new(name, c); bpy.context.scene.collection.objects.link(o)
     me = bpy.data.meshes.new_from_object(o.evaluated_get(bpy.context.evaluated_depsgraph_get())); bpy.data.objects.remove(o); bpy.data.curves.remove(c)
     me.materials.clear(); me.materials.append(mat)
@@ -845,6 +850,9 @@ def run(build, views, name):
             if o.type == 'MESH': k = o.name.split('.')[0]; c[k] = c.get(k, 0) + tris([o])
         print(sorted(c.items(), key=lambda x: -x[1])[:28])
     if opt('--blend'): bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(opt('--blend')))
+    if opt('--bake'):   # 路上的車：整台烤成一個網格
+        from traffic_bake import export
+        export(os.path.abspath(opt('--bake'))); say('烤好', name); return
     if opt('--out'):
         path = os.path.abspath(opt('--out')); bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', export_apply=True, export_yup=True, export_image_format='WEBP', export_image_quality=88, export_cameras=False, export_lights=False, export_attributes=False); say('匯出', path)
     if not opt('--shots'): return

@@ -31,7 +31,8 @@
 
 - **駕駛角色**（動漫風，使用者決定不做寫實真人）：`bash tools/fetch-anime.sh` 下載 VRoid 官方範例模型到 `data/anime/`（不提交）；`BPY_PYTHON=<python> node tools/build-human.mjs [sora|sora-pilot|sora-knit|mio|ren] [--lod 0,1,2]` 產生 `public/models/human-<角色>-<0..2>.glb`（約 4、2.4、0.9 萬面）。用誰的模型、身高、髮型、衣服寫在 `tools/blender/anime.py` 的 `PEOPLE`；髮型在 `locks.py`（`long` 長直髮、`bob` 藍色短髮，由兩個範例模型的髮束拼成）；看外觀用下面的動作檢視頁（`&who=sora-pilot`，`view=face|bust|side`）
 - 駕駛動作檢視：`/debug/driver.html?car=kaze86&view=cockpit|look|over|hands|rim|knob|feet|side|inner|front|outside&height=1.75`，按鈕可用 1、0.25、0.1 倍速播放每個換檔、打方向盤、手煞車；截圖用 `&act=2-3&at=0.18&clean=1`
-- `npm run scan-cars`（`node tools/scan-cars.mjs --car id,id` 只查幾台，可平行）：車輛模型穿模檢查（Node）：輪胎壓縮 3 cm（紅）／8 cm（黃）含前輪打滿、排氣管露出與噴火節點、內裝穿出車身、後照鏡貼合。改 `cars/` 的外型或 `buildCar.ts` 後要紅 0（`tests/carCheck.test.ts` 也會檢查）。AI 車款一起檢查（`src/traffic/modelCheck.ts`）：網格封口、面朝外（反了會看穿）、z-fighting、車尾牌照、車燈懸空
+- **路上的車、機車、行人**：`BPY_PYTHON=<python> node tools/build-traffic.mjs [hatch,bus,…]` 建 AI 車與機車（小客車是 `traffic_cars.py`，沿用 `street.py`；貨車客運 `traffic_heavy.py`；機車與安全帽 `traffic_scooter.py`；`traffic_bake.py` 烤成一個網格），減成三級寫進 `public/models/traffic.bin.gz`；只改減面用 `--pack`。`node tools/build-crowd.mjs [--keep]` 建路人與騎士（`anime.py` 的五個角色、三級精細度）→ `public/models/crowd.bin.gz`、`crowd.webp`。看外觀：`/debug/cars.html?traffic=1&view=rear&lod=0|1|2`、`/debug/crowd.html`
+- `npm run scan-cars`（`node tools/scan-cars.mjs --car id,id` 只查幾台，可平行）：車輛模型穿模檢查（Node）：輪胎壓縮 3 cm（紅）／8 cm（黃）含前輪打滿、排氣管露出與噴火節點、內裝穿出車身、後照鏡貼合。改 `cars/` 的外型或 `buildCar.ts` 後要紅 0（`tests/carCheck.test.ts` 也會檢查）。AI 車款一起檢查（`src/traffic/modelCheck.ts`，三級都查）：法線朝外、破洞、車燈左右都有、尺寸與輪胎著地
 - `BPY_PYTHON=<python> node tools/build-car.mjs <yoruha|akarai|gale|genbu> [--lod 0,1]`：用 Blender 重建原創車款，寫出 `public/models/<車>-<0..3>.glb`（四級約 44、16、7、3 萬面；每台約兩分鐘）。Blender 兩種來源都可以：`pip install bpy` 的 Python 3.13（`BPY_PYTHON`），或安裝好的 Blender（`BLENDER=<blender 執行檔>`）。看外觀：`<python> tools/blender/<車>.py --lod 1 --shots <資料夾> --views front34,rear34,cabin [--draft] [--open]`；存成 Blender 檔：`--blend <檔.blend>`
 - 一般車款（Kaze 86、Kaiju R35 等十三台）也是 Blender 建的，共用 `tools/blender/street.py`（內裝 `street_cabin.py`），造型寫在 `street_cars.py` 的 `CARS[車輛 id]`，尺寸讀 `CarSpec`（`tools/car-specs.mjs` 匯出）。重建：`BPY_PYTHON=<python> node tools/build-car.mjs kaiju-r35`；看外觀：`<python> tools/blender/street.py --car kaiju-r35 --lod 2 --shots <資料夾> --views front34,cabin --draft`；`--meta` 印出 `eye`、`lamp`、`cabin.glow` 要填的位置。改了 `CarSpec.shape` 的尺寸也要重建
 - `npm run scan -- --level taipei --no-drive --spots 'x,z;x,z'`：城市只掃這些位置所在的格子（約半分鐘），修路網時快速確認；定案前仍要整座掃
@@ -80,7 +81,8 @@
 | 其他十三台車改用 Blender 重做（外觀、內裝、指針儀表、四級精細度；掀燈、可動尾翼）；四台原創車減面後的破碎反光一起修好 | 完成，待試玩。AI 車流沒有重做 |
 | 駕駛角色第一階段：手握方向盤與換手、H 檔換檔、手煞車、踩踏板、看彎內、呼吸眨眼 | 完成，十七台車都能坐 |
 | 動漫風駕駛：長直髮女生三套衣服（黑背心寬褲、酒紅賽車服、針織外套）、原創角色澪（藍色短髮、深藍駕駛服）、男生一套；車庫可以換駕駛 | 完成，待使用者看圖確認 |
-| 駕駛角色其餘階段：角色自訂頁、下車走動；後照鏡真實反射；AI 汽機車與行人重做（共用同一套人物） | 未開始，每階段等使用者確認 |
+| 路上的車、機車、行人重做：AI 車十一款與機車改用 Blender 建模，路人與騎士是和駕駛同一套的動漫人物，有走路、等紅燈、撐傘、騎車、摔倒的動作；山路的遊客與單車騎士一起換掉 | 完成，待使用者看圖確認 |
+| 駕駛角色其餘階段：角色自訂頁、下車走動；後照鏡真實反射 | 未開始，每階段等使用者確認 |
 | 新地圖「新竹 2087」：東門城前 200 公尺的一條街與圓環（迎曦門、騎樓店面、空橋、高架、空中交通、行人撐傘、招牌光源、濕路面倒影；深夜小雨、黃昏雨後、深夜暴雨、黎明濃霧） | 第一段完成，待使用者看圖確認後再擴大（紅 0）。未在真機量過 fps |
 | 「新竹 2087」擴大到整個新竹市與竹北市（19.5 × 19.5 km）：真實街道、房屋輪廓全部改成未來風，車子附近才換成有騎樓與店面的精細版；行人、飛行車、四種時段；原本的東門街保留為另一個關卡 | 完成，待試玩（紅 0）。沒有做頭前溪、車站等地標的專屬造型 |
 | 改車與賺錢 | 未開始 |
@@ -164,9 +166,10 @@ src/
     layout.ts plan.ts    路網、基地、整區的配置（純計算，`planNeon(精細度)`）；buildings.ts modules.ts structures.ts 建築、立面模組、城門與高架；shops.ts 一樓的未來風店面（門面形狀、室內零件、立體投影 `ghost`）；megatower.ts 大條道路旁的超高大樓（基地在 `layout.ts` 的 `landmarks` 先留）
     mesh.ts kit.ts       網格產生器；招牌、燈管等零件，擺零件的同時登記光源與碰撞體
     lights.ts materials.ts  光源的分區貼圖、烘焙的平均亮度；全部 shader（牆面紋路、窗內房間、招牌、濕路面倒影）
-    art.ts signs.ts      招牌、廣告的貼圖；虛構店名；life.ts 行人、雨傘、飛行車、蒸氣、水花
+    art.ts signs.ts      招牌、廣告的貼圖；虛構店名；life.ts 行人、飛行車、蒸氣、水花
     NeonLevel.ts scan.ts 關卡本體、關卡掃描
     town/              全市版（NeonTown 繼承 CityLevel）：future.ts 把真實輪廓變成未來的樓（外殼、店面在哪些牆，純計算，`futures`、`buildNeonTile`）；near.ts 62.5 m 一格的騎樓、店面、立面（`planCell`）與光照範圍；nearWorker.ts、NearStream.ts 在車子附近載入；TownKit.ts 外牆、遠景、水田的 shader；TownLife.ts 行人與飛行車
+  crowd/               路人與騎士（一個網格、實例化，動作放在貼圖裡由 GPU 算）：clips.ts 動作（純計算，每段由骨架姿勢產生）、Crowd.ts 載入與畫、Scooters.ts 機車、bicycle.ts 單車、Umbrellas.ts 雨傘、Wayside.ts 山路旁的遊客與騎士
   driver/              駕駛角色
     types.ts           掛載點 `DriverMounts`（CarSpec.driver）、H 檔的檔位位置
     rig.ts             骨架姿勢（記「相對於建模姿勢轉多少」，不管骨頭自己的軸向）、兩節 IK；hands.ts 手指照物體表面彎到剛好貼上
@@ -222,6 +225,7 @@ tests/
 - **駕駛**：人物只跟著物理做動作，不可反過來拖慢操作。車上會動的節點：`shift_lever`、`handbrake_lever`、`pedal_clutch/brake/throttle`、`seat_driver`（`Cabin.node` 產生）；掛載點的數字由 `<python> tools/blender/street.py --car <id> --lod 2 --driver` 印出。車內鏡頭在角色的眼睛，只藏頭部的材質（`DriverVisual` 的 `HEAD`）。改動後 `scan-cars` 用 1.50、1.75、1.95 m 各播一遍全部動作，`tests/driver.test.ts` 檢查時間軸。新的車一定要填 `CarSpec.driver`：座椅、踏板、排檔桿用 `Cabin.node` 做成會動的節點，數字由建車腳本加 `--driver` 印出（四台原創車也是）。膝蓋會碰到方向盤時 `Driver` 會自動調高轉向柱。
 - **角色模型**：來源是 VRoid 官方範例（AvatarSample_A、B、C），可修改、可再散布、可商用，但不可用於仇恨或反社會用途。`anime.py` 把骨架換成駕駛動作用的名稱（手臂與腿各分兩節），頭髮、裙子的骨頭併進身體；每個頂點都要有權重（沒有的會拉成長刺）。臉有眨眼的形狀（`blink`），不減面。衣服鞋子不可有品牌標誌；角色一律原創，不做現成動漫作品的人物。
 - **角色的衣服與著色**：自己做的衣服在 `tools/blender/outfit.py`（由身體網格長出來，`MAKE` 加一個函式就是一套新衣服；胸前用 `span` 撐平、`soften` 抹平權重，坐下來才不會擠出摺痕）。著色與描邊在 `src/driver/toon.ts`：用場景原本的燈光與陰影，只把明暗交界收俐落。可選的駕駛列在 `src/driver/people.ts`，新增後 `scan-cars` 會一起檢查。
+- **路上的車與人**：`src/traffic/baked.ts` 讀 `traffic.bin.gz`，每款一個網格、一種材質（顏色、車燈種類寫在頂點），`src/crowd/Crowd.ts` 讀 `crowd.bin.gz`；`main.ts` 要先載入才能建關卡（測試由 `tests/setup.ts` 載入）。會動的人與車要加進 `sun.movers`。改動作後看 `tests/crowd.test.ts`（腳不可滑、不可離地、手要握到把手）；減面、烘焙後看 `tests/modelCheck.test.ts` 並三級都截圖看過。
 - **指針儀表的車**：`cabin.screen: 'analog'`，一定要有 `needle_rpm`、`needle_speed`；中間有小螢幕的才有 `pano_screen`。
 - **新增車輛**＝在 `vehicle/cars/` 新增一個檔案，不用改其他程式。換成外部模型填 `modelUrl`，換成錄音填 `sound.samples`。只用虛構名稱。
 - **轉向**：搖桿行程對應前輪側滑角（抓地力），不是固定的轉向角；手感在 `steer.rate`、`steer.reach` 與 `tire.peakFront` 調整。車身穩定輔助只阻尼「轉得比路線快」的部分。
@@ -245,7 +249,7 @@ tests/
 - **國道的橋與隧道**：高架段（`TerrainField.deck`）地形不墊高，橋墩由 `Bridges.ts` 依路廊高度擺；隧道（`TerrainField.tunnel`）山體保留在隧道上方，國道用 `tunnelBores` 雙孔。服務區是 `Lot`（kind 'service'），那一側的護欄改成 'open'，停車場地面用 `lotSurfaces`（畫面與碰撞同一份）。國道各段的修正檔在 `public/levels/highway-<路線>-<段>/fixes.json`。
 - **撞擊**：車流平常是運動學，`src/traffic/Crash.ts` 在快撞上時換成動態剛體，讓 Rapier 依質量（`MASS`）交換動量，兩邊都會彈開；撞開後由 `tumble` 換算回里程，後車會停下來，站得好好的就開回車道。機車連人帶車飛出去（`throwRider`）。會動的碎片用 `DEBRIS_GROUP`，靜態碰撞體的篩選一律用 `SOLID`。街上的東西由 `Breakables` 在車子靠近時才建碰撞體，撞斷後從實例網格拿掉並記在 `broken`；新增撞得斷的東西＝`CityStream.spots` 給 `kind`，再到 `BODY` 填尺寸與質量。武嶺與國道的樹在護欄外，碰不到。看 `tests/crash.test.ts`。
 - **換地圖不可跳載入畫面**：城市→國道（`Game.gateway`、`enterHighway`）、國道→城市（`enterCity`）都先由 `Ahead` 在背景準備，換過去時車子用 `VehicleSim.move` 搬到新的物理世界，天空與鏡頭延續（`Game.enter`）。還沒準備好就繼續開，快到地圖邊緣才退回載入畫面。背景要做的重工作一律寫成 generator 分步做，一步不可超過幾十毫秒。
-- **國道玩法**：`MotorwayTrip`（純計算、有測試）管通行費、罰單、守法模式扣分與存檔格式；油量用 `CarStatus.floor`（國道開油量系統時為 0）。車流在 `src/traffic/Traffic.ts`（車款外型在 `models.ts`：橫切面組成，分成 `paint` 車身色與 `trim` 固定顏色兩個網格，共用矩陣；車燈是獨立方塊，位置由 `lamps` 依車身表面算出）：IDM 跟車、沒有物理（運動學碰撞體），換段用 `rebase`、換路線用 `reset`；行為看 `tests/traffic.test.ts`。
+- **國道玩法**：`MotorwayTrip`（純計算、有測試）管通行費、罰單、守法模式扣分與存檔格式；油量用 `CarStatus.floor`（國道開油量系統時為 0）。車流在 `src/traffic/Traffic.ts`（車款的尺寸、比例在 `models.ts`，外型由 Blender 建；`Fleet.ts` 依距離換三級精細度）：IDM 跟車、沒有物理（運動學碰撞體），換段用 `rebase`、換路線用 `reset`；行為看 `tests/traffic.test.ts`。
 - **國道換段不可卡**：下一段用 `Level.steps` 分成好幾個工作建，`Level.warm` 每幾步預建換段點附近一段，最後用 `Game.upload` 分批以真材質畫到 64×64 的畫布（ANGLE 第一次真的畫才轉換頂點資料）。改這裡要在瀏覽器量換段那一幀（窗格要看得到）。
 - **國道的浮動原點**：`highway.ts` 把路線切成 24 km 一段（前後重疊 3 km），每段的座標原點在該段中心。開到換段點前 3 km 在背景建好下一段，到換段點時 `Game.swapLeg` 換掉關卡並用 `VehicleSim.shift`、`ChaseCamera.shift` 平移車子與鏡頭。跨段的資料（通行費、罰單）一律用路線里程 `leg.from + s`（`MotorwayTrip`）。
 - **地形高度**：路旁 26 m 內一律由 `Corridor` 決定，不要再直接讀 `TerrainField` 擺東西。地形網格在坡面底下壓低 1.6 m，近路網格 48 格、其他 16／8／4 格（都整除 48），相鄰網格邊界頂點對齊較粗的一邊，不會有接縫。地面碰撞體就是畫面上的路緣坡面網格（`Level.groundGeometries()`）。

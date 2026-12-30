@@ -1,5 +1,5 @@
 import type RAPIER from '@dimforge/rapier3d-compat';
-import { Vector3, type WebGLRenderer } from 'three';
+import { Vector3, type Object3D, type WebGLRenderer } from 'three';
 import type { Quality } from '../core/quality';
 import { Level, type StreetNet } from '../levels/Level';
 import { HOUSE } from './home';
@@ -9,7 +9,9 @@ import { RoadPath, type RoadQuery } from '../levels/RoadPath';
 import type { LevelDefinition } from '../levels/types';
 import type { Edge } from './CityData';
 import type { Breakables } from './Breakables';
+import { CityPeople } from './CityPeople';
 import { CityStream } from './CityStream';
+import type { Environment } from '../env/Environment';
 import { HomeModel } from './HomeModel';
 import { LandmarkModels } from './LandmarkModels';
 import { StreetPaths } from './navMap';
@@ -33,6 +35,10 @@ export class CityLevel extends Level {
   goal: { name: string; to: RouteGoal } | null = null;
   /** 正在指引；抵達或按了結束導航之後是 false（路線還在，只是不顯示） */
   guiding = true;
+  /** 路人；未來的 2087 有自己的一套 */
+  private people: CityPeople | null = null;
+  private air: Environment | null = null;
+  private night = 0;
   private physicsWorld: RAPIER.World | null = null;
   private wait = 0;
 
@@ -55,12 +61,15 @@ export class CityLevel extends Level {
     yield;
     this.sights = new LandmarkModels(w.city);
     this.root.add(this.stream.root, this.home.root, this.sights.root);
+    this.people = new CityPeople(w.city, q);
+    this.root.add(this.people.root);
     this.root.updateMatrixWorld(true);
     yield;
   }
 
   override physics(world: RAPIER.World): Set<number> {
     this.physicsWorld = world;
+    this.people?.attach(world);
     const barriers = this.stream!.attach(world);
     this.home?.attach(world, barriers);
     this.sights!.attach(world, barriers);
@@ -68,6 +77,8 @@ export class CityLevel extends Level {
   }
 
   override clear(): void {
+    this.people?.dispose();
+    this.people = null;
     this.home?.dispose();
     this.home = null;
     this.sights?.dispose();
@@ -78,10 +89,21 @@ export class CityLevel extends Level {
   override update(dt: number, camera: Vector3, car: Vector3 | null = null): void {
     (this.stream as CityStream | null)?.update(camera, car, dt);
     this.home?.update(dt, car);
+    this.people?.update(dt, camera, car ?? camera, this.air?.preset.rain ?? 0, this.air?.preset.wind ?? 1, this.night);
     this.wait -= dt;
   }
 
+  override adorn(env: Environment, _others: Object3D[]): void {
+    this.air = env;
+  }
+
+  /** 會動的：低畫質的遠處陰影不可以畫進去 */
+  override get movers(): Object3D[] {
+    return this.people ? [this.people.root] : [];
+  }
+
   setNight(night: number): void {
+    this.night = night;
     (this.stream as CityStream | null)?.setNight(night);
     this.home?.setNight(night);
     this.sights?.setNight(night);

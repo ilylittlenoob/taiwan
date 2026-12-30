@@ -33,6 +33,9 @@ PEOPLE = {
     'sora-knit': dict(file='AvatarSample_A', tall=1.66, hair='long'),
     'mio': dict(file='AvatarSample_B', tall=1.68, hair='bob', outfit='pilot', suit=TEAL),
     'ren': dict(file='AvatarSample_C', tall=1.78, legs=.90),
+    # 只當路人（tools/build-crowd.mjs）
+    'mei': dict(file='AvatarSample_B', tall=1.62),
+    'yui': dict(file='AvatarSample_B', tall=1.60, hair='bob'),
 }
 W = PEOPLE[WHO]
 

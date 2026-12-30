@@ -8,7 +8,7 @@ describe('市區車流', () => {
   it('新竹市區兩分鐘：動得起來、不瞬移、車子不重疊', async () => {
     const city = loadCityForTest();
     const world = new RAPIER.World({ x: 0, y: 0, z: 0 });
-    const t = new CityTraffic(city, world, null, 1);
+    const t = new CityTraffic(city, world, 1);
     const player = { x: -6134, y: -100, z: -2569, v: 0 };
     let jump = 0;
     let overlap = 0;
@@ -46,7 +46,7 @@ describe('市區車流', () => {
 
   it('撞機車：騎士和機車分開飛走，離遠了就收掉，不留下剛體', () => {
     const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
-    const t = new CityTraffic(loadCityForTest(), world, null, 1);
+    const t = new CityTraffic(loadCityForTest(), world, 1);
     const player = { x: -6134, y: -100, z: -2569, v: 0 };
     for (let i = 0; i < 300; i++) t.step(1 / 30, 8, i / 30, player);
     const v = t.vehicles.find((q) => q.scooter)!;

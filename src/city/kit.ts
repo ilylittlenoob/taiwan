@@ -4,7 +4,8 @@ import { rng } from '../core/math';
 import type { Quality } from '../core/quality';
 import { weathered, type Surface } from '../env/atmosphere';
 import { tint } from '../levels/geometry';
-import { MODEL_LIST, MODELS, modelGeometry, type ModelId } from '../traffic/models';
+import { bakedGeometry, bakedMaterial, BIKES, LODS, type Parkable } from '../traffic/baked';
+import { MODEL_LIST } from '../traffic/models';
 import { SIGNS } from './tile';
 
 /** 城市共用的材質、招牌貼圖與街景小物的模型。夜間亮度讀 uAtmo[4].z（Environment 每幀更新）。 */
@@ -241,8 +242,10 @@ export class CityKit {
   readonly lampGlow = new THREE.MeshBasicMaterial({ color: 0xffd9a0 });
   /** 路燈照在地面的光暈：不算真的光源，貼著地面加亮 */
   readonly pool = new THREE.MeshBasicMaterial({ vertexColors: true, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -60 });
-  readonly geo: Record<'tree' | 'far' | 'palm' | 'bamboo' | 'pole' | 'lamp' | 'lampHead' | 'lampPool' | 'poleLamp' | 'polePool' | 'scooter' | 'scooterTrim' | 'rider' | 'signal' | 'bulb', THREE.BufferGeometry>;
-  readonly cars: Partial<Record<ModelId, ReturnType<typeof modelGeometry>>> = {};
+  readonly geo: Record<'tree' | 'far' | 'palm' | 'bamboo' | 'pole' | 'lamp' | 'lampHead' | 'lampPool' | 'poleLamp' | 'polePool' | 'signal' | 'bulb', THREE.BufferGeometry>;
+  /** 路邊停的車與機車：各車款的三級精細度，共用一個材質 */
+  readonly cars: Record<Parkable, THREE.BufferGeometry[]>;
+  readonly car: THREE.Material;
   private readonly atlas: THREE.CanvasTexture | null;
 
   constructor(q: Quality) {
@@ -261,9 +264,11 @@ export class CityKit {
     this.atlas = typeof document === 'undefined' ? null : signAtlas(q.anisotropy);
     this.signs = make('object', { map: this.atlas, roughness: 0.6, emissive: 0xffffff, emissiveMap: this.atlas, emissiveIntensity: 0 }) as CityKit['signs'];
     this.geo = {
-      tree: tree(), far: farTree(), palm: palm(), bamboo: bamboo(), pole: pole(), lamp: lamp(), lampHead: lampHead(), lampPool: pool(13, 3.2), poleLamp: boxAt(0.22, 0.06, 0.4, 0, 6.6, 0.35, 0xffffff), polePool: pool(9, 0), scooter: scooter(true), scooterTrim: scooter(false), rider: rider(), signal: signalPole(), bulb: new THREE.SphereGeometry(0.13, 10, 8),
+      tree: tree(), far: farTree(), palm: palm(), bamboo: bamboo(), pole: pole(), lamp: lamp(), lampHead: lampHead(), lampPool: pool(13, 3.2), poleLamp: boxAt(0.22, 0.06, 0.4, 0, 6.6, 0.35, 0xffffff), polePool: pool(9, 0), signal: signalPole(), bulb: new THREE.SphereGeometry(0.13, 10, 8),
     };
-    for (const id of MODEL_LIST) if (MODELS[id].kind === 'car' || MODELS[id].kind === 'suv') this.cars[id] = modelGeometry(id);
+    this.car = bakedMaterial(q.cheapMaterials);
+    this.cars = Object.fromEntries([...MODEL_LIST, ...BIKES].map((id) => [id, Array.from({ length: LODS }, (_, l) => bakedGeometry(id, l))])) as CityKit['cars'];
+    for (const g of Object.values(this.cars).flat()) g.userData.shared = true;
   }
 
   /** 遠方高樓的方塊 */
@@ -280,13 +285,10 @@ export class CityKit {
   }
 
   dispose(): void {
-    for (const m of [this.ground, this.road, this.marks, this.walls, this.detail, this.signs, this.wires, this.plants, this.props, this.bulbs, this.lampGlow, this.pool]) m.dispose();
+    for (const m of [this.ground, this.road, this.marks, this.walls, this.detail, this.signs, this.wires, this.plants, this.props, this.bulbs, this.lampGlow, this.pool, this.car]) m.dispose();
     this.atlas?.dispose();
     for (const g of Object.values(this.geo)) g.dispose();
-    for (const c of Object.values(this.cars)) {
-      c.paint.dispose();
-      c.trim.dispose();
-    }
+    for (const g of Object.values(this.cars).flat()) g.dispose();
   }
 }
 
@@ -477,18 +479,3 @@ const signalPole = () => merge([
   ...Object.values(SIGNAL_LAMPS).map(([x, y]) => tint(new THREE.CircleGeometry(0.14, 12).translate(x, y, 0.152), 0x0c100f)),
   boxAt(0.34, 0.6, 0.2, 0, 2.6, 0.16, 0x1c2422),
 ]);
-/** 速克達：body 是車身色（實例顏色），其餘固定色。車頭朝 +Z */
-function scooter(body: boolean): THREE.BufferGeometry {
-  const wheel = (z: number) => tint(new THREE.TorusGeometry(0.19, 0.055, 6, 12).rotateY(Math.PI / 2).translate(0, 0.245, z), 0x1a1b1d);
-  return body
-    ? merge([boxAt(0.3, 0.34, 0.72, 0, 0.6, -0.42, 0xffffff), boxAt(0.34, 0.62, 0.1, 0, 0.66, 0.42, 0xffffff, -0.28), boxAt(0.2, 0.16, 0.34, 0, 0.5, 0.6, 0xffffff), boxAt(0.3, 0.2, 0.2, 0, 1, 0.4, 0xffffff)])
-    : merge([wheel(0.62), wheel(-0.6), boxAt(0.32, 0.08, 0.6, 0, 0.32, 0.08, 0x2a2c2f), boxAt(0.28, 0.12, 0.72, 0, 0.82, -0.38, 0x1d1e20), boxAt(0.62, 0.04, 0.05, 0, 1.06, 0.36, 0x1d1e20), ...[-1, 1].flatMap((k) => [boxAt(0.02, 0.2, 0.02, k * 0.26, 1.16, 0.34, 0x1d1e20), boxAt(0.13, 0.09, 0.02, k * 0.3, 1.28, 0.33, 0x2f3437)]), boxAt(0.18, 0.1, 0.03, 0, 1.0, 0.51, 0xe8eef0), boxAt(0.2, 0.08, 0.03, 0, 0.7, -0.79, 0xa01812), boxAt(0.22, 0.13, 0.02, 0, 0.5, -0.8, 0xf2f2ee), boxAt(0.07, 0.09, 0.42, -0.2, 0.34, -0.62, 0x55585c)]);
-}
-/** 騎士與安全帽（安全帽、上衣用實例顏色會太單調，直接固定幾種） */
-function rider(): THREE.BufferGeometry {
-  const skin = 0xc89a78;
-  return merge([
-    boxAt(0.4, 0.56, 0.24, 0, 1.18, -0.3, 0xffffff, 0.12), ...[-1, 1].flatMap((k) => [boxAt(0.15, 0.15, 0.46, k * 0.12, 0.92, -0.1, 0x2c3442), boxAt(0.13, 0.46, 0.14, k * 0.13, 0.62, 0.14, 0x2c3442), boxAt(0.1, 0.1, 0.56, k * 0.25, 1.22, 0.02, 0xffffff, 0.3), boxAt(0.1, 0.1, 0.12, k * 0.28, 1.1, 0.33, skin)]),
-    tint(new THREE.SphereGeometry(0.16, 10, 8).translate(0, 1.62, -0.24), 0xe4e4e0), boxAt(0.2, 0.14, 0.05, 0, 1.6, -0.1, 0x202428),
-  ]);
-}

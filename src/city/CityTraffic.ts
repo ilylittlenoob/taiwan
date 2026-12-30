@@ -2,12 +2,14 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import { clamp, lerp, rng } from '../core/math';
 import { Crash, MASS, poseOf, SCOOTER_MASS, throwRider, WRECK_FAR, type Mover } from '../traffic/Crash';
-import { Fleet, type Pose } from '../traffic/Fleet';
-import { MODELS, pickModel, type ModelId } from '../traffic/models';
+import { Crowd, someone, type CrowdLook, type Extra } from '../crowd/Crowd';
+import { Scooters } from '../crowd/Scooters';
+import type { Bike } from '../traffic/baked';
+import { Fleet, type FleetLook, type Pose } from '../traffic/Fleet';
+import { MODELS, paintOf, pickModel, type ModelId } from '../traffic/models';
 import { density, idm } from '../traffic/Traffic';
 import { signal, dirAt, type City, type Edge } from './CityData';
 import { SCOOTER_PAINT } from './CityStream';
-import type { CityKit } from './kit';
 import { clearance, lanesOf, parkable } from './tile';
 
 /**
@@ -40,6 +42,8 @@ export interface CityVehicle {
   side: number | null;
   signal: -1 | 0 | 1;
   crash: Crash;
+  /** 機車：車款、騎士、後座的人 */
+  rides: { bike: Bike; driver: Extra; friend: Extra | null } | null;
   /** 飛出去的騎士 */
   rider: RAPIER.RigidBody | null;
   pose: Pose;
@@ -53,6 +57,7 @@ const NEAR = 90;
 const FAR = 420;
 
 const UP = new THREE.Vector3(0, 1, 0);
+const ZERO = new THREE.Vector3();
 const turn = new THREE.Quaternion();
 /** 位置與姿態 → 矩陣 */
 function at(m: THREE.Matrix4, p: Pose): THREE.Matrix4 {
@@ -65,8 +70,10 @@ export class CityTraffic {
   readonly root = new THREE.Group();
   readonly vehicles: CityVehicle[] = [];
   readonly handles = new Map<number, CityVehicle>();
-  private readonly fleet = new Fleet(80);
-  private readonly riders: THREE.InstancedMesh[];
+  private readonly fleet: Fleet;
+  private readonly crowd: Crowd;
+  private readonly bikes: Scooters;
+  private readonly looks = rng(5151);
   private readonly glow: THREE.InstancedMesh;
   private readonly glowMat = new THREE.MeshBasicMaterial({ toneMapped: false });
   private movers: Mover[] = [];
@@ -80,26 +87,19 @@ export class CityTraffic {
   constructor(
     private readonly city: City,
     private readonly world: RAPIER.World,
-    kit: CityKit | null,
     /** 車數倍率（畫質） */
     private readonly scale = 1,
+    look?: FleetLook,
+    people?: CrowdLook,
   ) {
-    const mesh = (g: THREE.BufferGeometry | undefined, mat: THREE.Material | undefined) => {
-      const o = new THREE.InstancedMesh(g ?? new THREE.BufferGeometry(), mat ?? this.glowMat, 90);
-      if (g) g.userData.shared = true;
-      o.count = 0;
-      o.castShadow = o.receiveShadow = true;
-      o.frustumCulled = false;
-      o.setColorAt(0, new THREE.Color());
-      this.root.add(o);
-      return o;
-    };
-    this.riders = [mesh(kit?.geo.scooter, kit?.props), mesh(kit?.geo.scooterTrim, kit?.props), mesh(kit?.geo.rider, kit?.props)];
+    this.fleet = new Fleet(80, look);
+    this.crowd = new Crowd(90, { lod: [16, 48], cheap: false, ...look, ...people });
+    this.bikes = new Scooters(90, { lod: [16, 48], cheap: false, ...look, ...people });
     this.glow = new THREE.InstancedMesh(new THREE.BoxGeometry(0.16, 0.08, 0.05), this.glowMat, 180);
     this.glow.count = 0;
     this.glow.frustumCulled = false;
     this.glow.setColorAt(0, new THREE.Color());
-    this.root.add(this.fleet.root, this.glow);
+    this.root.add(this.fleet.root, this.crowd.root, this.bikes.root, this.glow);
   }
 
   /** 這台車被撞到了。回傳撞擊改變的速度（m/s） */
@@ -214,9 +214,11 @@ export class CityTraffic {
   render(night: boolean, eye?: THREE.Vector3): void {
     this.fleet.draw(this.vehicles.filter((v) => !v.scooter), (v) => v.pose, this.time, night, eye);
     const m = new THREE.Matrix4();
-    const white = new THREE.Color(0xffffff);
     const c = new THREE.Color();
-    let n = 0;
+    const seat = new THREE.Matrix4();
+    const blink = Math.floor(this.time * 2.6) % 2 === 0;
+    this.crowd.begin(eye ?? ZERO);
+    this.bikes.begin(eye ?? ZERO);
     let g = 0;
     const put = (v: CityVehicle, x: number, y: number, z: number, color: THREE.Color) => {
       if (g >= 180) return;
@@ -226,31 +228,32 @@ export class CityTraffic {
       this.glow.setColorAt(g++, color);
     };
     for (const v of this.vehicles) {
-      if (!v.scooter || n >= 90) continue;
+      if (!v.rides) continue;
       const lean = clamp(v.signal * v.v * 0.03, -0.25, 0.25);
       at(m, v.pose);
-      if (!v.pose.q && lean) m.multiply(new THREE.Matrix4().makeRotationZ(lean));
-      for (const o of this.riders) o.setMatrixAt(n, m);
-      if (v.rider) this.riders[2].setMatrixAt(n, at(m, poseOf(v.rider)));
-      this.riders[0].setColorAt(n, v.color);
-      this.riders[1].setColorAt(n, white);
-      this.riders[2].setColorAt(n, c.setHSL(((v.v0 * 97) % 10) / 10, 0.25, 0.62));
-      n++;
+      if (!v.pose.q && lean) m.multiply(seat.makeRotationZ(lean));
+      this.bikes.add(v.rides.bike, m, v.color, { brake: v.braking, night, signal: blink ? v.signal : 0 });
+      if (v.rider) at(m, poseOf(v.rider));
+      this.crowd.add(v.rides.driver, m, v.rider ? 'fall' : 'ride');
+      if (v.rides.friend) this.crowd.add(v.rides.friend, v.rider ? m.multiply(seat.makeTranslation(0.3, 0.1, -0.5)) : m, v.rider ? 'fall' : 'pillion');
+      // 遠處的車燈放大才看得到
+      if (eye && Math.hypot(v.pose.x - eye.x, v.pose.z - eye.z) < 45) continue;
       // 台灣的機車白天也開頭燈
       put(v, 0, 1, 0.54, c.set(0xfff0d0).multiplyScalar(night ? 4 : 1.4));
       put(v, 0, 0.7, -0.82, c.set(0xff2a1a).multiplyScalar(v.braking ? (night ? 3 : 1.5) : night ? 1 : 0.5));
     }
-    for (const o of [...this.riders, this.glow]) {
-      o.count = o === this.glow ? g : n;
-      o.instanceMatrix.needsUpdate = true;
-      o.instanceColor!.needsUpdate = true;
-    }
+    this.crowd.end();
+    this.bikes.end();
+    this.glow.count = g;
+    this.glow.visible = g > 0;
+    this.glow.instanceMatrix.needsUpdate = this.glow.instanceColor!.needsUpdate = g > 0;
   }
 
   dispose(): void {
     for (const v of [...this.vehicles]) this.remove(v);
     this.fleet.dispose();
-    for (const o of this.riders) o.dispose();
+    this.crowd.dispose();
+    this.bikes.dispose();
     this.glow.geometry.dispose();
     this.glow.dispose();
     this.glowMat.dispose();
@@ -423,9 +426,9 @@ export class CityTraffic {
     const crash = new Crash(this.world, { width: w, height: h, length: l, mass: scooter ? SCOOTER_MASS : MASS[look.kind], light: scooter });
     const paints = scooter ? SCOOTER_PAINT : PAINT;
     const v: CityVehicle = {
-      scooter, model, length: l, color: new THREE.Color((!scooter && look.paint) || paints[Math.floor(this.r() * paints.length)]), edge, forward, s, next: this.choose(edge, forward), last: null,
+      scooter, model, length: l, color: new THREE.Color(scooter ? paints[Math.floor(this.r() * paints.length)] : paintOf(model, this.r(), paints)), edge, forward, s, next: this.choose(edge, forward), last: null,
       lane: scooter ? Math.floor(this.r() * 2) : Math.floor(this.r() * lanesOf(edge)), v: (SPEED[edge.cls] / 3.6) * 0.7, v0: (SPEED[edge.cls] / 3.6) * (0.85 + this.r() * 0.35),
-      rate: 1, wait: 0, braking: false, stunned: 0, hazard: false, side: null, signal: 0, crash, rider: null, pose: { x: 0, y: 0, z: 0, yaw: 0 },
+      rate: 1, wait: 0, braking: false, stunned: 0, hazard: false, side: null, signal: 0, crash, rider: null, rides: scooter ? { bike: this.looks() < 0.27 ? 'escooter' : 'scooter', driver: someone(this.looks, true), friend: this.looks() < 0.14 ? someone(this.looks, true) : null } : null, pose: { x: 0, y: 0, z: 0, yaw: 0 },
     };
     v.v0 = Math.max(v.v0, 9 + this.r() * 5);
     this.handles.set(crash.handle, v);

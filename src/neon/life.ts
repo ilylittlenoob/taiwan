@@ -1,74 +1,16 @@
 import * as THREE from 'three';
 import { clamp, rng } from '../core/math';
 import type { Quality } from '../core/quality';
-import { weathered } from '../env/atmosphere';
 import { CURB, GATE } from './layout';
 import { ADD, NEON_VOLUME, type NeonUniforms } from './materials';
-import { at, hex, Mesh, shift, WORLD, type V3 } from './mesh';
-import { pack, type Packed } from './pack';
+import { hex, Mesh, WORLD, type V3 } from './mesh';
+import { Crowd, crowdLook, someone, type Extra } from '../crowd/Crowd';
+import { clothing, Umbrellas } from '../crowd/Umbrellas';
+import { geometryOf } from './geometry';
 import type { NeonPlan } from './plan';
 
-export function geometryOf(m: Mesh | Packed): THREE.BufferGeometry {
-  const a = 'half' in m ? m : pack(m.arrays);
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(a.position, 3));
-  g.setAttribute('normal', new THREE.InterleavedBufferAttribute(new THREE.InterleavedBuffer(a.normal, 4), 3, 0, true));
-  g.setAttribute('uv', new THREE.BufferAttribute(a.uv, 2));
-  // three 只看這個記號分辨半精度浮點數與整數
-  const tint = Object.assign(new THREE.InterleavedBuffer(a.half, 4), { isFloat16BufferAttribute: true });
-  g.setAttribute('color', new THREE.InterleavedBufferAttribute(tint, 3, 0));
-  g.setAttribute('extra', new THREE.Float16BufferAttribute(a.extra, 4));
-  g.setIndex(new THREE.BufferAttribute(a.index, 1));
-  if (a.ball) g.boundingSphere = new THREE.Sphere(new THREE.Vector3(a.ball[0], a.ball[1], a.ball[2]), a.ball[3]);
-  return g;
-}
+export { geometryOf };
 
-/** 行人：身體、頭、會擺動的手腳。extra.y：1、-1 左右腳，2、-2 左右手 */
-export function person(): Mesh {
-  const m = new Mesh();
-  const limb = (x: number, y0: number, y1: number, r0: number, r1: number, id: number, c: number) => {
-    m.paint(hex(c), 'smooth');
-    m.extra[1] = id;
-    m.lathe(shift(WORLD, x, y0, 0), 0, 0, [[r0 * 0.7, 0], [r0, 0.04], [r1, y1 - y0]], 7);
-  };
-  for (const s of [1, -1]) {
-    limb(0.09 * s, 0.02, 0.86, 0.055, 0.085, s, 0x1c2026);
-    m.paint(hex(0x0c0d10), 'smooth');
-    m.extra[1] = s;
-    m.slab(WORLD, 0.09 * s - 0.05, 0.09 * s + 0.05, 0, 0.09, -0.09, 0.17, 0.02);
-  }
-  // 外套：下襬寬一點，顏色由實例決定
-  m.paint([1, 1, 1], 'smooth');
-  m.lathe(WORLD, 0, 0, [[0.19, 0.68], [0.21, 0.72], [0.17, 1.02], [0.2, 1.3], [0.19, 1.42], [0.07, 1.5]], 12);
-  limb(-0.23, 0.82, 1.4, 0.045, 0.06, -2, 0xffffff);
-  // 右手舉著傘
-  m.paint([1, 1, 1], 'smooth');
-  m.tube([at(WORLD, 0.2, 1.38, 0), at(WORLD, 0.26, 1.14, 0.1), at(WORLD, 0.16, 1.26, 0.27)], 0.05, 6);
-  m.paint(hex(0xb98a68), 'smooth');
-  m.lathe(WORLD, 0, 0, [[0.055, 1.48], [0.06, 1.53], [0.098, 1.6], [0.105, 1.67], [0.085, 1.75], [0.02, 1.79]], 10);
-  m.paint(hex(0x14100e), 'smooth');
-  m.lathe(shift(WORLD, 0, 0, -0.018), 0, 0, [[0.108, 1.63], [0.115, 1.7], [0.09, 1.78], [0.02, 1.815]], 10);
-  return m;
-}
-/** 雨傘：八片傘面、發光的傘柄 */
-export function umbrella(): [Mesh, Mesh] {
-  const [cloth, rod] = [new Mesh(), new Mesh()];
-  cloth.paint([1, 1, 1], 'smooth');
-  const top = (u: number, v: number): V3 => {
-    const a = u * Math.PI * 2;
-    const seg = Math.abs((((u * 8) % 1) + 1) % 1 - 0.5) * 2;
-    const r = v * 0.58 * (0.94 + 0.06 * seg);
-    return [0.16 + Math.cos(a) * r, 2.22 - v * v * 0.24 + (1 - seg) * v * v * 0.035, 0.27 + Math.sin(a) * r];
-  };
-  cloth.surface(top, 32, 5, [1, 1], true);
-  cloth.surface((u, v) => {
-    const p = top(u, v);
-    return [p[0], p[1] - 0.008, p[2]];
-  }, 32, 5);
-  rod.paint([1, 1, 1], 'smooth');
-  rod.tube([at(WORLD, 0.16, 1.2, 0.27), at(WORLD, 0.16, 2.3, 0.27)], 0.013, 6, true);
-  return [cloth, rod];
-}
 /** 飛行車：車身與前後燈（車頭朝 +Z） */
 export function flyer(): [Mesh, Mesh] {
   const [body, lights] = [new Mesh(), new Mesh()];
@@ -89,34 +31,6 @@ export function flyer(): [Mesh, Mesh] {
   return [body, lights];
 }
 
-export const COATS = [0x1a1d24, 0x24323e, 0x3c2430, 0x4a4438, 0x202c26, 0x5a1c24, 0x6a6e74, 0x1c2a4a];
-export const BROLLY = [0x101318, 0x18222c, 0x4a1420, 0x122c3c, 0x3a3c40, 0x5a3a10, 0x1c1430];
-export const SHAFT = [0x18e0ff, 0xff2a9d, 0xffa030, 0x8a4dff, 0xdfeaff];
-
-/** 衣服的材質；legs：手腳依走過的距離擺動 */
-export function clothing(q: Quality, o: THREE.MeshStandardMaterialParameters, legs: boolean): THREE.Material {
-  const { roughness, ...rest } = o;
-  const mat = weathered(q.cheapMaterials ? new THREE.MeshLambertMaterial(rest) : new THREE.MeshStandardMaterial({ roughness, ...rest }), 'object');
-  if (!legs) return mat;
-  const compile = mat.onBeforeCompile;
-  mat.onBeforeCompile = (s, gl) => {
-    compile.call(mat, s, gl);
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 extra;').replace('#include <begin_vertex>', /* glsl */ `#include <begin_vertex>
-      if (extra.y != 0.0) {
-        // 腳步由走過的距離決定，不會滑步
-        float stride = sin((instanceMatrix[3].x + instanceMatrix[3].z) * 4.4 + instanceMatrix[3].y * 3.0);
-        bool arm = abs(extra.y) > 1.5;
-        float hip = arm ? 1.4 : 0.86;
-        float a = stride * sign(extra.y) * (arm ? 0.45 : 0.5);
-        float down = hip - transformed.y;
-        transformed.z += sin(a) * down;
-        transformed.y = hip - cos(a) * down + (transformed.y < 0.1 ? max(0.0, a) * 0.12 : 0.0);
-      }`);
-  };
-  mat.customProgramCacheKey = () => 'neon-person';
-  return mat;
-}
-
 export interface Walker {
   a: V3;
   b: V3;
@@ -125,6 +39,10 @@ export interface Walker {
   dir: 1 | -1;
   v: number;
   umbrella: boolean;
+  who: Extra;
+  /** 走過的距離（腳步由它決定，不會滑步）、停下來的程度 */
+  walked: number;
+  halt: number;
 }
 
 /** 街上會動的東西：行人與雨傘、蒸氣、水花、空中交通、光束、環繞城樓的全息鯉魚 */
@@ -132,9 +50,8 @@ export class NeonLife {
   readonly root = new THREE.Group();
   /** 有真正形狀、要畫影子的 */
   readonly movers = new THREE.Group();
-  private readonly people: THREE.InstancedMesh;
-  private readonly cloth: THREE.InstancedMesh;
-  private readonly rods: THREE.InstancedMesh;
+  private readonly people: Crowd;
+  private readonly umbrellas: Umbrellas;
   private readonly walkers: Walker[] = [];
   private readonly flyers: THREE.InstancedMesh[] = [];
   private readonly paths: { p: V3[]; s: number[]; length: number; v: number; lane: number; t: number; size: number }[] = [];
@@ -144,15 +61,15 @@ export class NeonLife {
 
   constructor(plan: NeonPlan, q: Quality, U: NeonUniforms) {
     const r = rng(777);
+    const looks = rng(778);
     this.uniforms = { uTime: { value: 0 }, uRain: U.uRain, uDamp: { value: 1 } };
-    const cloth = (o: THREE.MeshStandardMaterialParameters, legs: boolean) => clothing(q, o, legs);
     // 每段路一到三個人，依畫質減量
     const share = 0.25 + 0.75 * q.props;
     for (const w of plan.walks)
       for (let i = 0; i < 2; i++) {
         if (r() > 0.62 * share) continue;
         const length = Math.hypot(w.b[0] - w.a[0], w.b[2] - w.a[2]);
-        this.walkers.push({ a: w.a, b: w.b, length, t: r() * length, dir: r() < 0.5 ? 1 : -1, v: 0.8 + r() * 0.7, umbrella: w.umbrella });
+        this.walkers.push({ a: w.a, b: w.b, length, t: r() * length, dir: r() < 0.5 ? 1 : -1, v: 0.8 + r() * 0.7, umbrella: w.umbrella, who: someone(looks), walked: r() * 9, halt: 0 });
       }
     const n = Math.max(1, this.walkers.length);
     const inst = (g: THREE.BufferGeometry, m: THREE.Material, count: number, shadow: boolean) => {
@@ -162,17 +79,9 @@ export class NeonLife {
       o.frustumCulled = false;
       return o;
     };
-    this.people = inst(geometryOf(person()), cloth({ vertexColors: true, roughness: 0.7 }, true), n, true);
-    const [top, rod] = umbrella().map(geometryOf);
-    this.cloth = inst(top, cloth({ vertexColors: true, roughness: 0.35 }, false), n, true);
-    this.rods = inst(rod, new THREE.MeshBasicMaterial({ vertexColors: true }), n, false);
-    const c = new THREE.Color();
-    this.walkers.forEach((_, i) => {
-      this.people.setColorAt(i, c.setHex(COATS[Math.floor(r() * COATS.length)]).multiplyScalar(0.6 + r() * 0.8));
-      this.cloth.setColorAt(i, c.setHex(BROLLY[Math.floor(r() * BROLLY.length)]).multiplyScalar(1.3));
-      this.rods.setColorAt(i, c.setHex(SHAFT[Math.floor(r() * SHAFT.length)]).multiplyScalar(3));
-    });
-    this.movers.add(this.people, this.cloth, this.rods);
+    this.people = new Crowd(n, crowdLook(q));
+    this.umbrellas = new Umbrellas(n, q, true);
+    this.movers.add(this.people.root, this.umbrellas.root);
 
     // 空中交通：第一條是高架道路，其餘在樓與樓之間
     plan.flights.forEach((p, k) => {
@@ -182,7 +91,7 @@ export class NeonLife {
       for (let i = 0; i < count; i++) for (const lane of [1, -1]) this.paths.push({ p, s, length: s[s.length - 1], v: (k ? 21 : 13) + r() * 8, lane: lane * (k ? 5 + r() * 3 : 2), t: ((i + r() * 0.6) / count) * s[s.length - 1], size: k ? 1 + r() * 0.7 : 0.95 });
     });
     const [hull, lights] = flyer().map(geometryOf);
-    this.flyers.push(inst(hull, cloth({ vertexColors: true, roughness: 0.3 }, false), this.paths.length, false), inst(lights, new THREE.MeshBasicMaterial({ vertexColors: true }), this.paths.length, false));
+    this.flyers.push(inst(hull, clothing(q, { vertexColors: true, roughness: 0.3 }), this.paths.length, false), inst(lights, new THREE.MeshBasicMaterial({ vertexColors: true }), this.paths.length, false));
     this.root.add(this.movers, ...this.flyers);
 
     this.root.add(this.steam(plan, q, U));
@@ -391,7 +300,7 @@ export class NeonLife {
   }
 
   /** wind：風力；rain、haze：雨勢與水氣（光束只在有水氣時明顯） */
-  update(dt: number, wind: number, rain: number, haze: number, player: THREE.Vector3 | null): void {
+  update(dt: number, wind: number, rain: number, haze: number, player: THREE.Vector3 | null, eye: THREE.Vector3): void {
     this.time += dt;
     this.uniforms.uTime.value = this.time;
     this.uniforms.uDamp.value = 0.35 + haze * 1.3;
@@ -401,12 +310,15 @@ export class NeonLife {
     const e = new THREE.Euler();
     const one = new THREE.Vector3(1, 1, 1);
     const pos = new THREE.Vector3();
-    const none = new THREE.Matrix4().makeScale(0, 0, 0);
+    this.people.begin(eye);
     this.walkers.forEach((w, i) => {
       const [dx, dz] = [(w.b[0] - w.a[0]) / w.length, (w.b[2] - w.a[2]) / w.length];
       // 車子靠近時停下來
       const near = player && Math.hypot(player.x - w.a[0] - dx * w.t, player.z - w.a[2] - dz * w.t) < 3.2;
-      if (!near) w.t += w.dir * w.v * dt;
+      w.halt = clamp(w.halt + (near ? dt : -dt) * 4, 0, 1);
+      const go = w.v * dt * (1 - w.halt);
+      w.t += w.dir * go;
+      w.walked += go;
       if (w.t < 0 || w.t > w.length) {
         w.t = clamp(w.t, 0, w.length);
         w.dir = -w.dir as 1 | -1;
@@ -414,21 +326,13 @@ export class NeonLife {
       const side = w.dir * 0.28;
       pos.set(w.a[0] + dx * w.t - dz * side, CURB, w.a[2] + dz * w.t + dx * side);
       const yaw = Math.atan2(dx * w.dir, dz * w.dir);
-      turn.setFromEuler(e.set(0, yaw, 0));
-      this.people.setMatrixAt(i, m.compose(pos, turn, one));
-      if (!w.umbrella || rain < 0.02) {
-        this.cloth.setMatrixAt(i, none);
-        this.rods.setMatrixAt(i, none);
-        return;
-      }
-      // 傘迎著風傾斜，陣風來時晃動
-      const gust = (0.05 + 0.04 * Math.sin(this.time * 2.3 + i * 1.7)) * wind;
-      turn.setFromEuler(e.set(gust * Math.cos(yaw) * 0.5, yaw, gust * Math.sin(yaw) * 0.85));
-      m.compose(pos, turn, one);
-      this.cloth.setMatrixAt(i, m);
-      this.rods.setMatrixAt(i, m);
+      m.makeRotationY(yaw).setPosition(pos);
+      const wet = w.umbrella && rain >= 0.02;
+      this.people.walk(w.who, m, wet, w.walked, w.halt);
+      if (wet) this.umbrellas.add(m, this.people.handles[w.who.kind], w.who.size, i, this.time, wind);
     });
-    for (const o of [this.people, this.cloth, this.rods]) o.instanceMatrix.needsUpdate = true;
+    this.people.end();
+    this.umbrellas.end();
 
     this.paths.forEach((f, i) => {
       f.t = (f.t + f.v * dt) % f.length;

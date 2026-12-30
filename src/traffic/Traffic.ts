@@ -4,8 +4,8 @@ import { clamp, rng } from '../core/math';
 import type { RoadPath } from '../levels/RoadPath';
 import { kmAt, type LevelDefinition } from '../levels/types';
 import { Crash, MASS, WRECK_FAR, type Mover } from './Crash';
-import { Fleet, type Pose } from './Fleet';
-import { MODELS, pickModel, type ModelId } from './models';
+import { Fleet, type FleetLook, type Pose } from './Fleet';
+import { MODELS, paintOf, pickModel, type ModelId } from './models';
 
 /**
  * 國道車流：小客車、休旅車、貨車、聯結車、客運。跟車用 IDM（智慧駕駛模型），
@@ -88,7 +88,7 @@ export function density(hour: number): number {
 /** 塞車路段（路線里程 km）：國1 湖口到新竹 */
 const JAMS: Record<string, [number, number][]> = { n1s: [[78, 95]] };
 
-const PAINTS = [0xf2f2f0, 0xe8e8e6, 0x1c1d20, 0x8c9196, 0xb9bcc0, 0x2b3d5e, 0x7a1c1c, 0x2f4a3a, 0xd8c9a8, 0x5b6068];
+const PAINTS = [0xf2f2f0, 0xe8e8e6, 0x33363b, 0x8c9196, 0xb9bcc0, 0x2b3d5e, 0x7a1c1c, 0x2f4a3a, 0xd8c9a8, 0x5b6068];
 const HEAVY_PAINTS = [0xf4f4f2, 0x2a6db5, 0x1f8a4c, 0xd84c2a, 0xe8c42a, 0x9aa0a4];
 
 export class Traffic {
@@ -107,7 +107,7 @@ export class Traffic {
   private def: LevelDefinition;
   private readonly lanes: number[];
   private readonly max = 160;
-  private readonly fleet = new Fleet(160);
+  private readonly fleet: Fleet;
 
   constructor(
     road: RoadPath,
@@ -115,7 +115,9 @@ export class Traffic {
     private readonly world: RAPIER.World,
     /** 車數倍率（畫質） */
     public scale = 1,
+    look?: FleetLook,
   ) {
+    this.fleet = new Fleet(160, look);
     this.road = road;
     this.def = def;
     this.lanes = road.w.lanes ?? [1.75];
@@ -300,7 +302,7 @@ export class Traffic {
     const v: Vehicle = {
       id: this.next++, kind, model, dir, s, v: v0 * this.jam(s) * (merging ? 0.7 : 1), v0, lane, pos: merging ? lane + 0.75 : lane, target: lane,
       signal: merging ? -1 : 0, signalTime: merging ? 1.5 : 0, exiting: false, exitAt: 0, stunned: 0, braking: false, aside: false, hazard: false, at: { x: 0, y: 0, z: 0, yaw: 0 },
-      color: new THREE.Color(look.paint ?? paints[Math.floor(this.r() * paints.length)]), crash: new Crash(this.world, { width: look.width, height: look.height, length: look.length, mass: MASS[look.kind] }), think: this.r() * 2,
+      color: new THREE.Color(paintOf(model, this.r(), paints)), crash: new Crash(this.world, { width: look.width, height: look.height, length: look.length, mass: MASS[look.kind] }), think: this.r() * 2,
     };
     this.handles.set(v.crash.handle, v);
     this.vehicles.push(v);

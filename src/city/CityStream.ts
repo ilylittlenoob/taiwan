@@ -4,7 +4,9 @@ import { drain, Gradually, type Step } from '../core/pause';
 import type { Quality } from '../core/quality';
 import { railHeights } from './rails';
 import { BARRIER_GROUP, groups, ROAD_GROUP, SOLID } from '../levels/RoadCollision';
-import { MODEL_LIST, type ModelId } from '../traffic/models';
+import { BIKES, type Parkable } from '../traffic/baked';
+import { paintOf, type ModelId } from '../traffic/models';
+import { Parked } from './Parked';
 import { signal, type City, type CityTileData } from './CityData';
 import type { CityReply, CityRequest } from './cityWorker';
 import { prepareMesh } from './meshPrep';
@@ -22,7 +24,7 @@ const HYSTERESIS = 250;
 /** 同時交給 worker 的格數 */
 const INFLIGHT = 3;
 
-const CARS: ModelId[] = MODEL_LIST.filter((m) => ['hatch', 'sedan', 'crossover', 'suv', 'taxi'].includes(m));
+const CARS: ModelId[] = ['hatch', 'sedan', 'crossover', 'suv', 'taxi', 'hatch', 'sedan', 'ev', 'crossover', 'van', 'minitruck'];
 const PAINT = [0xf2f2f0, 0xe8e8e6, 0x24262a, 0x8c9196, 0xb9bcc0, 0x2b3d5e, 0x7a1c1c, 0xd8c9a8, 0x5b6068, 0xf4f4f2];
 export const SCOOTER_PAINT = [0xf4f4f2, 0x1f2124, 0xb8252a, 0x2c5f9e, 0xd9d2c0, 0x4c5a58];
 
@@ -69,6 +71,7 @@ export class CityStream {
   private time = 0;
   /** 行駛中載入街區的工作，每幀做一點 */
   private readonly work = new Gradually();
+  private readonly parked: Parked;
   private tick = 0;
 
   constructor(
@@ -83,6 +86,8 @@ export class CityStream {
     this.nz = (bounds[3] - bounds[1]) / tile;
     this.near = q.streetRange;
     this.kit = look?.kit ?? new CityKit(q);
+    this.parked = new Parked(this.kit, q.trafficLod);
+    this.root.add(this.parked.root);
   }
 
   /** 遠景、鐵路、天際線，分步建；做完才能 update */
@@ -125,7 +130,7 @@ export class CityStream {
   attach(world: RAPIER.World): Set<number> {
     this.physics = { world, barriers: this.physics?.barriers ?? new Set() };
     this.props?.dispose();
-    this.props = new Breakables(world, (x, z) => this.nearby(x, z), (x, z) => this.cut(x, z));
+    this.props = new Breakables(world, (x, z) => this.nearby(x, z), (x, z) => this.cut(x, z), (id) => this.kit.cars[id][0]);
     this.root.add(this.props.root);
     return this.physics.barriers;
   }
@@ -165,6 +170,7 @@ export class CityStream {
           if (s) o.visible = Math.hypot(s.center.x - at.x, s.center.z - at.z) < this.near + s.radius;
         }
     }
+    this.parked.update(camera, () => this.cars(), this.props?.broken);
     this.work.run();
     for (const t of this.tiles.values()) if (t.signals && this.distance(t, at.x, at.z) < 500) this.lights(t.signals);
   }
@@ -187,6 +193,7 @@ export class CityStream {
     this.root.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
     this.skyline.dispose();
     this.root.clear();
+    this.parked.dispose();
     this.kit.dispose();
   }
 
@@ -438,22 +445,24 @@ export class CityStream {
     yield;
     if (gone()) return;
     if (full) {
-      put('scooter', kit.geo.scooter, kit.props, SCOOTER_PAINT);
-      yield;
-      if (gone()) return;
-      put('scooter', kit.geo.scooterTrim, kit.props, [0xffffff]);
+      const s = m.spots.scooter;
+      for (const [k, id] of BIKES.entries()) {
+        const mine: number[] = [];
+        // 電動的約佔四分之一
+        for (let i = 0; s && i < s.length; i += 5) if (+((Math.abs(Math.round(s[i] * 7 + s[i + 2] * 13)) % 4) === 0) === k) mine.push(...s.subarray(i, i + 5));
+        this.street(g, new Float32Array(mine), kit.cars[id][2], kit.car, SCOOTER_PAINT, 'scooter', id);
+        yield;
+        if (gone()) return;
+      }
     }
     const cars = m.spots.car;
     if (cars?.length)
-      for (const [k, id] of CARS.entries()) {
+      for (const id of new Set(CARS)) {
         yield;
         if (gone()) return;
         const mine: number[] = [];
-        for (let i = 0; i < cars.length; i += 5) if (cars[i + 4] % CARS.length === k) mine.push(...cars.subarray(i, i + 5));
-        const list = new Float32Array(mine);
-        const model = kit.cars[id]!;
-        this.street(g, list, model.paint, kit.props, id === 'taxi' ? [0xf2c21c] : PAINT, 'car', id);
-        this.street(g, list, model.trim, kit.props, [0xffffff], 'car', id);
+        for (let i = 0; i < cars.length; i += 5) if (CARS[cars[i + 4] % CARS.length] === id) mine.push(...cars.subarray(i, i + 5));
+        this.street(g, new Float32Array(mine), kit.cars[id][2], kit.car, PAINT.map((_, i) => paintOf(id, i / PAINT.length, PAINT)), 'car', id);
       }
     g.updateMatrixWorld(true);
   }
@@ -474,7 +483,7 @@ export class CityStream {
     return [...cells.values()].map((v) => new Float32Array(v));
   }
 
-  private street(g: THREE.Group, s: Spots | undefined, geo: THREE.BufferGeometry, mat: THREE.Material, colors?: number[], kind?: BreakKind, model?: ModelId): void {
+  private street(g: THREE.Group, s: Spots | undefined, geo: THREE.BufferGeometry, mat: THREE.Material, colors?: number[], kind?: BreakKind, model?: Parkable): void {
     for (const part of this.split(s)) {
       const o = this.spots(part, geo, mat, colors, kind, model)!;
       o.userData.near = true;
@@ -492,7 +501,7 @@ export class CityStream {
   }
 
   /** 每 5 個數一個實例；有 colors 時第 5 個數是顏色編號，否則是大小 */
-  private spots(s: Spots | undefined, geo: THREE.BufferGeometry, mat: THREE.Material, colors?: number[], kind?: BreakKind, model?: ModelId): THREE.InstancedMesh | null {
+  private spots(s: Spots | undefined, geo: THREE.BufferGeometry, mat: THREE.Material, colors?: number[], kind?: BreakKind, model?: Parkable): THREE.InstancedMesh | null {
     if (!s?.length) return null;
     geo.userData.shared = true;
     const n = s.length / 5;
@@ -515,6 +524,12 @@ export class CityStream {
       o.userData.flat = mat === this.kit.pool;
     }
     return o;
+  }
+
+  /** 看得到的、停在路邊的車與機車 */
+  private *cars(): Generator<THREE.InstancedMesh> {
+    for (const t of this.tiles.values())
+      for (const o of t.detail?.children ?? []) if (o.visible && (o.userData.prop as PropTag | undefined)?.model) yield o as THREE.InstancedMesh;
   }
 
   /** 車子附近、撞得斷的那些實例網格 */

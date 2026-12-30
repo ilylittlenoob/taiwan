@@ -1,3 +1,5 @@
+import { crowdLook } from '../crowd/Crowd';
+import { fleetLook } from '../traffic/Fleet';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { Vector3, type Mesh, type Object3D, type WebGLRenderer } from 'three';
 import { CityLevel } from '../city/CityLevel';
@@ -136,8 +138,8 @@ export class Ahead {
     await this.pause();
     if (this.dead) return;
     const { quality, traffic } = this.host;
-    if (level instanceof CityLevel) this.traffic = new CityTraffic(level.world.city, world, level.kit, quality.traffic);
-    else if (def.motorway && traffic) this.traffic = new Traffic(level.road, def, world, quality.traffic);
+    if (level instanceof CityLevel) this.traffic = new CityTraffic(level.world.city, world, quality.traffic, fleetLook(quality), crowdLook(quality));
+    else if (def.motorway && traffic) this.traffic = new Traffic(level.road, def, world, quality.traffic, fleetLook(quality));
     this.spot = this.landing(level);
     if (!this.spot) this.failed = true;
   }

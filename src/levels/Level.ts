@@ -119,7 +119,7 @@ export class Level {
   }
   /** 關卡裡會動的東西：烘焙陰影時要避開 */
   get movers(): Object3D[] {
-    return [];
+    return this.landmarks ? [this.landmarks.life.movers] : [];
   }
   /** 目前的路名；沒有時畫面顯示里程 */
   place(_x: number, _z: number): string | null {
@@ -222,6 +222,7 @@ export class Level {
       root.add(this.landmarks.root);
     }
     if (q.cheapMaterials) cheapen(root);
+    if (this.landmarks) root.add(this.landmarks.life.root);
     root.updateMatrixWorld(true);
     // 同一段的近、遠模型要用同一個切換距離
     root.traverse((o) => o instanceof InstancedMesh && this.cull(o));
@@ -272,8 +273,9 @@ export class Level {
       cheapen(far);
       cheapen(this.landmarks.root);
     }
+    root.add(this.landmarks.life.root);
     root.updateMatrixWorld(true);
-    this.landmarks.root.traverse((o) => o instanceof InstancedMesh && this.cull(o));
+    for (const o of [this.landmarks.root, this.landmarks.life.parked]) o.traverse((o) => o instanceof InstancedMesh && this.cull(o));
   }
 
   private cull(o: InstancedMesh): void {
@@ -295,7 +297,7 @@ export class Level {
     const jump = this.seen.distanceTo(camera) > 20;
     this.seen.copy(camera);
     this.blades?.update(camera, jump);
-    this.landmarks?.update(dt);
+    this.landmarks?.life.update(dt, camera);
   }
 
   /** 在隧道內的程度 0~1，洞口附近漸變 */
@@ -314,6 +316,7 @@ export class Level {
     this.stream?.dispose();
     this.stream = null;
     this.culled = [];
+    this.landmarks?.life.dispose();
     this.landmarks = null;
     this.release?.();
     this.release = null;

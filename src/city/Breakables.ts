@@ -2,6 +2,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import { BARRIER_GROUP, DEBRIS_GROUP, groups, ROAD_GROUP } from '../levels/RoadCollision';
 import { HELD, LOOSE, MASS, poseOf, SCOOTER_MASS, type Mover } from '../traffic/Crash';
+import type { Parkable } from '../traffic/baked';
 import { MODELS, type ModelId } from '../traffic/models';
 import type { Spots } from './tile';
 
@@ -15,7 +16,7 @@ export type BreakKind = 'pole' | 'lamp' | 'signal' | 'tree' | 'far' | 'palm' | '
 export interface PropTag {
   kind: BreakKind;
   at: Spots;
-  model?: ModelId;
+  model?: Parkable;
 }
 
 /** 質量（公斤）、碰撞方塊的半邊長與中心高度；樹冠是一顆球 [半徑, 高度] */
@@ -42,7 +43,7 @@ const FAR = 95;
 interface Item {
   key: string;
   kind: BreakKind;
-  model?: ModelId;
+  model?: Parkable;
   x: number;
   y: number;
   z: number;
@@ -80,6 +81,8 @@ export class Breakables {
     private readonly around: (x: number, z: number) => Iterable<THREE.InstancedMesh>,
     /** 電線桿倒了：接在上面的電線也拿掉 */
     private readonly cut: (x: number, z: number) => void,
+    /** 車子被撞開後用最精細的模型 */
+    private readonly fine?: (model: ModelId) => THREE.BufferGeometry,
   ) {}
 
   /** 每個物理步呼叫一次（world.step 之後） */
@@ -139,7 +142,7 @@ export class Breakables {
       const tag = mesh.userData.prop as PropTag;
       const k = index(tag, o);
       if (k < 0) continue;
-      const one = new THREE.InstancedMesh(mesh.geometry, mesh.material, 1);
+      const one = new THREE.InstancedMesh((tag.model && this.fine?.(tag.model as ModelId)) || mesh.geometry, mesh.material, 1);
       if (mesh.instanceColor) {
         mesh.getColorAt(k, color);
         one.setColorAt(0, color);
@@ -219,7 +222,7 @@ export class Breakables {
     const add = (d: RAPIER.ColliderDesc, mass: number) => this.world.createCollider(d.setMass(mass).setFriction(0.6).setRestitution(0.2).setCollisionGroups(HELD).setContactForceEventThreshold(1500), body);
     let main: RAPIER.Collider;
     if (o.kind === 'car') {
-      const m = MODELS[o.model!];
+      const m = MODELS[o.model as ModelId];
       main = add(RAPIER.ColliderDesc.roundCuboid(m.width / 2 - 0.08, m.height / 2 - 0.11, m.length / 2 - 0.08, 0.08).setTranslation(0, m.height / 2 + 0.04, 0), MASS[m.kind]);
     } else {
       const { mass, half, y, crown } = BODY[o.kind];

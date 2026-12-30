@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { setTraffic } from '../traffic/baked';
 import { checkModels } from '../traffic/modelCheck';
 import { MODEL_LIST, MODELS } from '../traffic/models';
 import { checkDriver } from '../driver/check';
@@ -276,6 +277,9 @@ export async function main(read: (file: string) => Promise<Uint8Array>, only?: s
     for (const i of mine) console.log(`    ${i.level === 'red' ? '紅' : '黃'} ${i.kind} ${i.part}：${i.detail}`);
   }
   // 路上的 AI 車款
+  const { gunzipSync } = await import('node:zlib');
+  const raw = gunzipSync(await read('models/traffic.bin.gz'));
+  setTraffic(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length) as ArrayBuffer);
   const models = checkModels();
   console.log('\nAI 車');
   for (const id of MODEL_LIST) {

@@ -11,10 +11,12 @@ from car import _mx
 ID = opt('--car')
 SPECS = opt('--specs') or os.path.join(HERE, '../../data/models/cars.json')
 if not os.path.exists(SPECS): subprocess.run(['node', os.path.join(HERE, '../car-specs.mjs'), SPECS], check=True)
-CAR = json.load(open(SPECS))[ID]
+if ID.startswith('ai-'):   # 路上的 AI 車：尺寸與造型在 traffic_cars.py
+    import traffic_cars; CAR = traffic_cars.SPECS[ID]
+else: CAR = json.load(open(SPECS))[ID]
 S = CAR['shape']
 from street_cars import CARS, RP
-T = CARS[ID]
+T = traffic_cars.CARS[ID] if ID.startswith('ai-') else CARS[ID]
 lin = lambda h, k=1: tuple(k * (((h >> i & 255) / 255) ** 2.2) for i in (16, 8, 0))
 rect = lambda x0, y0, x1, y1: [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
 ell = lambda x, y, a, c=None, n=28: [(x + math.cos(2 * math.pi * i / n) * a, y + math.sin(2 * math.pi * i / n) * (c or a)) for i in range(n)]
@@ -515,7 +517,7 @@ def opened():
 
 
 ex, ey, ez = EYE(sys.modules['__main__'])
-VIEWS = {'open': opened, 'fov': .92, 'lift': .06, 'fill': [((0, ROOF - .2, RF - .2), (1, .92, .8), 1.0)], 'cabin': {'cabin': ((ex, ey, ez), (.10, ey - .27, ez + .92), 15), 'cabin_wide': ((-.40, ey + .02, ez - .25), (.12, ey - .45, ez + .8), 17), 'cabin_seat': ((-.05, ey - .02, ez + .60), (.05, ey - .55, ez - .45), 17), 'cabin_detail': ((.12, ey - .10, ez + .26), (-.03, ey - .36, ez + .72), 22)}}
+VIEWS = {'open': opened, 'zoom': 1.25 if ID.startswith('ai-') else 1, 'fov': .92, 'lift': .06, 'fill': [((0, ROOF - .2, RF - .2), (1, .92, .8), 1.0)], 'cabin': {'cabin': ((ex, ey, ez), (.10, ey - .27, ez + .92), 15), 'cabin_wide': ((-.40, ey + .02, ez - .25), (.12, ey - .45, ez + .8), 17), 'cabin_seat': ((-.05, ey - .02, ez + .60), (.05, ey - .55, ez - .45), 17), 'cabin_detail': ((.12, ey - .10, ez + .26), (-.03, ey - .36, ez + .72), 22)}}
 if '--meta' in ARGV:   # 遊戲要的位置：眼睛、左側頭燈（掀燈的光源放在車頭最前面，才不會照亮自己的引擎蓋）
     q = T['lamps'][0]['at'] if T.get('lamps') and not POP else None
     lx, ly, lz = (float(np.mean([p[0] for p in q])), float(np.mean([p[1] for p in q])), F - .14) if q else (POP['x'], belt_(POP['z']) + .06, F + .02)
