@@ -1,3 +1,4 @@
+import { GATE_6 } from '../../driver/types';
 import { ellipse, lamp, rect, round } from './parts';
 import type { CarSpec } from './types';
 
@@ -49,6 +50,14 @@ export default {
   cabin: {
     screen: 'analog', doors: 'swing',
     glow: { color: [0.13, 0.11, 0.08], at: [[-0.35, 0.86, 0.18], [0, 0.86, 0.18], [0.36, 0.86, 0.18]], room: [0.9, -1.88, 0.77] },
+  },
+  driver: {
+    floor: 0.17, hip: [0.36, 0.399, -0.528], recline: 20, slide: [-0.1, 0.18], roof: 1.19,
+    wheel: { at: [0.36, 0.669, 0.015], lean: 21, r: 0.176, tube: 0.0145 },
+    shift: { kind: 'manual', pivot: [0, 0.41, -0.09], knob: [0, 0.583, -0.108], r: 0.023, gate: GATE_6, throw: [0.030, 0.037] },
+    handbrake: { pivot: [-0.055, 0.406, -0.405], grip: [-0.055, 0.479, -0.267], tip: [-0.055, 0.5, -0.21], r: 0.0145 },
+    pedals: { clutch: [0.46, 0.295, 0.42], brake: [0.36, 0.295, 0.42], throttle: [0.26, 0.29, 0.42] },
+    footrest: [0.56, 0.285, 0.44],
   },
   shape: {
     front: 2.25, rear: -2.25, corner: 0.42, halfWidth: 0.895, taperFront: 0.07, taperRear: 0.05, flare: [0.02, 0.032], arch: 0.407, bow: [0.22, 0.13], smooth: true,

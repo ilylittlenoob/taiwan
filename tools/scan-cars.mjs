@@ -6,10 +6,13 @@ import { readFile } from 'node:fs/promises';
 
 process.chdir(path.join(import.meta.dirname, '..'));
 const server = await createServer({ server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom', logLevel: 'error', optimizeDeps: { noDiscovery: true, include: [] } });
+// --car id,id 只檢查這幾台
+const at = process.argv.indexOf('--car');
+const only = at > 0 ? process.argv[at + 1].split(',') : undefined;
 let code = 1;
 try {
   const { main } = await server.ssrLoadModule('/src/vehicle/carCheck.ts');
-  code = await main((file) => readFile(path.join('public', file)));
+  code = await main((file) => readFile(path.join('public', file)), only);
 } catch (e) {
   console.error(e);
 } finally {

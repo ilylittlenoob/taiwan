@@ -232,7 +232,7 @@ export async function checkFull(car: CarSpec, read: (file: string) => Promise<Ui
     const raw = await read(modelPath(car, lod));
     const model = await parseGlbCar(car, raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer);
     out.push(...checkCar(car, model), ...checkGlb(car, model, lod));
-    if (car.driver && lod === 2) for (const i of await checkDriver(model, car.driver, car.gears.length, car.shiftTime, read)) out.push({ car: car.id, kind: 'driver', ...i });
+    if (car.driver && lod === 2) for (const i of await checkDriver(model, car.driver, car.gears.length, car.shiftTime, read, car.yoke)) out.push({ car: car.id, kind: 'driver', ...i });
   }
   return out;
 }
@@ -261,15 +261,16 @@ function checkGlb(car: CarSpec, model: THREE.Object3D, lod: number): CarIssue[] 
   return issues;
 }
 
-export async function checkAll(read: (file: string) => Promise<Uint8Array>): Promise<CarIssue[]> {
-  return (await Promise.all(CARS.map((c) => checkFull(c, read)))).flat();
+export async function checkAll(read: (file: string) => Promise<Uint8Array>, cars = CARS): Promise<CarIssue[]> {
+  return (await Promise.all(cars.map((c) => checkFull(c, read)))).flat();
 }
 
 /** npm run scan-cars */
-export async function main(read: (file: string) => Promise<Uint8Array>): Promise<number> {
-  const issues = await checkAll(read);
+export async function main(read: (file: string) => Promise<Uint8Array>, only?: string[]): Promise<number> {
+  const cars = CARS.filter((c) => !only || only.includes(c.id));
+  const issues = await checkAll(read, cars);
   const red = issues.filter((i) => i.level === 'red').length;
-  for (const c of CARS) {
+  for (const c of cars) {
     const mine = issues.filter((i) => i.car === c.id);
     console.log(`${mine.some((i) => i.level === 'red') ? '✗' : '✓'} ${c.name}（${c.id}）${mine.length ? '' : '：沒有問題'}`);
     for (const i of mine) console.log(`    ${i.level === 'red' ? '紅' : '黃'} ${i.kind} ${i.part}：${i.detail}`);

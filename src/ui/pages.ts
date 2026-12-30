@@ -511,7 +511,7 @@ function aboutPage(): MenuPage {
     body: `<p>台灣山路是在瀏覽器執行的 3D 駕駛遊戲。武嶺、國道與各城市關卡以真實地理資料產生，所有車輛皆為虛構車款。</p>
       <h3>資料來源</h3>
       <p>道路與地標位置：© OpenStreetMap contributors（ODbL）</p>
-      <p>駕駛的人物模型：改自 VRoid Project（pixiv）的範例模型 AvatarSample_A、AvatarSample_C</p>
+      <p>駕駛的人物模型：改自 VRoid Project（pixiv）的範例模型 AvatarSample_A、B、C</p>
       <p>出發地點的地址查詢：<a href="https://nominatim.openstreetmap.org/" target="_blank" rel="noreferrer">Nominatim</a>，© OpenStreetMap contributors（ODbL）。只有按下「搜尋」、而且遊戲內建的門牌找不到時才會連線。</p>
       <p>地形高程：內政部地政司 20m DTM（政府資料開放授權條款第1版）</p>
       <p>各城市與國道兩旁的道路、建築與土地使用：Overture Maps Foundation、© OpenStreetMap contributors（ODbL）；部分建築輪廓與樓高來自 Zenodo 8174931（CC BY 4.0）；地表覆蓋來自 ESA WorldCover（CC BY 4.0）</p>

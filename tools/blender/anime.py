@@ -13,6 +13,7 @@ from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 sys.path.insert(0, os.path.dirname(__file__))
 import outfit as O
+import locks
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '../..'))
 ARGV = sys.argv[1:]
@@ -21,11 +22,16 @@ LOD = int(opt('--lod', 0)); SIZE = (2048, 1024, 512)[LOD]; WHO = opt('--who', 's
 TEMP = os.path.join(ROOT, 'data/anime/cache'); os.makedirs(TEMP, exist_ok=True)
 say = lambda *a: print(f'[{time.time() - T0:5.1f}s]', *a, flush=True)
 
+# 駕駛服的配色（原創）：底、側片、斜帶、滾邊
+WINE = dict(base=(.330, .055, .080), side=(.120, .110, .125), sash=(.880, .840, .740), line=(.860, .620, .250))
+TEAL = dict(base=(.150, .170, .215), side=(.300, .320, .360), sash=(.090, .620, .640), line=(.930, .760, .220))
+# hair：long＝留下自己的瀏海，後面接上 AvatarSample_B 的長髮；bob＝齊瀏海接 AvatarSample_A 的短髮，染成藍色
 # tall 是身高（公尺，含頭髮）；outfit 沒寫就穿模型原本的衣服；legs 是腿長的比例（太長坐進車裡膝蓋會頂到方向盤）；smile 是表情
 PEOPLE = {
-    'sora': dict(file='AvatarSample_A', tall=1.66, outfit='street', shoes=(1.9, 1.85, 1.8)),
-    'sora-pilot': dict(file='AvatarSample_A', tall=1.66, outfit='pilot', shoes=(2.1, 2.1, 2.2)),
-    'sora-knit': dict(file='AvatarSample_A', tall=1.66),
+    'sora': dict(file='AvatarSample_A', tall=1.66, hair='long', outfit='street', shoes=(1.9, 1.85, 1.8)),
+    'sora-pilot': dict(file='AvatarSample_A', tall=1.66, hair='long', outfit='pilot', suit=WINE, shoes=(2.1, 2.1, 2.2)),
+    'sora-knit': dict(file='AvatarSample_A', tall=1.66, hair='long'),
+    'mio': dict(file='AvatarSample_B', tall=1.68, hair='bob', outfit='pilot', suit=TEAL),
     'ren': dict(file='AvatarSample_C', tall=1.78, legs=.90),
 }
 W = PEOPLE[WHO]
@@ -37,6 +43,8 @@ def picture(mat):
     b = next(n for n in mat.node_tree.nodes if n.type == 'TEX_IMAGE' and n.image and not n.image.colorspace_settings.is_data and max(n.image.size) > 8)
     im = Image.open(io.BytesIO(b.image.packed_file.data)).convert('RGBA')
     if 'M00_008_03_Tops' in mat.name: n = im.width; q = lambda *a: tuple(int(v * n) for v in a); im.paste(im.crop(q(.420, .155, .475, .192)).transpose(Image.FLIP_LEFT_RIGHT), q(.525, .155))      # 領子上的標誌蓋掉
+    if W.get('hair') == 'long' and 'Hair' in mat.name: im = locks.even(im)
+    if W.get('hair') == 'bob' and ('Hair' in mat.name or 'SKIN' in mat.name): im = locks.blue(im, 'SKIN' in mat.name)
     return im
 
 
@@ -167,6 +175,7 @@ def build():
     bpy.ops.wm.read_factory_settings(use_empty=True); src = os.path.join(ROOT, 'data/anime', W['file'] + '.vrm'); tmp = os.path.join(TEMP, f'{WHO}-{LOD}.glb')
     open(tmp, 'wb').write(open(src, 'rb').read()); bpy.ops.import_scene.gltf(filepath=tmp); os.remove(tmp)
     old = next(o for o in bpy.data.objects if o.type == 'ARMATURE'); body, face, hair = [next(o for o in bpy.data.objects if o.type == 'MESH' and o.name.startswith(n)) for n in ('Body', 'Face', 'Hair')]; objs = [body, face, hair]
+    extra_hair = locks.pick(hair, W, os.path.join(ROOT, 'data/anime'), TEMP, old) if W.get('hair') else None
     # 表情：只留閉眼（眨眼用），微笑直接烘進臉
     raw = open(src, 'rb').read(); names = next(q['extras']['targetNames'] for m in json.loads(raw[20:20 + int.from_bytes(raw[12:16], 'little')])['meshes'] for q in m['primitives'] if q.get('targets'))
     ks = face.data.shape_keys.key_blocks; find = lambda s: ks[1 + next(i for i, n in enumerate(names) if n.endswith(s))]; base = np.array([v.co for v in ks[0].data]); smile = base.copy()
@@ -190,7 +199,7 @@ def build():
     fs = pick('Face_00_SKIN')[0]; face.data.materials.append(material('skin_head', save(picture(fs).convert('RGB'), 'face', SIZE // 2))); i, j = face.data.materials.find(fs.name), len(face.data.materials) - 1
     for p in face.data.polygons: p.material_index = j if p.material_index == i else p.material_index
     bm = bmesh.new(); bm.from_mesh(face.data); bmesh.ops.delete(bm, geom=[q for q in bm.faces if q.material_index in gone], context='FACES'); bm.to_mesh(face.data); bm.free()
-    atlas(hair, 'hair', list(hair.data.materials), SIZE, 'mask')
+    atlas(hair, 'hair', [hair.data.materials[i] for i in sorted({p.material_index for p in hair.data.polygons})], SIZE, 'mask')
     # 身體與衣服（貼圖接縫的點是分開的，先焊起來，剪裁和抹平才連續）
     bm = bmesh.new(); bm.from_mesh(body.data); bmesh.ops.remove_doubles(bm, verts=bm.verts[:], dist=.00012); bm.to_mesh(body.data); bm.free()
     if body.data.has_custom_normals: bpy.context.view_layer.objects.active = body; bpy.ops.mesh.customdata_custom_splitnormals_clear()
@@ -204,13 +213,14 @@ def build():
         def dress(o, name, rgb, bump, rough):
             sh_ = np.clip(1 + fblur((bump - fblur(bump.astype(np.float32), 24)).astype(np.float32), 2) * (2 if name == 'jeans' else 4), .78, 1.10)[..., None]      # 皺摺直接畫成深淺，不靠光影
             o.data.materials.clear(); o.data.materials.append(material(name, save(np.clip(rgb * sh_, 0, 1), name, SIZE if name in ('jeans', 'suit') else SIZE // 2))); say('衣服', name)
-        marks = O.Marks(rig, full); H = SimpleNamespace(fblur=fblur); cloth = O.MAKE[W['outfit']](marks, full, rig, H, 2048, dress, shoes)
+        marks = O.Marks(rig, full); H = SimpleNamespace(fblur=fblur); cloth = O.MAKE[W['outfit']](marks, full, rig, H, 2048, dress, shoes, **({'look': W['suit']} if 'suit' in W else {}))
         if W['outfit'] == 'pilot':      # 手套直接畫在手上
-            uv = full.data.uv_layers.active.data; hs = [p for p in full.data.polygons if abs(p.center.x) > marks.elbow[0]]; P, hit = O.bake(full, hs, {i: tuple(uv[i].uv) for p in hs for i in p.loop_indices}, 1024, []); a = np.asarray(skin_im.resize((2048, 2048)), np.float32) / 255; _, on = O.gloves(marks, P, hit, np.zeros((1024, 1024, 3), np.float32)); on = np.asarray(Image.fromarray(on.astype(np.float32)).resize((2048, 2048), Image.BILINEAR))[..., None]; lum = a.mean(2, keepdims=True); skin_im = Image.fromarray((np.clip(a * (1 - on) + np.array([.90, .905, .925]) * np.clip(lum / .9, .6, 1.05) * on, 0, 1) * 255).astype(np.uint8))
+            glove = np.array(W['suit']['side'], np.float32); uv = full.data.uv_layers.active.data; hs = [p for p in full.data.polygons if abs(p.center.x) > marks.elbow[0]]; P, hit = O.bake(full, hs, {i: tuple(uv[i].uv) for p in hs for i in p.loop_indices}, 1024, []); a = np.asarray(skin_im.resize((2048, 2048)), np.float32) / 255; _, on = O.gloves(marks, P, hit, np.zeros((1024, 1024, 3), np.float32)); on = np.asarray(Image.fromarray(on.astype(np.float32)).resize((2048, 2048), Image.BILINEAR))[..., None]; lum = a.mean(2, keepdims=True); skin_im = Image.fromarray((np.clip(a * (1 - on) + glove * np.clip(lum / .9, .6, 1.05) * on, 0, 1) * 255).astype(np.uint8))
         bpy.data.objects.remove(full); cover = [cloth, shoes]
     else: atlas(cloth, 'cloth', own, SIZE, 'mask'); cover = [cloth, shoes]
     body.data.materials.append(material('skin', save(skin_im, 'skin', SIZE))); body.data.polygons.foreach_set('material_index', [0] * len(body.data.polygons))
     if W.get('outfit'): tuck(body, *cover)
+    if extra_hair: locks.style(hair, extra_hair, rig, [cloth, body], say)
     for o, n in ((body, 'body'), (face, 'face'), (hair, 'hair')): o.name = o.data.name = 'human_' + n
     for o in (body, face, hair, cloth, shoes):
         used = sorted({p.material_index for p in o.data.polygons}); mats = [o.data.materials[i] for i in used]; idx = [used.index(p.material_index) for p in o.data.polygons]; o.data.materials.clear()

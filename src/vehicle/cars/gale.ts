@@ -48,6 +48,12 @@ export default {
     screen: 'crt', doors: 'swing',
     glow: { color: [0.3, 0.19, 0.09], at: [[-0.4, 0.84, 0.48], [0, 0.93, 0.44], [0.34, 0.95, 0.46]], room: [0.85, -1.4, 1.0] },
   },
+  driver: {
+    floor: 0.21, hip: [0.34, 0.444, -0.168], recline: 20, slide: [-0.05, 0.18], roof: 1.34,
+    wheel: { at: [0.34, 0.738, 0.375], lean: 24, r: 0.178, tube: 0.0135 },
+    pedals: { brake: [0.4, 0.3, 0.9], throttle: [0.25, 0.3, 0.9] },
+    footrest: [0.52, 0.3, 0.9],
+  },
   shape: {
     front: 1.97, rear: -2.01, corner: 0.28, halfWidth: 0.86, taperFront: 0.06, taperRear: 0.05, flare: [0.01, 0.01], arch: 0.41, bow: [0.13, 0.09], smooth: true,
     belt: [[-2.01, 0.86], [-1.3, 0.87], [-0.4, 0.85], [0.6, 0.84], [1.2, 0.83], [1.6, 0.8], [1.97, 0.72]],

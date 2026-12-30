@@ -60,6 +60,12 @@ export default {
     screen: 'mil', doors: 'swing',
     glow: { color: [0.17, 0.3, 0.21], at: [[-0.44, 1.09, 0.66], [0, 1.02, 0.5], [0.44, 1.1, 0.66]], room: [1.0, -1.7, 1.2] },
   },
+  driver: {
+    floor: 0.44, hip: [0.44, 0.746, -0.149], recline: 20, slide: [-0.1, 0.36], roof: 1.8,
+    wheel: { at: [0.44, 0.955, 0.53], lean: 24, r: 0.188, tube: 0.0175 },
+    pedals: { brake: [0.52, 0.53, 1.06], throttle: [0.34, 0.53, 1.06] },
+    footrest: [0.63, 0.53, 1.06],
+  },
   shape: {
     front: 2.33, rear: -2.37, corner: 0.3, halfWidth: 0.97, taperFront: 0.08, taperRear: 0.07, flare: [0.03, 0.03], arch: 0.53, bow: [0.15, 0.08], smooth: false,
     belt: [[-2.37, 1.07], [-1.5, 1.2], [-0.4, 1.18], [0.9, 1.17], [1.46, 1.16], [2.33, 1.06]],

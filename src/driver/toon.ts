@@ -8,8 +8,10 @@ import { glowLit, type CabinGlow } from '../vehicle/glbCar';
 export function toon(mat: THREE.MeshStandardMaterial, glow: CabinGlow | null = null): THREE.MeshStandardMaterial {
   mat.roughness = 1;
   mat.metalness = 0;
-  if (/^skin/.test(mat.name)) mat.color.setRGB(1, 0.93, 0.89);
-  if (glow) glowLit(mat, glow);
+  if (mat.name === 'skin_head') mat.color.setRGB(0.92, 0.83, 0.78);
+  if (mat.name === 'skin') mat.color.setRGB(0.86, 0.73, 0.66); // 手臂常直接曬到太陽
+  // 皮膚和白衣服比內裝亮得多，座艙光只留一部分，不然會過曝
+  if (glow) glowLit(mat, glow, 0.35);
   const base = mat.onBeforeCompile;
   // 臉的明暗交界往後推：鼻子旁邊才不會有奇怪的影子
   const face = /^(skin_head|eye|lash)$/.test(mat.name);

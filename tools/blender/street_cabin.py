@@ -82,7 +82,7 @@ def cabin(X, m, b, doors):
         n0 = len(c.out)
         add(surf('shift_boot', [[(base[0] + math.cos(a) * r * (1 + .08 * (i % 2)), base[1] + h, base[2] + math.sin(a) * r * (1 + .08 * (i % 2))) for i, a in enumerate(np.linspace(0, 2 * math.pi, 20, endpoint=False))] for h, r in ((0, .050), (.014, .044), (.028, .030), (.044, .026), (.060, .016), (.068, .011))], m.leather, close=True))
         t = np.array(base) + (0, .115, -.018); add(tube('shifter', [tuple(np.array(base) + (0, .05, -.004)), tuple(t)], .0065, m.metal, n=14)); k = lathe('shift_knob', [(0, .026), (.012, .025), (.021, .018), (.0245, .004), (.022, -.012), (.013, -.024), (.009, -.028)], 40 if FINE else 16, second if T.get('knobaccent') else m.leather if not modern else m.metal, axis='y'); k.location = G(tuple(t + (0, .018, 0))); add(k)
-        if FINE: q = text('label', '1 3 5\n2 4 R' if len(X.CAR['gears']) < 6 else '1 3 5 R\n2 4 6', .008, m.label if not modern else m.black, .0002); place(q, tuple(t + (0, .0446, .002)), tilt=math.pi / 2); add(q)
+        if FINE: q = text('label', '1 3 5\n2 4 R' if len(X.CAR['gears']) < 6 else 'R 1 3 5\n   2 4 6', .008, m.label if not modern else m.black, .0002); place(q, tuple(t + (0, .0446, .002)), tilt=math.pi / 2); add(q)
         at = tuple(np.array(base) + (0, -.04, 0)); knob = tuple(t + (0, .018, 0)); c.node('shift_lever', at, n0, knob); DR['shift'] = dict(kind='manual', pivot=at, knob=knob)
     else:
         k = surf('shift_lever', [[(x * w_, base[1] + h, base[2] + d + z * l) for x, z in ((-1, -.7), (-1, .7), (-.6, 1), (.6, 1), (1, .7), (1, -.7), (.6, -1), (-.6, -1))] for h, w_, l, d in ((0, .016, .026, 0), (.04, .013, .020, -.004), (.066, .020, .028, -.010), (.092, .022, .032, -.014), (.102, .016, .024, -.014), (.104, .002, .002, -.014))], m.leather, close=True); add(k)
@@ -146,7 +146,8 @@ def cabin(X, m, b, doors):
     add(box('mirror_inner', (.20, .050, .016), (0, yy - .055, mz), m.black, r=.008, seg=4), box('mirror_inner_glass', (.188, .040, .002), (0, yy - .055, mz - .0095), m.chrome, r=.001), tube('mirror_inner_stem', [(0, yy - .008, mz + .025), (0, yy - .045, mz + .010)], .005, m.black, n=10))
     if I.get('cage'): cage(X, m, b, c, bz)
     if T.get('cabinextra'): T['cabinextra'](X, m, b, c)
-    if '--driver' in ARGV: import json; print('DRIVER', json.dumps(DR, default=float), flush=True)     # 駕駛的掛載點，填進 CarSpec.driver
+    if X.OPEN: DR['roof'] = 2.0
+    c.mounts(**DR)
     c.done()
 
 

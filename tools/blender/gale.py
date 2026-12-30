@@ -239,12 +239,14 @@ def cabin(m, b, doors):
     c.dial((-.028, tp(.17) + .006, .17), .022, .018, math.pi / 2 - .06, 0, 'DRIVE', mat=m.cream, cap=m.second, ring=m.ambient)
     for z in (.05, -.045):
         q = lathe('cup', [(.030, -.045), (.033, .0), (.037, .003), (.040, .0)], 32 if FINE else 14, m.metal, axis='y'); q.location = G((0, tp(z) + .006, z)); add(q)
-    for x in (.34, -.34): c.seat(x, (.055, .06), shell=m.cream, pad=m.leather2, cell=m.cloth, thread=m.orange2, k=.97, bolster=.55, cells='plain', headrest=True, thick=.026, badge=None)
+    for x in (-.34, .34): n0 = len(c.out); c.seat(x, (.055, .06), shell=m.cream, pad=m.leather2, cell=m.cloth, thread=m.orange2, k=.97, bolster=.55, cells='plain', headrest=True, thick=.026, badge=None)
+    c.node('seat_driver', (.34, Y, 0), n0)
     c.wheel((.34, .738, .375), 24, .178, .0135, spokes=2, mats=(m.cream2, m.metal), hub=.052, hub_mat=m.cream, name='GALE', marker=m.second, keys=(('VOL', .090, 0, m.warn), ('NAV', -.090, 0, m.warn)))
     # 方向盤柱的長撥桿
     for s in (1, -1): add(tube('stalk', [(.34 + s * .03, .73, .43), (.34 + s * .12, .748, .415), (.34 + s * .155, .753, .41)], .0055, m.metal, n=12)); q = lathe('stalk_end', [(0, .014), (.009, .010), (.010, -.012)], 16, m.second, axis='x'); q.location = G((.34 + s * .160, .754, .409)); add(q)
     c.door_cards(DOOR, WINDOW, (.42, 1.2), (-.30, .66, .62), mat=m.white2, second=m.leather2, strip=m.ambient, blade=m.second)
     c.pedals([(.40, .10, .30), (.25, .055, .30)], .90, m.metal)
+    c.mounts(floor=Y + .01, hip=(.34, .444, -.168), recline=20, wheel=dict(at=(.34, .738, .375), lean=24, r=.178, tube=.0135), pedals=dict(brake=(.40, .30, .90), throttle=(.25, .30, .90)), footrest=(.52, .30, .90))
     # 車頂燈、遮陽板、後視鏡
     y = b.skin.top(0, .13) - .035; add(box('dome', (.10, .014, .06), (0, y, .06), m.cream, r=.006), box('dome_lamp', (.07, .006, .035), (0, y - .009, .06), m.ambient, r=.003))
     for s in (1, -1): add(box('visor', (.36, .010, .13), (s * .33, b.skin.top(s * .33, .16) - .045, .15), m.white2, r=.005, rot=(.22, 0, 0)))

@@ -4,9 +4,13 @@
 pano_screen（弧形全景）、yoke_screen（方向盤中央）、節點 unit_anchor（車機螢幕的位置，25 × 14.65 cm）。
 """
 from yoruha_ext import *
-from car import _flip
+from types import SimpleNamespace
+from car import _flip, Cabin
 
 EYE = np.array((.36, .925, -.22))
+
+
+LOW = .075      # 車頂很低：座椅比其他車放得更低
 
 
 def build(m, b, doors):
@@ -128,16 +132,19 @@ def build(m, b, doors):
     arm = surf('armrest', [[(-.085, .425, z), (-.083, .475 + e, z), (-.045, .492 + e, z), (.045, .492 + e, z), (.083, .475 + e, z), (.085, .425, z)] for z, e in ((-.585, -.04), (-.57, -.005), (-.45, 0), (-.25, 0), (-.125, -.005), (-.11, -.04))], m.leather2); add(arm)
     add(*stitch([drop(arm, [(s * .052, .9, z) for z in np.linspace(-.56, -.14, 50)]) for s in (1, -1)], m))
 
-    seats(m, add)
+    seats(m, add, out)
     yoke(m, add)
     door_cards(m, b, doors)
     overhead(m, b, add)
 
     # ── 踏板 ──
-    for x, w, y in ((.44, .075, .27), (.27, .055, .275)):
+    N = SimpleNamespace(out=out, S=S)
+    for name, x, w, y in (('brake', .44, .075, .27), ('throttle', .27, .055, .275)):
+        n0 = len(out)
         p = box('pedal', (w, .13, .008), (x, y, .74), m.metal, r=.003, rot=(.5, 0, 0)); add(p)
         if FINE: add(*[box('pedal_stud', (w * .8, .005, .006), (x, y - .045 + i * .018, .733 - (.045 - i * .018) * -.5), m.trim, r=.001, rot=(.5, 0, 0)) for i in range(6)])
-        add(ribbon('pedal_arm', [(x, y + .03, .76), (x, y + .14, .82), (x, y + .24, .90)], .018, .008, m.gun))
+        add(ribbon('pedal_arm', [(x, y + .03, .76), (x, y + .14, .82), (x, y + .24, .90)], .018, .008, m.gun)); Cabin.node(N, 'pedal_' + name, (x, y + .24, .90), n0, (x, y, .734))
+    Cabin.mounts(N, floor=.17, hip=(.36, .398 - LOW, -.235), recline=20, wheel=dict(at=(.36, .628, .205), lean=20, r=.162, tube=.018), pedals=dict(brake=(.44, .27, .74), throttle=(.27, .275, .74)), footrest=(.56, .275, .76))
     # 後隔板：橫桿、安全帶座、氣氛燈
     add(tube('harness_bar', [(x, .80, -.63) for x in np.linspace(-.66, .66, 13)], .017, m.gun, n=16), ribbon('ambient', [(x, .945, -.672) for x in np.linspace(-.42, .42, 21)], .003, .004, m.ambient, up=(0, 0, 1)))
     # 合併：減少繪製次數（依材質分組，遊戲裡只有一個內裝節點）
@@ -149,9 +156,9 @@ def build(m, b, doors):
     return out
 
 
-def seats(m, add):
+def seats(m, add, out):
     # 坐姿曲線：(z, y)，座墊前緣 → 臀部 → 背 → 頭枕；座椅底下是碳纖維殼
-    spine = [(.27, .300), (.24, .345), (.10, .352), (-.04, .325), (-.17, .300), (-.27, .325), (-.335, .42), (-.385, .55), (-.435, .69), (-.475, .81), (-.500, .885), (-.515, .955), (-.522, .985)]
+    spine = [(.27, .300), (.24, .345), (.10, .352), (-.04, .325), (-.17, .300), (-.27, .325), (-.335, .42), (-.385, .55), (-.435, .69), (-.475, .81), (-.500, .885), (-.515, .955), (-.522, .985)]; spine = [(z, y - LOW) for z, y in spine]
     width = [.205, .225, .235, .235, .228, .220, .220, .232, .238, .215, .150, .125, .10]
     side = [.01, .035, .055, .070, .078, .080, .085, .092, .085, .045, .018, .015, .01]
     N = []
@@ -160,8 +167,8 @@ def seats(m, add):
         N.append((t[1], -t[0]) if (t[1] * .3 - t[0]) > 0 else (-t[1], t[0]))
     us = (-1, -.96, -.80, -.56, -.25, 0, .25, .56, .80, .96, 1)
     lift = (.55, 1.0, .95, .30, .03, 0, .03, .30, .95, 1.0, .55)
-    for k in (1, -1):
-        cx = k * .36
+    for k in (-1, 1):
+        cx = k * .36; n0 = len(out)
         def pt(i, u, h):
             z, y = spine[i]; return (cx + u * width[i], y + N[i][1] * h, z + N[i][0] * h)
         shell = surf('seat_shell', [[pt(i, u * 1.05, side[i] * l - .030 - (.012 if abs(u) < .9 else 0)) for u, l in zip(us, lift)] for i in range(len(spine))], m.carbon, .010, offset=1); add(shell)
@@ -194,9 +201,10 @@ def seats(m, add):
         # 肩帶
         for s in (1, -1):
             p = [tuple(at(t, s * (.30 - .10 * (9.3 - t) / 4), .016)) for t in np.linspace(9.35, 5.6, 16)] + [tuple(at(5.1, s * .10, .03)), tuple(at(4.6, s * .04, .045))]
-            p = [(cx + s * .075, .80, -.61), (cx + s * .072, .875, -.545)] + p
+            p = [(cx + s * .075, .80 - LOW * .5, -.61), (cx + s * .072, .875 - LOW, -.545)] + p
             add(strap(p, .046, m.strap))
         add(lathe('buckle', [(0, .016), (.018, .015), (.026, .010), (.028, 0)], 28, m.gun, axis='z')); q = out_last(add); q.rotation_euler = (math.radians(35), 0, math.pi); q.location = G(tuple(at(4.55, 0, .055)))
+        if k > 0: Cabin.node(SimpleNamespace(out=out), 'seat_driver', (.36, .158, 0), n0)
         t = text('badge', 'YORUHA', .022, m.stitch, .0006); place(t, tuple(np.array(at(10.5, 0, .012))), tilt=math.radians(8), yaw=math.pi); add(t)
 
 

@@ -591,6 +591,12 @@ class Cabin:
         if grip: e = empty('grip_' + name, tuple(np.array(grip) - np.array(at))); e.parent = N
         return N
 
+    def mounts(self, **d):
+        """加上 --driver 時印出駕駛的掛載點，填進 CarSpec.driver"""
+        x, _, z = d['hip']
+        if 'roof' not in d: d['roof'] = min(self.S.top(x, z + q) for q in (-.12, -.05, .02, .08)) - .045
+        if '--driver' in ARGV: import json; print('DRIVER', json.dumps(d, default=float), flush=True)
+
     def floor(self, z0, z1, y, w, mats=()):
         m = self.m
         zs = np.linspace(z0, z1, 41); xs = [min(w, self.well(z, y)) for z in zs]

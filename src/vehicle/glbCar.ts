@@ -36,7 +36,7 @@ export const cabinGlow = (car: CarSpec): CabinGlow => ({
  * 儀表的光照亮駕駛艙：儀表螢幕當成三個小面光源，加上氣氛燈的底光。
  * 直接算在材質裡，不用真的光源，光源數量不變就不會重新編譯所有材質。
  */
-export function glowLit(mat: THREE.MeshStandardMaterial, u: CabinGlow): void {
+export function glowLit(mat: THREE.MeshStandardMaterial, u: CabinGlow, share = 1): void {
   mat.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, u);
     s.vertexShader = s.vertexShader
@@ -58,11 +58,11 @@ export function glowLit(mat: THREE.MeshStandardMaterial, u: CabinGlow): void {
             vec3 dir = l / sqrt(d2);
             sum += (0.25 + 0.75 * max(dot(n, dir), 0.0)) * smoothstep(-0.1, 0.5, dir.z) * 0.05 / d2;
           }
-          reflectedLight.directDiffuse += uDash * (sum + 0.035) * room * (diffuseColor.rgb + 0.012);
+          reflectedLight.directDiffuse += uDash * ${share.toFixed(2)} * (sum + 0.035) * room * (diffuseColor.rgb + 0.012);
         }`,
       );
   };
-  mat.customProgramCacheKey = () => 'cabin-glow';
+  mat.customProgramCacheKey = () => `cabin-glow-${share}`;
 }
 
 /** 加法混色，但不動畫面的 alpha（後製會用到） */

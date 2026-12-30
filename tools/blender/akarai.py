@@ -258,7 +258,7 @@ def cabin(m, b, doors):
     p = recalc(obj('console_plate', v, [(i * 3 + j, i * 3 + j + 1, i * 3 + j + 4, i * 3 + j + 3) for i in range(15) for j in (0, 1)], m.brushedm)); mod(p, 'SOLIDIFY', thickness=.003, offset=0); mod(p, 'BEVEL', width=.0008, segments=2, limit_method='ANGLE'); bake(p); add(weighted(shade(p)))
     base = (.012, tp(.13) + .006, .13)
     add(surf('shift_boot', [[(base[0] + math.cos(a) * r * (1 + .08 * (i % 2)), base[1] + h, base[2] + math.sin(a) * r * (1 + .08 * (i % 2))) for i, a in enumerate(np.linspace(0, 2 * math.pi, 20, endpoint=False))] for h, r in ((0, .052), (.012, .046), (.022, .030), (.034, .028), (.046, .016), (.052, .012))], m.leather, close=True))
-    top = np.array(base) + (.004, .215, -.035)
+    top = np.array(base) + (.004, .215, -.035); n0 = len(c.out)
     path = bez([tuple(np.array(base) + (0, .04, 0)), tuple(np.array(base) + (.001, .11, -.010)), tuple(top)], 14)
     add(tube('shifter', path, .0085, m.gloss, n=16))
     if FINE:  # 霓虹管繞著排檔桿
@@ -267,8 +267,10 @@ def cabin(m, b, doors):
         add(tube('neon', h, .0026, m.neon2, n=7))
     else: add(tube('neon', path, .011, m.neon2, n=8))
     add(lathe('shift_knob', [(0, .034), (.014, .032), (.024, .022), (.027, .006), (.024, -.012), (.014, -.022), (.010, -.024)], 40 if FINE else 16, m.metal, axis='y')); c.out[-1].location = G(tuple(top + (0, .018, 0)))
-    if FINE: t = text('label', '1 3 5\n2 4 R', .0095, m.warn, .0002); place(t, tuple(top + (0, .0525, .003)), tilt=math.pi / 2); add(t)
+    if FINE: t = text('label', 'R 1 3 5\n   2 4 6', .0095, m.warn, .0002); place(t, tuple(top + (0, .0525, .003)), tilt=math.pi / 2); add(t)
+    at_, knob = (base[0], base[1] - .03, base[2]), tuple(top + (0, .022, 0)); c.node('shift_lever', at_, n0, knob); n0 = len(c.out)
     hb = tube('handbrake', [(-.055, tp(-.02) + .01, .02), (-.055, .56, -.05), (-.055, .67, -.085)], .009, m.metal, n=14); add(hb, tube('handbrake_grip', [(-.055, .60, -.063), (-.055, .72, -.10)], .0155, m.second2, n=18))
+    hp, hg, ht = (-.055, tp(-.02) + .01, .02), (-.055, .66, -.0815), (-.055, .72, -.10); c.node('handbrake_lever', hp, n0, hg)
     c.key('START', (.062, tp(.27) + .008, .27), .034, .026, math.pi / 2 - .16, mat=m.drl2, lit=m.label, size=.0075)
     for i, nm in enumerate(('LIGHT', 'WING', 'EXH')): c.key(nm, (.0 - i * .034, tp(.27) + .008, .27), .029, .020, math.pi / 2 - .16)
     # 外露線路：從儀表台下方垂到鞍座與門邊
@@ -277,10 +279,11 @@ def cabin(m, b, doors):
         c.add(*wire('wire', [(-.24 - dx, .69, .55), (-.40, .655 - .012 * i, .515), (-.58, .68 - .010 * i, .53), (-.70, .70 - .01 * i, .56)], .0032 + .0008 * (i % 2), mt, m.trim))
     c.add(box('ecu', (.15, .035, .10), (-.46, .60, .60), m.brushedm, r=.004)); 
     if FINE: t = text('label', 'AKR ECU-02', .012, m.warn, .0003); place(t, (-.46, .605, .5485)); add(t)
-    c.seat(.36, (0, -.06), pad=m.leather, cell=m.suede2, thread=m.stitch, harness=m.strap, badge='AKARAI'); c.seat(-.36, (0, -.06), pad=m.leather, cell=m.suede2, thread=m.stitch, harness=m.strap, badge='AKARAI')
+    n0 = len(c.out); c.seat(.36, (0, -.06), pad=m.leather, cell=m.suede2, thread=m.stitch, harness=m.strap, badge='AKARAI'); c.node('seat_driver', (.36, .165, 0), n0); c.seat(-.36, (0, -.06), pad=m.leather, cell=m.suede2, thread=m.stitch, harness=m.strap, badge='AKARAI')
     c.wheel((.36, .655, .255), 21, .168, .0165, flat=.14, spokes=3, mats=(m.suede, m.gun), marker=m.second2, hub_mat=m.gloss, name='AKR', paddles=None, keys=(('N2O', .062, .020, m.warn), ('ALS', -.062, .020, None)))
     c.door_cards(DOOR, WINDOW, (.42, 1.2), (-.50, .44, .56), mat=m.leather, second=m.suede2, strip=m.ambient, blade=m.brushedm)
     c.pedals([(.46, .055, .285), (.36, .055, .29), (.26, .055, .285)], .74)
+    c.mounts(floor=.175, hip=(.36, .398, -.295), recline=20, wheel=dict(at=(.36, .655, .255), lean=21, r=.168, tube=.0165), shift=dict(kind='manual', pivot=at_, knob=knob), handbrake=dict(pivot=hp, grip=hg, tip=ht, r=.0155), pedals=dict(clutch=(.46, .285, .74), brake=(.36, .29, .74), throttle=(.26, .285, .74)), footrest=(.55, .285, .76))
     # 防滾籠：主環、前柱、斜撐、門邊防撞桿
     S = b.skin; e = .055; r = .019
     main = [(s * x, y, -.72) for s, x, y in ((1, .74, .18), (1, .735, .55), (1, .700, .86), (1, .550, 1.065), (1, .43, 1.12), (-1, .43, 1.12), (-1, .550, 1.065), (-1, .700, .86), (-1, .735, .55), (-1, .74, .18))]

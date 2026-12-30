@@ -52,6 +52,8 @@ export const PEDAL = { clutch: 0.27, brake: 0.13, throttle: 0.17 };
 /** 踏板軸心相對於踏板面（car.py 的 pedals） */
 const PEDAL_PIVOT = new V(0, 0.24, 0.16);
 const HANDBRAKE = 0.42;
+/** 轉向柱最多調高多少公尺 */
+const COLUMN = 0.075;
 /** 握著的手跟著轉到幾度就要換手；讓盤滑過手心的上限 */
 export const REGRIP = (118 * Math.PI) / 180;
 const SLIP = (150 * Math.PI) / 180;
@@ -168,7 +170,11 @@ export class Driver {
     this.sit();
     this.grips();
     this.reachTop();
-    this.spreadKnees();
+    // 膝蓋張開還是碰到方向盤（底盤低、踏板相對高的車）：把轉向柱再調高
+    while (this.spreadKnees() > 0.005 && this.controls.column < COLUMN) {
+      this.controls.column += 0.006;
+      this.wheelAt.y += 0.006;
+    }
     this.eye.copy(rig.pos('eyeL')).add(rig.pos('eyeR')).multiplyScalar(0.5);
   }
 
@@ -218,7 +224,8 @@ export class Driver {
   /** 膝蓋往外張多少（左右各一）：張到大腿不碰方向盤下緣為止 */
   private readonly splay = { L: 0.16, R: 0.22 };
 
-  private spreadKnees(): void {
+  private spreadKnees(): number {
+    Object.assign(this.splay, { L: 0.16, R: 0.22 });
     const { rig, car } = this;
     const { r, tube } = car.wheel;
     const seg = new THREE.Line3();
@@ -227,16 +234,22 @@ export class Driver {
     const hit = (s: 'L' | 'R') => Math.max(...[0, 1].map((k) => {
       this.foot = this.left = k;
       this.solve();
-      seg.set(rig.pos('upperleg01' + s), rig.pos('lowerleg01' + s));
-      return Math.max(...rim.map((p) => {
-        const t = seg.closestPointToPointParameter(p, true);
-        return (0.078 - 0.02 * t) * rig.scale + tube - seg.at(t, new V()).distanceTo(p);
+      const [hip, knee, foot] = [rig.pos('upperleg01' + s), rig.pos('lowerleg01' + s), rig.pos('foot' + s)];
+      // 大腿與小腿都要看：座椅低的車，小腿會先碰到盤的下緣
+      return Math.max(...([[hip, knee, 0.078, 0.058], [knee, foot, 0.058, 0.044]] as const).flatMap(([a, b, wide, narrow]) => {
+        seg.set(a, b);
+        return rim.map((p) => {
+          const t = seg.closestPointToPointParameter(p, true);
+          return (wide + (narrow - wide) * t) * rig.scale + tube - seg.at(t, new V()).distanceTo(p);
+        });
       }));
     }));
     for (const s of ['L', 'R'] as const)
       for (let i = 0; i < 24 && hit(s) > 0; i++) this.splay[s] += 0.05;
+    const left = Math.max(hit('L'), hit('R'));
     this.foot = this.left = 0;
     this.solve();
+    return left;
   }
 
   /** 踏板面的中心，k 是踩下的程度 */
@@ -316,7 +329,7 @@ export class Driver {
     if (hold === 'shift') return frameTurn(palm.D, palm.A, new V(h.sign * -0.22, -0.55, 0.8).normalize(), new V(-h.sign, -0.22, 0));
     const hb = this.car.handbrake!;
     const d = vec(hb.tip).sub(vec(hb.pivot)).normalize().applyAxisAngle(X, 0);
-    return frameTurn(palm.D, palm.A, new V(h.sign * 0.86, -0.42, 0.28).normalize(), d);
+    return frameTurn(palm.D, palm.A, new V(h.sign * 0.86, -0.42, 0.28).lerp(new V(h.sign * 0.3, -0.1, 0.95), smoothstep(0.55, 0.85, d.y)).normalize(), d);
   }
 
   /** 排檔桿頭目前的位置 */
@@ -482,7 +495,7 @@ export class Driver {
 
     this.roll = damp(this.roll, clamp(inp.lateral * 0.0085, -0.09, 0.09), 5, dt);
     // 手搆不到時上身離開椅背往前
-    this.stretch = damp(this.stretch, clamp(Math.max(this.hands.L.short, this.hands.R.short) * 6 + this.stretch * 0.9, 0, 0.42), 14, dt);
+    this.stretch = damp(this.stretch, clamp(Math.max(this.hands.L.short, this.hands.R.short) * 6 + this.stretch * 0.9, 0, 0.42), 22, dt);
     this.pitch = damp(this.pitch, clamp(-inp.accel * 0.006, -0.03, 0.06), 5, dt);
     // 看向彎內；頭比身體直，抵抗側傾
     const corner = clamp(this.wheel * 0.16, -0.42, 0.42) * smoothstep(1, 6, Math.abs(inp.speed));

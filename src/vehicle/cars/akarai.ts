@@ -1,3 +1,4 @@
+import { GATE_6 } from '../../driver/types';
 import type { CarSpec } from './types';
 
 /** 赤雷：改裝街跑轎跑。外型是 Blender 做的（tools/blender/akarai.py），shape 只給聲源位置與載入失敗時的備用外型 */
@@ -52,6 +53,14 @@ export default {
     screen: 'street', doors: 'swing',
     glow: { color: [0.4, 0.13, 0.19], at: [[-0.4, 0.86, 0.4], [0, 0.84, 0.36], [0.36, 0.84, 0.36]], room: [0.9, -1.1, 1.0] },
     under: [1, 0.035, 0.05],
+  },
+  driver: {
+    floor: 0.175, hip: [0.36, 0.398, -0.295], recline: 20, slide: [-0.1, 0.18], roof: 1.18,
+    wheel: { at: [0.36, 0.655, 0.255], lean: 21, r: 0.168, tube: 0.0165 },
+    shift: { kind: 'manual', pivot: [0.012, 0.431, 0.13], knob: [0.016, 0.698, 0.095], r: 0.026, gate: GATE_6, throw: [0.045, 0.055] },
+    handbrake: { pivot: [-0.055, 0.449, 0.02], grip: [-0.055, 0.66, -0.082], tip: [-0.055, 0.72, -0.1], r: 0.0155 },
+    pedals: { clutch: [0.46, 0.285, 0.74], brake: [0.36, 0.29, 0.74], throttle: [0.26, 0.285, 0.74] },
+    footrest: [0.55, 0.285, 0.76],
   },
   shape: {
     front: 2.2, rear: -2.2, corner: 0.4, halfWidth: 0.93, taperFront: 0.08, taperRear: 0.05, flare: [0.03, 0.045], arch: 0.43, bow: [0.22, 0.13], smooth: true,

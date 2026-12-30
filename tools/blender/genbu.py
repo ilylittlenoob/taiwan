@@ -290,13 +290,15 @@ def cabin(m, b, doors):
     for x in (.07, -.07): add(_at(lathe('cup', [(.036, -.05), (.039, 0), (.043, .004), (.047, 0)], 36 if FINE else 14, m.metal, axis='y'), on(x, -.005, .006)))
     arm = add(surf('armrest', [[(-.150, y0 - .03, z), (-.148, y0 + .015 + e, z), (-.10, y0 + .035 + e, z), (.10, y0 + .035 + e, z), (.148, y0 + .015 + e, z), (.150, y0 - .03, z)] for z, e, y0 in ((-.60, -.04, .80), (-.585, -.005, .80), (-.45, 0, .80), (-.25, 0, .80), (-.105, -.005, .80), (-.09, -.04, .80))], m.leather)); c.add(*stitch([drop(arm, [(s * .095, 1.2, z) for z in np.linspace(-.57, -.12, 60)]) for s in (1, -1)], m))
     # 座椅：磨損皮革、寬大
-    for x in (.44, -.44): c.seat(x, (.33, .10), shell=m.panel, pad=m.leather, cell=m.leather, thread=m.stitch, k=1.06, bolster=.62, cells='blocks', headrest=True, harness=m.strap, badge=None)
+    for x in (-.44, .44): n0 = len(c.out); c.seat(x, (.33, .10), shell=m.panel, pad=m.leather, cell=m.leather, thread=m.stitch, k=1.06, bolster=.62, cells='blocks', headrest=True, harness=m.strap, badge=None)
+    c.node('seat_driver', (.44, Y, 0), n0)
     bench = [[(x * .70, y, z) for x in np.linspace(-1, 1, 15)] for y, z in ((.55, -.66), (.74, -.66), (.785, -.72), (.765, -1.02), (.80, -1.13), (1.10, -1.22), (1.36, -1.28), (1.39, -1.31), (1.36, -1.35), (.70, -1.28))]
     P = add(surf('rear_seat', bench, m.leather)); c.add(*stitch([drop(P, [(x, 1.5, z) for z in np.linspace(-.74, -1.10, 40)]) for x in (-.35, -.008, .008, .35)], m))
     for x in (.40, -.40): add(surf('headrest', [[(x + a * k, 1.47 + y * k, -1.315 + z) for a, y in ((-.11, -.05), (-.12, 0), (-.10, .06), (0, .07), (.10, .06), (.12, 0), (.11, -.05), (0, -.056))] for z, k in ((.036, .02), (.035, .8), (.025, 1), (-.025, 1), (-.035, .8), (-.036, .02))], m.leather, close=True))
     c.wheel((.44, .955, .530), 24, .188, .0175, flat=.10, spokes=4, mats=(m.leather, m.panel), hub=.056, hub_mat=m.black, name='GENBU', marker=m.orange, keys=(('LIFT', .092, .012, m.warn), ('MAP', -.092, .012, None), ('CAM', .092, -.014, None), ('HDC', -.092, -.014, None)))
     c.door_cards(DOOR, WINDOW, (.42, 1.25), (.02, .88, .87), mat=m.panel, second=m.leather, strip=m.ambient, blade=m.metal2, labels=('DOOR', 'GLASS', 'LOCK'))
     c.pedals([(.52, .10, .53), (.34, .058, .53)], 1.06, m.metal2)
+    c.mounts(floor=Y + .01, hip=(.44, .746, -.149), recline=20, wheel=dict(at=(.44, .955, .530), lean=24, r=.188, tube=.0175), pedals=dict(brake=(.52, .53, 1.06), throttle=(.34, .53, 1.06)), footrest=(.63, .53, 1.06))
     # 車頂：扶手、頂燈、無線電線、MOLLE 織帶
     S = b.skin
     for s in (1, -1): add(tube('grab', bez([(s * .625, 1.735, .10), (s * .60, 1.69, .06), (s * .60, 1.69, -.14), (s * .625, 1.735, -.18)], 6), .011, m.black, n=12))

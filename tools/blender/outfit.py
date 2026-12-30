@@ -1,7 +1,7 @@
 """
 自己做的衣服：由身體的網格長出來（所以會跟著身體動），用「身上的位置」決定剪裁和花樣。
   street  黑色細肩背心、高腰刷白寬褲
-  pilot   白色駕駛服：深灰側片、橘色肩帶、綠色護片、手套（原創的配置，沒有任何標誌或編號）
+  pilot   賽車風的駕駛服：斜過胸前的寬帶、腰帶、左臂臂環、手套；配色由 look 決定（原創，沒有標誌或編號）
 座標是 Blender 的：x 向左、-y 是身體前面、z 向上，公尺。
 """
 import math
@@ -190,38 +190,30 @@ def street(M, body, rig, H, size, T, shoes):
     T(j, 'jeans', col, bump, .86); return join('human_outfit', [t, j])
 
 
-def pilot(M, body, rig, H, size, T, shoes):
+def pilot(M, body, rig, H, size, T, shoes, look):
     hand, head = weights(body, M.hand), weights(body, M.head); zn = M.neck[2] + .030; c0 = np.array([v.co for v in body.data.vertices]); t0, _ = M.along(c0)
     arm = weights(body, M.arm)
     def suit(P): return np.minimum(np.minimum(zn - P[:, 2] + .25 * np.minimum(P[:, 1] - M.neck[1], 0), P[:, 2] - (M.ankle[2] - .005)), np.where(arm > .5, (1.93 - t0) * .25, 1))
     def zones(P):
-        x, y, z = np.abs(P[..., 0]), P[..., 1], P[..., 2]; t, _ = M.along(P); onarm = ss(.10, .16, t) * (x > M.shoulder[0] - .01); front = ss(M.neck[1] - .012, M.neck[1] - .03, y); torso = 1 - onarm
-        zz = {}; bar = lambda d, w, e=.0012: ss(w + e, w - e, np.abs(d))
-        zz['strap'] = bar(x - .108 - .10 * np.maximum(0, M.shoulder[2] - .01 - z), .0125) * (z > M.shoulder[2] - .062) * (z < zn)      # 橘色肩帶
-        zz['guard'] = ss(.020 + .0012, .020 - .0012, np.abs(z - (M.pit - .085) - .10 * (x - .09))) * ss(.045, .047, x) * torso * (z < M.pit)      # 肋骨旁的護片
-        side = M.axis(z)[..., 1] * 0 + M.pelvis[1] + .008; zz['side'] = ss(.030, .027, np.abs(y - side) - .010 * np.cos((z - M.waist) * 9)) * torso * (x > .06) * (z < M.pit + .03) * (z > M.hip[2] + .02)
-        zz['inner'] = np.maximum(ss(.62, .59, t) * onarm * ss(.012, .016, z * 0 + .02) * (np.abs(y - M.shoulder[1]) < .028), 0) * (P[..., 0] * 0 + 1)
-        zz['elbow'] = bar(t - 1.0, .11, .012) * onarm; zz['cuff'] = ss(1.76, 1.775, t) * (x > M.elbow[0]); zz['knee'] = bar(z - M.knee[2] - .010, .050) * (y < M.knee[1]); zz['thigh'] = bar(z - M.crotch + .075, .0075); zz['collar'] = ss(zn - .034, zn - .032, z - .25 * np.minimum(y - M.neck[1], 0)) * (x < .09); zz['yoke'] = bar(z - (M.shoulder[2] - .012) - .22 * x * front, .0011, .0009) * torso; zz['shin'] = ss(M.ankle[2] + .125, M.ankle[2] + .122, z)
+        x, y, z = np.abs(P[..., 0]), P[..., 1], P[..., 2]; t, _ = M.along(P); onarm = ss(.10, .16, t) * (x > M.shoulder[0] - .01); torso = 1 - onarm
+        zz = {}; bar = lambda d, w, e=.0012: ss(w + e, w - e, np.abs(d)); d = (z - M.pit + .055) * .80 + P[..., 0] * .60; body_ = torso * (z > M.waist) * (z < M.shoulder[2] + .01)
+        zz['side'] = ss(.034, .031, np.abs(y - M.pelvis[1] - .008)) * torso * (x > .06) * (z < M.pit + .03) * (z > M.crotch + .02)
+        zz['sash'] = bar(d, .021) * body_; zz['sash2'] = bar(d - .034, .0035) * body_      # 斜過胸前的寬帶與細線，左右不對稱
+        zz['belt'] = bar(z - M.waist, .015) * torso; zz['band'] = np.maximum(bar(t - .50, .035, .006), bar(t - .62, .010, .006)) * onarm * (P[..., 0] > 0)      # 腰帶、左臂的臂環
+        zz['pad'] = bar(t - 1.0, .11, .012) * onarm; zz['cuff'] = ss(1.76, 1.775, t) * (x > M.elbow[0]); zz['knee'] = bar(z - M.knee[2] - .010, .050) * (y < M.knee[1]); zz['collar'] = ss(zn - .034, zn - .032, z - .25 * np.minimum(y - M.neck[1], 0)) * (x < .062); zz['shin'] = ss(M.ankle[2] + .125, M.ankle[2] + .122, z)
         return zz
     def move(c, n, rim):
-        c = reach(c, M.knee[2] - .06, M.ankle[2] + .012); k = zones(c); h = .0032 + .0022 * k['strap'] + .0040 * k['guard'] + .0030 * k['knee'] + .0055 * k['collar'] + .0045 * k['cuff'] + .0030 * k['shin'] + .0025 * k['thigh']; return span(M, c) + n * h[:, None]
+        c = reach(c, M.knee[2] - .06, M.ankle[2] + .012); k = zones(c); h = .0036 + .0030 * k['belt'] + .0030 * k['knee'] + .0055 * k['collar'] + .0045 * k['cuff'] + .0030 * k['shin']; return span(M, c) + n * h[:, None]
     def thick(c):
         # 有厚度的布料會跨過凹下去的地方：胯下撐平（胸口在 span）
         x = np.exp(-(c[:, 0] / .034) ** 2); z = c[:, 2]; low = ss(M.crotch - .035, M.crotch - .005, z) * ss(M.crotch + .16, M.crotch + .08, z); return .0030 + x * .013 * low
     s = cut(body, rig, suit, 'human_suit'); shape(s, body, move, 24, thick, shoes); soften(M, s)
-    P, hit = positions(s, size); k = zones(P[..., :3]); x, y, z = np.abs(P[..., 0]), P[..., 1], P[..., 2]; n = size; f = folds(P[..., :3], 5, .8); white = np.array([.880, .885, .905], np.float32)
-    col = white * (1 - .05 * (f - f.mean()))[..., None]; bump = f * .045 + .003 * noise(H, n, 1, 3); rough = np.full(z.shape, .46, np.float32)
-    grey, orange, green, dark = (.165, .175, .200), (.900, .390, .090), (.200, .640, .400), (.085, .090, .105)
-    for name, c in (('side', grey), ('inner', grey), ('elbow', grey), ('strap', orange), ('guard', green), ('knee', (.80, .81, .84)), ('thigh', orange), ('collar', dark), ('cuff', (.80, .81, .84)), ('yoke', (.45, .46, .50)), ('shin', (.80, .81, .84))):
-        m = k[name]; col = mix(col, np.array(c, np.float32), m[..., None] * .97); edge = np.abs(np.roll(m, 1, 0) - m) + np.abs(np.roll(m, 1, 1) - m); g = np.clip(H.fblur(edge.astype(np.float32), 1) * 1.6, 0, 1); col = col * (1 - .35 * g[..., None]); bump = bump + m * .05 - g * .05
-    for d in (np.where(z > M.crotch, P[..., 0], 9), np.where((z < M.hip[2]) & (y < M.axis(z)[..., 1]), np.abs(x - M.axis(z)[..., 0]) - .040, 9)): q = np.exp(-(d / .0009) ** 2); col = col * (1 - .28 * q[..., None]); bump = bump - q * .05
-    T(s, 'suit', np.clip(col, 0, 1), bump, rough)
-    # 胸口的指示燈：小圓鈕（發亮的樹脂），跟著上背的骨頭
-    tree = BVHTree.FromPolygons([v.co for v in s.data.vertices], [tuple(p.vertices) for p in s.data.polygons]); hitp = tree.ray_cast(Vector((0, -1, M.pit + .015)), Vector((0, 1, 0))); bm = bmesh.new(); bmesh.ops.create_uvsphere(bm, u_segments=20, v_segments=10, radius=1); me = bpy.data.meshes.new('gem'); bm.to_mesh(me); bm.free(); me.uv_layers.new(name=s.data.uv_layers.active.name)
-    for v in me.vertices: v.co = hitp[0] + Vector((v.co.x * .0125, v.co.y * .0065, v.co.z * .0170))
-    me.polygons.foreach_set('use_smooth', [True] * len(me.polygons)); g = bpy.data.objects.new('gem', me); bpy.context.scene.collection.objects.link(g); g.parent = rig; g.vertex_groups.new(name='spine01').add(range(len(me.vertices)), 1, 'REPLACE')
-    m = bpy.data.materials.new('suit_gem'); m.use_nodes = True; b = m.node_tree.nodes['Principled BSDF']; b.inputs['Base Color'].default_value = (.03, .22, .12, 1); b.inputs['Roughness'].default_value = .12; me.materials.append(m)
-    return join('human_outfit', [s, g])
+    P, hit = positions(s, size); k = zones(P[..., :3]); y, z = P[..., 1], P[..., 2]; n = size; f = folds(P[..., :3], 5, .8)
+    col = np.array(look['base'], np.float32) * (1 - .05 * (f - f.mean()))[..., None]; bump = f * .045 + .003 * noise(H, n, 1, 3); rough = np.full(z.shape, .46, np.float32)
+    for name, c in (('side', 'side'), ('pad', 'side'), ('knee', 'side'), ('shin', 'side'), ('cuff', 'side'), ('sash', 'sash'), ('sash2', 'line'), ('band', 'sash'), ('belt', 'side'), ('collar', 'sash')):
+        m = k[name]; col = mix(col, np.array(look[c], np.float32), m[..., None] * .97); edge = np.abs(np.roll(m, 1, 0) - m) + np.abs(np.roll(m, 1, 1) - m); g = np.clip(H.fblur(edge.astype(np.float32), 1) * 1.6, 0, 1); col = col * (1 - .35 * g[..., None]); bump = bump + m * .05 - g * .05
+    zip_ = np.where((z > M.crotch + .05) & (y < M.neck[1]), P[..., 0], 9); q = np.exp(-(zip_ / .0022) ** 2); col = mix(col, np.array(look['line'], np.float32), (q * .8)[..., None]); bump = bump - q * .04      # 拉鍊
+    T(s, 'suit', np.clip(col, 0, 1), bump, rough); return join('human_outfit', [s])
 
 
 def gloves(M, P, hit, rgb):

@@ -50,7 +50,7 @@ function cabinPoints(body: THREE.Object3D): THREE.Vector3[] {
  * 駕駛的檢查（npm run scan-cars）：每個換檔、打滿方向盤、手煞車都播一遍，
  * 看手有沒有搆到、手指有沒有插進握住的東西、手腕有沒有折斷、膝蓋有沒有穿過儀表板與方向盤。
  */
-export async function checkDriver(model: THREE.Object3D, mounts: DriverMounts, gears: number, shiftTime: number, read: (file: string) => Promise<Uint8Array>): Promise<DriverIssue[]> {
+export async function checkDriver(model: THREE.Object3D, mounts: DriverMounts, gears: number, shiftTime: number, read: (file: string) => Promise<Uint8Array>, lock = 4.2): Promise<DriverIssue[]> {
   const issues: DriverIssue[] = [];
   const body = model.getObjectByName('glb_body')!;
   model.updateMatrixWorld(true);
@@ -133,8 +133,8 @@ export async function checkDriver(model: THREE.Object3D, mounts: DriverMounts, g
     run('煞車', 0.5);
     input.brake = 0;
     for (const side of [1, -1]) {
-      run('打滿方向盤', 1.4, (t) => (input.wheel = side * Math.min(4.2, t * 4.5)));
-      run('回正', 1.4, (t) => (input.wheel = side * Math.max(0, 4.2 - t * 4.5)));
+      run('打滿方向盤', 1.4, (t) => (input.wheel = side * Math.min(lock, t * 4.5)));
+      run('回正', 1.4, (t) => (input.wheel = side * Math.max(0, lock - t * 4.5)));
     }
     for (const [part, { level, text }] of worst) issues.push({ level, part: `${who.id} ${height.toFixed(2)} m ${part}`, detail: text });
     model.getObjectByName('driver')?.removeFromParent();
