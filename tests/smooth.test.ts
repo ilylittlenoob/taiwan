@@ -1,49 +1,67 @@
+import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import type { CityRoads, RawEdge } from '../src/city/CityData';
-import { fillet, smoothStreets } from '../src/city/smooth';
+import { Gradually, type Step } from '../src/core/pause';
+import { mergeStatic } from '../src/levels/mergeStatic';
 
-const roads = (nodes: number, edges: RawEdge[]): CityRoads => ({ classes: [], half: [], names: [''], nodes, signals: [], edges });
-/** 相鄰兩段之間最大的轉角 */
-const sharpest = (q: number[]) => {
-  let top = 0;
-  for (let i = 3; i < q.length - 3; i += 3) {
-    const [ux, uz, vx, vz] = [q[i] - q[i - 3], q[i + 1] - q[i - 2], q[i + 3] - q[i], q[i + 4] - q[i + 1]];
-    top = Math.max(top, Math.abs(Math.atan2(ux * vz - uz * vx, ux * vx + uz * vz)));
-  }
-  return top;
+const triangles = (root: THREE.Object3D) => {
+  let n = 0;
+  root.traverse((o) => {
+    if (o instanceof THREE.Mesh) n += (o.geometry.index?.count ?? o.geometry.attributes.position.count) / 3;
+  });
+  return n;
 };
 
-describe('街道的轉折換成圓弧', () => {
-  it('兩端在原本的路上，偏離轉折點不超過 1.3 m', () => {
-    const arc = fillet([0, 0, 0], [50, 0, 100], [50, 50, 200], [25, 25])!;
-    expect(arc[0][1]).toBeCloseTo(0);
-    expect(arc.at(-1)![0]).toBeCloseTo(50);
-    expect(Math.min(...arc.map((p) => Math.hypot(p[0] - 50, p[1])))).toBeLessThan(1.31);
-    for (const p of arc) expect(p[0] <= 50.001 && p[1] >= -0.001).toBe(true);
-    expect(fillet([0, 0, 0], [50, 0, 0], [100, 0.5, 0], [25, 25])).toBeNull();
+describe('行駛順暢', () => {
+  it('靜態零件合併後三角形與範圍不變，左右翻轉的零件面仍朝外', () => {
+    const root = new THREE.Group();
+    const metal = () => new THREE.MeshStandardMaterial({ color: 0x9aa0a2 });
+    for (let i = 0; i < 20; i++) {
+      const g = new THREE.Group();
+      const pole = new THREE.Mesh(new THREE.BoxGeometry(0.2, 3, 0.4), metal());
+      pole.scale.x = i % 2 ? -1 : 1;
+      g.add(pole);
+      g.position.set(i * 5, 0, 0);
+      root.add(g);
+    }
+    const alone = new THREE.Mesh(new THREE.BoxGeometry(), metal());
+    alone.userData.keep = true;
+    root.add(alone);
+    const [before, box] = [triangles(root), new THREE.Box3().setFromObject(root)];
+    mergeStatic(root);
+    expect(triangles(root)).toBe(before);
+    // 合併後的座標是單精度，會有極小的捨入
+    const after = new THREE.Box3().setFromObject(root);
+    expect(after.min.distanceTo(box.min) + after.max.distanceTo(box.max)).toBeLessThan(1e-5);
+    const meshes = root.children.filter((o) => o instanceof THREE.Mesh) as THREE.Mesh[];
+    expect(meshes.length).toBe(2);
+    expect(meshes).toContain(alone);
+    // 每個三角形的面向要和法線同一邊
+    const { position: p, normal } = meshes.find((m) => m !== alone)!.geometry.attributes;
+    const [a, b, c, n] = [0, 1, 2, 3].map(() => new THREE.Vector3());
+    for (let i = 0; i < p.count; i += 3) {
+      a.fromBufferAttribute(p, i);
+      b.fromBufferAttribute(p, i + 1).sub(a);
+      c.fromBufferAttribute(p, i + 2).sub(a);
+      expect(b.cross(c).dot(n.fromBufferAttribute(normal, i))).toBeGreaterThan(0);
+    }
   });
 
-  it('頭尾的路口不動，中間沒有尖角', () => {
-    const r = roads(2, [[0, 1, 5, 0, 0, [0, 0, 0, 500, 0, 0, 500, 500, 0]]]);
-    expect(smoothStreets(r)).toBe(1);
-    const q = r.edges[0][5];
-    expect(q.slice(0, 2)).toEqual([0, 0]);
-    expect(q.slice(-3, -1)).toEqual([500, 500]);
-    expect(sharpest(q)).toBeLessThan(0.6);
-  });
-
-  it('兩條路相接的點也變圓，而且還是同一點', () => {
-    const r = roads(3, [[0, 1, 5, 0, 0, [0, 0, 0, 500, 0, 0]], [2, 1, 5, 0, 0, [500, 500, 0, 500, 0, 0]]]);
-    smoothStreets(r);
-    const [a, b] = r.edges.map((e) => e[5]);
-    expect(a.slice(-3)).toEqual(b.slice(-3));
-    expect(a.slice(-3, -1)).not.toEqual([500, 0]);
-  });
-
-  it('三岔路口、橋、國道不動', () => {
-    const edges = (): RawEdge[] => [[0, 1, 5, 2, 0, [0, 0, 0, 500, 0, 0, 500, 500, 0]], [1, 2, 0, 0, 0, [500, 500, 0, 900, 500, 0, 900, 900, 0]], [1, 3, 5, 0, 0, [500, 500, 0, 0, 500, 0]]];
-    const r = roads(4, edges());
-    expect(smoothStreets(r)).toBe(0);
-    expect(r.edges).toEqual(edges());
+  it('分步工作依序做完；yield true 就等下一幀', () => {
+    const done: string[] = [];
+    function* job(name: string): Generator<Step> {
+      done.push(`${name}1`);
+      yield true;
+      done.push(`${name}2`);
+    }
+    const work = new Gradually();
+    work.add(job('甲'));
+    work.add(job('乙'));
+    work.run(50);
+    expect(done).toEqual(['甲1']);
+    work.run(50);
+    expect(done).toEqual(['甲1', '甲2', '乙1']);
+    work.run(50);
+    expect(done).toEqual(['甲1', '甲2', '乙1', '乙2']);
+    expect(work.busy).toBe(false);
   });
 });

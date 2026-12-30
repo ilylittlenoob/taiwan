@@ -41,7 +41,7 @@ describe('畫質分級', () => {
       expect(['fxaa', 'smaa', 'taa']).toContain(QUALITY[id].aa);
     }
     expect(QUALITY_ORDER.map((id) => resolveQuality(id, {}, true).fpsCap)).toEqual([30, 30, 0, 0]);
-    expect(QUALITY_ORDER.map((id) => resolveQuality(id).targetFps)).toEqual([60, 60, 60, 60]);
+    expect(QUALITY_ORDER.map((id) => resolveQuality(id).targetFps)).toEqual([60, 60, 60, 100]);
   });
 });
 
