@@ -324,34 +324,38 @@ function streets(city: City, edges: Edge[], road: MeshBuilder, marks: MeshBuilde
      */
     const ramp = (a: number[], b: number[], k: number, i: number, ox: number, oz: number) => {
       const m = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[2] - a[2]) / 1.3));
-      const foot = (t: number): number[] => {
+      const foot = (t: number, ux = ox, uz = oz): number[] => {
         const [x, y, z] = [0, 1, 2].map((d) => a[d] + (b[d] - a[d]) * t);
         const s = e.s[i] + (e.s[i + 1] - e.s[i]) * t;
         // 有護欄的地方過不去，不用補；靠近護欄、落差太大（像擋土牆）的地方逐漸收窄貼到牆上，不留一個斷面擋在低的車道上
         const clear = Math.min(...fence.get(k)!.map(([u, v]) => Math.max(u - s, s - v)), 9);
-        const low = (o: number) => dropToLane(city, e, x + ox * o, y, z + oz * o);
+        const low = (o: number) => dropToLane(city, e, x + ux * o, y, z + uz * o);
         const near = low(0.5);
         const wide = clamp((clear - 0.3) / 5, 0, 1) * clamp((2 - near) / 0.8, 0, 1);
-        if (!near || !wide) return [x + ox * 0.01, y, z + oz * 0.01];
+        if (!near || !wide) return [x + ux * 0.01, y, z + uz * 0.01];
         // 低的那條路自己也有坡度：坡腳要落在那裡的路面上
         const reach = (down: number) => (0.3 + down * 2.4) * wide;
         let down = near;
         for (let q = 0; q < 2; q++) down = Math.min(2, low(reach(down)) || down);
         const o = reach(down);
-        return [x + ox * o, y - (low(o) || down) - 0.05, z + oz * o];
+        return [x + ux * o, y - (low(o) || down) - 0.05, z + uz * o];
       };
       const top = (t: number) => [0, 1, 2].map((d) => a[d] + (b[d] - a[d]) * t);
       let last = foot(0);
       const quad = (t0: number, t1: number, p: number[], q: number[]) => (k > 0 ? road.quad(top(t1), top(t0), p, q, col) : road.quad(top(t0), top(t1), q, p, col));
-      // 轉彎的地方前後兩節會岔開一條縫（路口是一整塊扇形）：兩頭各多做一段疊過去
+      // 轉彎的地方前後兩節會岔開一條縫：繞著端點補一個扇形；整條路的兩頭繞到正後方，不留一個斷面擋在別條路上
       const l = Math.hypot(b[0] - a[0], b[2] - a[2]) || 1;
       const lap = (t: number, f: number[]) => {
-        if (f[1] === top(t)[1]) return;
-        const more = ((t ? i === n - 2 : i === 0) ? 1.8 : 0.5) / l;
-        const o = t ? 1 + more : -more;
-        let g = foot(o);
-        if (g[1] === top(o)[1]) g = f.map((v, d) => v + (b[d] - a[d]) * (o - t));
-        t ? quad(1, o, f, g) : quad(o, 0, g, f);
+        const end = t ? i === n - 2 : i === 0;
+        const [dx, dz] = [b[0] - a[0], b[2] - a[2]].map((v) => (v / l) * (t ? 1 : -1));
+        let from = f;
+        for (let q = 1; q <= (end ? 4 : 1); q++) {
+          const [c, s] = [Math.cos(q * 0.42), Math.sin(q * 0.42)];
+          const to = foot(t, ox * c + dx * s, oz * c + dz * s);
+          const [u, v] = t ? [from, to] : [to, from];
+          if (from[1] !== top(t)[1] || to[1] !== top(t)[1]) k > 0 ? road.quad(u, v, top(t), top(t), col) : road.quad(v, u, top(t), top(t), col);
+          from = to;
+        }
       };
       lap(0, last);
       for (let q = 0; q < m; q++) {
