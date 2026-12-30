@@ -136,7 +136,7 @@ export async function scanCity(world: Pick<CityWorld, 'city' | 'build'>, load: T
             const bump = Math.max(0, ...ys.filter((h) => h < 3));
             // 並排的車道高度不同：中間有緩坡（tile.ts 的 step）開得過去，只有直的台階才算擋路
             const tag = found.find((h) => h.y === bump)?.tag;
-            const ramp = bump > slack && bump < 0.95 && tag === '其他車道' && gentle(e, s, x, z, p, k);
+            const ramp = bump > slack && bump < 1.5 && tag === '其他車道' && gentle(e, s, x, z, p, k);
             if (ramp && Math.abs(k) > 0.8) continue;
             if (bump > slack) add('terrain', Math.abs(k) < 0.8 && !ramp ? 'red' : 'yellow', e, s, at, bump, 'm', `${tag}高出路面 ${bump.toFixed(2)} m${ramp ? '（緩坡相接）' : ''}`);
           }
