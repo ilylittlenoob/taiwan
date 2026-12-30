@@ -54,6 +54,8 @@ export class NoMap extends Error {}
 const LOT = 46;
 
 export class Atlas {
+  /** 開車中傳送（true）留在目前的年代；從主選單挑出發地點一律是現代的地圖 */
+  stay = true;
   regions: Area[] = [];
   mountain: { origin: EN; road: RoadPath; def: LevelDefinition } | null = null;
   routes: RouteMap[] = [];
@@ -97,8 +99,13 @@ export class Atlas {
     }
   }
 
+  /** 正在開「新竹 2087」：地圖上的新竹換成 2087 的街道 */
+  get future(): boolean {
+    return this.stay && this.loaded()?.id === NEON;
+  }
+
   get areas(): Area[] {
-    const cities = CITY_IDS.map((id): Area => {
+    const cities = [...CITY_IDS, ...(this.future ? [NEON] : [])].map((id): Area => {
       const { name, origin: [x, y], bounds: b } = citySetup(id);
       return { id, name, box: [x + b[0], y - b[3], x + b[2], y - b[1]] };
     });
@@ -154,7 +161,7 @@ export class Atlas {
     const hill = Math.hypot(q.sample.x - mx, q.sample.z - mz);
     if (hill < FAR) return { kind: 'mountain', at };
     // 正在開 2087：傳送留在 2087
-    if (this.loaded()?.id === NEON) {
+    if (this.future) {
       const { name, origin: [ox, oy], bounds: b } = citySetup(NEON);
       const [x, z] = [at[0] - ox, oy - at[1]];
       if (x > b[0] + 40 && x < b[2] - 40 && z > b[1] + 40 && z < b[3] - 40) return { kind: 'city', city: NEON, name, x, z };

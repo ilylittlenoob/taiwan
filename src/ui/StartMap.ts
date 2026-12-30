@@ -1,5 +1,5 @@
 import type { City } from '../city/CityData';
-import { CITY_IDS, citySetup, type CityId } from '../city/landmarks';
+import { CITY_IDS, citySetup, NEON, type CityId } from '../city/landmarks';
 import { tm2 } from '../city/home';
 import { StreetPaths } from '../city/navMap';
 import type { SpawnOptions } from '../core/Game';
@@ -146,6 +146,7 @@ export class StartMap {
 
   open(mode: 'start' | 'teleport'): void {
     this.mode = mode;
+    this.atlas.stay = mode === 'teleport';
     this.el.hidden = false;
     this.choice = this.preview = this.problem = this.results = null;
     this.message = '';
@@ -342,6 +343,7 @@ export class StartMap {
   // ── 面板 ─────────────────────────────────────
 
   private presets(): Row[] {
+    if (this.mode === 'teleport' && this.atlas.future) return citySetup(NEON).places.map(([name, lat, lng]) => ({ label: name, act: () => this.pick({ at: toEN(lat, lng), name }, true) }));
     const m = this.atlas.mountain;
     const stop = (name: string): Row => ({
       label: name,

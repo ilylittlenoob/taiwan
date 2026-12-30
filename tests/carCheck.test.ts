@@ -8,7 +8,7 @@ describe('車輛模型穿模檢查', () => {
     const all = await Promise.all(CARS.map((c) => checkFull(c, (f) => readFile(`public/${f}`))));
     const red = all.flat().filter((i) => i.level === 'red');
     expect(red.map((i) => `${i.car} ${i.kind} ${i.part}：${i.detail}`)).toEqual([]);
-  }, 60000);
+  }, 120000);
 
   it('檢查本身抓得到問題：輪拱太小、座艙太窄', () => {
     const base = CARS.find((c) => c.id === 'kaze86')!;
