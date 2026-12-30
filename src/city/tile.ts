@@ -342,7 +342,11 @@ function streets(city: City, edges: Edge[], road: MeshBuilder, marks: MeshBuilde
       // 低的那條路自己也有坡度：坡腳要落在那裡的路面上
       let down = near;
       for (let q = 0; q < 2; q++) down = lane((0.3 + down * 2.4) * wide, down);
-      return (0.3 + down * 2.4) * wide;
+      const full = (0.3 + down * 2.4) * wide;
+      // 高的緩坡不可以伸到低的車道中間：窄的匝道上，走正中的車輪會被墊起來
+      const [x, y, z] = top(p);
+      const free = middleOfLane(city, e, x + ux * 0.5, y, z + uz * 0.5) + 0.5 - 1.1;
+      return full - Math.max(0, full - Math.max(0.5, free)) * clamp((down - 0.6) / 0.3, 0, 1);
     };
     /** 緩坡貼在牆上的高度：收窄的地方坡度不變、只補到半高，開上去的車輪才不會撞到又窄又陡的坡 */
     const lip = (p: Spot): number[] => {
@@ -552,9 +556,9 @@ function surface(city: City, q: Pick<Near, 'edge' | 's'>, x: number, z: number):
 }
 
 /** 緊鄰的、比較低的車道比這裡低多少；沒有是 0。每條路只看最近的那一段，一樣高的路面不算（它會蓋住補上去的緩坡） */
-function dropToLane(city: City, e: Edge, x: number, y: number, z: number): number {
+function lowerLane(city: City, e: Edge, x: number, y: number, z: number): { drop: number; middle: number } {
   const list = city.around(x, z);
-  let drop = 9;
+  let [drop, middle] = [9, 9];
   for (let q = 0; q < list.length; ) {
     const o = city.edges[list[q]];
     let best = Infinity;
@@ -569,10 +573,13 @@ function dropToLane(city: City, e: Edge, x: number, y: number, z: number): numbe
     }
     if (o === e || best > w + 0.4) continue;
     const low = y - surface(city, { edge: o, s }, x, z);
-    if (low > 0.05) drop = Math.min(drop, low);
+    if (low > 0.05 && low < drop) [drop, middle] = [low, best];
   }
-  return drop < 9 ? drop : 0;
+  return { drop: drop < 9 ? drop : 0, middle };
 }
+const dropToLane = (city: City, e: Edge, x: number, y: number, z: number): number => lowerLane(city, e, x, y, z).drop;
+/** 那條低的車道的正中離這裡多遠 */
+const middleOfLane = (city: City, e: Edge, x: number, y: number, z: number): number => lowerLane(city, e, x, y, z).middle;
 
 /** 路邊的落差（地下道的深溝、高擋土牆）：外側 0.8 與 2.2 m 處比路面低多少 */
 function dropAt(city: City, e: Edge, x: number, y: number, z: number, dx: number, dz: number): number {
