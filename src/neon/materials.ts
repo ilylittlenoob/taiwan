@@ -602,7 +602,7 @@ export class NeonMaterials {
         .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize(normal + mat3(viewMatrix) * vec3(grain.x, 0.0, grain.y) * (1.0 - 0.8 * uAtmo[3].x * puddle) + mat3(viewMatrix) * vec3(ripple.x, 0.0, ripple.y));')
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${ROAD(planar, streets)}`)
         // 低空的太陽在濕地上會變成一大團白光：兩旁都是樓，只留一點
-        .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directSpecular = min(reflectedLight.directSpecular, vec3(0.35));')
+        .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directSpecular = min(reflectedLight.directSpecular, vec3(0.09));')
         // 即時鏡像已經有完整的倒影，不用再做螢幕空間反射
         .replace('#include <tonemapping_fragment>', `${planar ? 'gl_FragColor.a = 1.0;' : 'gl_FragColor.a = 1.0 - wetMask * (vE.z > 1.5 ? 1.0 : smoothstep(0.45, 0.95, puddle)) * 0.8;'}\n#include <tonemapping_fragment>`);
     });

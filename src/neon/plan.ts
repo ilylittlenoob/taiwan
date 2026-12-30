@@ -54,11 +54,12 @@ export function planNeon(detail: number): NeonPlan {
   const steam: V3[] = [];
   const used = new Map<string, number>();
   const chunks = new Map<string, Kit>();
+  const recent: number[] = [];
   const kitAt = (x: number, z: number, detailed = detail): Kit => {
     const key = `${Math.floor(x / CHUNK)},${Math.floor(z / CHUNK)}`;
     let k = chunks.get(key);
     if (!k) {
-      chunks.set(key, (k = new Kit(lamps, solids, steam, used, detailed)));
+      chunks.set(key, (k = new Kit(lamps, solids, steam, used, detailed, recent)));
       k.r = rng(chunks.size * 131 + 7);
     }
     return k;

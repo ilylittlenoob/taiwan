@@ -47,6 +47,8 @@ export class Kit {
     readonly used: Map<string, number>,
     /** 0 只有大形，1 一般，2 全部 */
     readonly detail: number,
+    /** 最近掛出去的招牌（全區共用一份） */
+    private readonly recent: number[] = [],
   ) {}
   r: () => number = Math.random;
 
@@ -232,7 +234,14 @@ export class Kit {
     this.solids.push({ x, y, z, hx: (a1 - a0) / 2, hy: (y1 - y0) / 2, hz: (d1 - d0) / 2, yaw: Math.atan2(f.wx, f.wz) });
   }
   sign4(trade: Trade | null): Sign {
-    return this.pick(signsOf(trade));
+    // 最近用過的先跳過：同一家店不會在視線裡重複出現
+    const list = signsOf(trade);
+    const age = (s: Sign) => this.recent.lastIndexOf(s.id);
+    const fresh = list.filter((s) => age(s) < 0);
+    const s = this.pick(fresh.length ? fresh : list.filter((a) => list.every((b) => age(a) <= age(b))));
+    this.recent.push(s.id);
+    if (this.recent.length > 34) this.recent.shift();
+    return s;
   }
 }
 export { turn };

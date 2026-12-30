@@ -15,6 +15,7 @@ import { bakeLights, VOLUME } from './lights';
 import { geometryOf, NeonLife } from './life';
 import { MAX_SPOTS, NeonMaterials, type Streets } from './materials';
 import { LAYER, type V3 } from './mesh';
+import { scooterBody, scooterRider, scooterTrim } from './scooter';
 import { planNeon, signalLamps, type NeonPlan } from './plan';
 
 /** 預烘焙倒影的範圍 */
@@ -131,6 +132,12 @@ export class NeonLevel extends Level {
     yield;
     const mats = (this.mats = new NeonMaterials(q, data, STREETS));
     this.kit = new CityKit(q);
+    // 機車與騎士換成比較精細的外型（車流也用這一份）
+    const own = { scooter: scooterBody(q.neonDetail > 1), scooterTrim: scooterTrim(q.neonDetail > 1), rider: scooterRider(q.neonDetail > 1) };
+    for (const k of ['scooter', 'scooterTrim', 'rider'] as const) {
+      this.kit.geo[k].dispose();
+      this.kit.geo[k] = own[k];
+    }
     yield;
     for (const k of plan.chunks.values()) {
       const add = (m: import('./mesh').Mesh, mat: THREE.Material, shadow: 'cast' | 'take' | 'none', layer = 0) => {
@@ -194,16 +201,27 @@ export class NeonLevel extends Level {
     const { kit, plan, mats } = this;
     const m = new THREE.Matrix4();
     const c = new THREE.Color();
-    for (const [g, tinted] of [[kit!.geo.scooter, true], [kit!.geo.scooterTrim, false]] as const) {
-      const o = new THREE.InstancedMesh(g, kit!.props, plan.scooters.length);
-      plan.scooters.forEach((s, i) => {
-        o.setMatrixAt(i, m.makeRotationY(s.yaw).setPosition(s.x, s.y, s.z));
-        o.setColorAt(i, tinted ? c.setHex([0x16181c, 0x5c6166, 0x6a1218, 0x14283c, 0x7a7c78, 0x203a34, 0x4a3a20, 0x101114][(i * 5 + (i >> 2)) % 8]) : c.setHex(0xffffff));
-      });
-      o.castShadow = o.receiveShadow = true;
-      this.root.add(o);
-      mats!.adopt(o);
-    }
+    // 依街段分批：看不到的那幾段不畫
+    const near = new Map<string, number[]>();
+    plan.scooters.forEach((s, i) => {
+      const k = `${Math.floor(s.x / 60)},${Math.floor(s.z / 60)}`;
+      (near.get(k) ?? near.set(k, []).get(k)!).push(i);
+    });
+    const colors = [0x16181c, 0x5c6166, 0x6a1218, 0x14283c, 0x7a7c78, 0x203a34, 0x4a3a20, 0x101114];
+    for (const list of near.values())
+      for (const [g, tinted] of [[kit!.geo.scooter, true], [kit!.geo.scooterTrim, false]] as const) {
+        const o = new THREE.InstancedMesh(g, kit!.props, list.length);
+        list.forEach((i, n) => {
+          const s = plan.scooters[i];
+          o.setMatrixAt(n, m.makeRotationY(s.yaw).setPosition(s.x, s.y, s.z));
+          o.setColorAt(n, c.setHex(tinted ? colors[(i * 5 + (i >> 2)) % 8] : 0xffffff));
+        });
+        o.castShadow = tinted;
+        o.receiveShadow = true;
+        o.computeBoundingSphere();
+        this.root.add(o);
+        mats!.adopt(o);
+      }
   }
 
   private lights(): void {

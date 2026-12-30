@@ -65,14 +65,14 @@ function text(g: CanvasRenderingContext2D, s: Sign, t: string, x: number, y: num
   g.textBaseline = 'middle';
   if (s.look === 'tube') {
     g.lineJoin = 'round';
-    g.lineWidth = size * 0.1;
+    g.lineWidth = size * 0.085;
     g.strokeStyle = s.ink;
+    g.globalAlpha = 0.45;
     g.strokeText(t, x, y, max);
-    g.fillStyle = s.bg;
+    g.globalAlpha = 1;
+    // 筆畫中間是亮芯：每一劃清楚分開，遠看也認得出字
+    g.fillStyle = `color-mix(in srgb, ${s.ink} 45%, white)`;
     g.fillText(t, x, y, max);
-    g.lineWidth = size * 0.028;
-    g.strokeStyle = 'rgba(255,255,255,.85)';
-    g.strokeText(t, x, y, max);
     return;
   }
   g.fillStyle = s.ink;
