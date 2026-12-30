@@ -59,7 +59,11 @@ function snapshot(gl: THREE.WebGLRenderer, hidden: THREE.Object3D[], draw: () =>
   const shown = hidden.filter((o) => o.visible);
   for (const o of shown) o.visible = false;
   gl.shadowMap.autoUpdate = false;
+  // 後製會關掉自動清除：不打開的話，倒影會一直疊在第一格的舊畫面上
+  const clear = gl.autoClear;
+  gl.autoClear = true;
   draw();
+  gl.autoClear = clear;
   gl.shadowMap.autoUpdate = shadows;
   for (const o of shown) o.visible = true;
   gl.setRenderTarget(before);
