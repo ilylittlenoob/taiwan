@@ -1,5 +1,5 @@
-// 產生角色模型：BPY_PYTHON=<python> node tools/build-human.mjs [ren|sora|sora-pilot] [--lod 0,1,2]
-// 先跑 tools/fetch-human.sh。三級：0 近看與車內、1 一般、2 手機與路人。輸出 public/models/human-<角色>-<級>.glb
+// 產生角色模型：BPY_PYTHON=<python> node tools/build-human.mjs [sora|sora-pilot|sora-knit|ren] [--lod 0,1,2]
+// 先跑 tools/fetch-anime.sh。三級：0 近看與車內、1 一般、2 手機與路人。輸出 public/models/human-<角色>-<級>.glb
 import { Logger, NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS, EXTMeshoptCompression } from '@gltf-transform/extensions';
 import { compactPrimitive, dedup, prune, quantize, reorder, weld } from '@gltf-transform/functions';
@@ -8,11 +8,11 @@ import { spawn } from 'node:child_process';
 import { mkdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 
-const TARGET = [68_000, 25_000, 8_000];
+const TARGET = [40_000, 24_000, 9_000];
 const root = path.join(import.meta.dirname, '..');
 const args = process.argv.slice(2);
 const opt = (k, d) => (args.includes(k) ? args[args.indexOf(k) + 1] : d);
-const who = args[0] && !args[0].startsWith('-') ? args[0] : 'ren';
+const who = args[0] && !args[0].startsWith('-') ? args[0] : 'sora';
 const lods = opt('--lod', '0,1,2').split(',').map(Number);
 const temp = path.join(root, 'data/models');
 await mkdir(temp, { recursive: true });
@@ -20,7 +20,7 @@ await mkdir(temp, { recursive: true });
 const run = (lod) =>
   new Promise((ok, fail) => {
     const raw = path.join(temp, `human-${who}-${lod}.glb`);
-    const p = spawn(process.env.BPY_PYTHON ?? 'python3', [path.join(root, 'tools/blender/human.py'), '--who', who, '--lod', String(lod), '--out', raw]);
+    const p = spawn(process.env.BPY_PYTHON ?? 'python3', [path.join(root, 'tools/blender/anime.py'), '--who', who, '--lod', String(lod), '--out', raw]);
     let log = '';
     for (const s of [p.stdout, p.stderr]) s.on('data', (d) => (log += d));
     p.on('error', fail);
@@ -33,7 +33,7 @@ const count = (doc) => doc.getRoot().listMeshes().flatMap((m) => m.listPrimitive
 
 /** 減面：位置、法線、貼圖座標一起算；手指細，誤差以公尺計算，不隨零件大小放寬 */
 const simplify = (metres) => (doc) => {
-  for (const mesh of doc.getRoot().listMeshes().filter((m) => !/strands|lash|brow|eyes/.test(m.getName()))) // 髮片、睫毛、眉毛太薄，減面會破掉
+  for (const mesh of doc.getRoot().listMeshes().filter((m) => !/face/.test(m.getName()))) // 臉有眨眼的形狀，不減面
     for (const p of mesh.listPrimitives()) {
       const [pos, nor, uv, index] = [p.getAttribute('POSITION'), p.getAttribute('NORMAL'), p.getAttribute('TEXCOORD_0'), p.getIndices()];
       const n = pos.getCount();

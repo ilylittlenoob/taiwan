@@ -42,7 +42,9 @@ def weights(o, ids): return np.array([sum(g.weight for g in v.groups if g.group 
 
 def cut(body, rig, field, name):
     """留下 field > 0 的部分；邊緣的點沿著邊滑到剛好等於 0 的地方，剪裁線才平順"""
-    me = body.data.copy(); me.materials.clear(); o = bpy.data.objects.new(name, me); bpy.context.scene.collection.objects.link(o); o.parent = rig; md = o.modifiers.new('rig', 'ARMATURE'); md.object = rig
+    me = body.data.copy(); me.materials.clear()
+    if 'custom_normal' in me.attributes: me.attributes.remove(me.attributes['custom_normal'])      # 身體原本的法線不能留在衣服上
+    o = bpy.data.objects.new(name, me); bpy.context.scene.collection.objects.link(o); o.parent = rig; md = o.modifiers.new('rig', 'ARMATURE'); md.object = rig
     for g in body.vertex_groups: o.vertex_groups.new(name=g.name)
     co = np.array([v.co for v in me.vertices]); f = field(co); keep = np.zeros(len(co), bool)
     for p in me.polygons:
@@ -92,26 +94,55 @@ def shape(o, body, move, smooth, gap, *solids):
     bm.to_mesh(me); bm.free(); me.polygons.foreach_set('use_smooth', [True] * len(me.polygons)); return o
 
 
-def positions(B, o, size):
-    uv = {i: tuple(l.uv) for i, l in enumerate(o.data.uv_layers.active.data)}; me = o.data; nz = np.array([v.normal for v in me.vertices], np.float32); return B.bake(o, me.polygons, uv, size, [nz[:, 0], nz[:, 1], nz[:, 2]])
+def bake(body, faces, uv, size, attrs):
+    """把頂點的位置（和其他數值）攤到貼圖上：每個像素知道自己在臉上的哪裡"""
+    me = body.data; P = np.zeros((size, size, 3 + len(attrs)), np.float32); hit = np.zeros((size, size), bool)
+    co = np.array([v.co for v in me.vertices], np.float32); D = np.concatenate([co] + [a[:, None] for a in attrs], 1)
+    for f in faces:
+        li = list(f.loop_indices); vi = list(f.vertices)
+        for t in ((0, 1, 2), (0, 2, 3)) if len(li) == 4 else ((0, 1, 2),):
+            q = np.array([uv[li[i]] for i in t]) * size; q[:, 1] = size - q[:, 1]; d = D[[vi[i] for i in t]]
+            x0, y0 = np.floor(q.min(0) - 1).astype(int); x1, y1 = np.ceil(q.max(0) + 1).astype(int); x0, y0, x1, y1 = max(x0, 0), max(y0, 0), min(x1, size), min(y1, size)
+            if x1 <= x0 or y1 <= y0: continue
+            X, Y = np.meshgrid(np.arange(x0, x1) + .5, np.arange(y0, y1) + .5); (ax, ay), (bx, by), (cx, cy) = q; den = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
+            if abs(den) < 1e-9: continue
+            u = ((by - cy) * (X - cx) + (cx - bx) * (Y - cy)) / den; v = ((cy - ay) * (X - cx) + (ax - cx) * (Y - cy)) / den; w = 1 - u - v; e = .02 if size > 600 else .06
+            ok = (u >= -e) & (v >= -e) & (w >= -e); val = u[..., None] * d[0] + v[..., None] * d[1] + w[..., None] * d[2]
+            P[y0:y1, x0:x1][ok] = val[ok]; hit[y0:y1, x0:x1] |= ok
+    # 邊緣往外擴，縮小貼圖時不會滲進底色
+    for _ in range(6):
+        for ax, st in ((0, 1), (0, -1), (1, 1), (1, -1)):
+            r = np.roll(hit, st, ax) & ~hit; P[r] = np.roll(P, st, ax)[r]; hit |= r
+    return P, hit
 
 
-def plain(body, rig, radius=.040):
-    """胸前抹成平順的曲面（雙調和補面，邊界的位置與斜率不變），衣服上不會印出細節"""
-    me = body.data; co = np.array([v.co for v in me.vertices]); near = [[] for _ in co]
-    for e in me.edges: a, b = e.vertices; near[a].append(b); near[b].append(a)
-    tip = body.vertex_groups.get('nippleTip'); tips = np.array([co[v.index] for v in me.vertices if tip and any(g.group == tip.index and g.weight > .5 for g in v.groups)])
-    for k in 'LR':
-        sg = 1 if k == 'L' else -1; c = tips[tips[:, 0] * sg > 0].mean(0) if len(tips) else np.array(rig.data.bones['breast.' + k].tail_local); d = np.linalg.norm(co - c, axis=1); on = np.nonzero(d < radius)[0]; print('  胸前抹平', k, bool(len(tips)), len(on), round(float(d.min()), 4))
-        ring = set(on)
-        for _ in range(2): ring |= {q for i in ring for q in near[i]}
-        ids = sorted(ring); at = {v: i for i, v in enumerate(ids)}; n = len(ids); L = np.zeros((n, n)); full = np.array([all(q in at for q in near[v]) for v in ids])
-        for i, v in enumerate(ids):
-            if full[i]:
-                L[i, i] = 1
-                for q in near[v]: L[i, at[q]] -= 1 / len(near[v])
-        inside = np.isin(ids, on); A = L[full]; x = np.linalg.lstsq(A[:, inside], -A[:, ~inside] @ co[np.array(ids)[~inside]], rcond=None)[0]; co[np.array(ids)[inside]] = x
-    me.vertices.foreach_set('co', co.ravel()); me.update()
+def span(M, c):
+    """布料撐在身體最突出的地方之間：胸前是一整片平順的曲面，不貼著凹處"""
+    c = c.copy(); x, y, z = np.abs(c[:, 0]), c[:, 1], c[:, 2]; on = (y < M.neck[1]) & (x < .135) & (z > M.waist - .06) & (z < M.pit + .06); zs = np.arange(M.waist - .08, M.pit + .09, .006)
+    f = np.array([min(y[on & (np.abs(z - q) < .008)], default=np.nan) for q in zs]); f = np.interp(zs, zs[~np.isnan(f)], f[~np.isnan(f)]); g = f.copy()
+    for i in range(len(zs)):      # 上下也撐平：從最突出處直直垂到腰
+        for j in range(i): t = np.arange(j, len(zs)); k = t > i; g[i] = min(g[i], (f[j] + (f[t[k]] - f[j]) * (i - j) / (t[k] - j)).min()) if k.any() else g[i]
+    p = np.interp(z, zs, mix(f, g, .75)); goal = p + .36 * x ** 2 / .10; w = ss(M.waist + .005, M.waist + .045, z) * ss(M.pit + .055, M.pit + .015, z) * ss(.135, .100, x); c[on, 1] = np.minimum(y, mix(y, goal, w))[on]; return c
+
+
+def soften(M, o, rounds=40):
+    """身軀的骨頭權重抹平：胸口原本整塊只跟著上背，坐下來時底下會擠出一道摺痕"""
+    me = o.data; n = len(me.vertices); W = np.zeros((n, len(o.vertex_groups)), np.float32)
+    for v in me.vertices:
+        for g in v.groups: W[v.index, g.group] = g.weight
+    co = np.array([v.co for v in me.vertices]); k = (ss(M.shoulder[0] + .055, M.shoulder[0] + .02, np.abs(co[:, 0])) * ss(M.hip[2] + .02, M.hip[2] + .10, co[:, 2]) * ss(M.pit + .06, M.pit + .02, co[:, 2]))[:, None]
+    E = np.array([e.vertices for e in me.edges]); cnt = np.maximum(np.bincount(E.ravel(), minlength=n), 1)[:, None]
+    for _ in range(rounds): t = np.zeros_like(W); np.add.at(t, E[:, 0], W[E[:, 1]]); np.add.at(t, E[:, 1], W[E[:, 0]]); W += (t / cnt - W) * k * .6
+    o_ = o.vertex_groups
+    for i in np.nonzero(k[:, 0] > 0)[0]:
+        for g in list(me.vertices[int(i)].groups): o_[g.group].remove([int(i)])
+        top = np.argsort(-W[i])[:4]; sm = W[i, top].sum()
+        for g in top:
+            if W[i, g] > .002: o_[int(g)].add([int(i)], float(W[i, g] / sm), 'REPLACE')
+
+
+def positions(o, size):
+    uv = {i: tuple(l.uv) for i, l in enumerate(o.data.uv_layers.active.data)}; me = o.data; nz = np.array([v.normal for v in me.vertices], np.float32); return bake(o, me.polygons, uv, size, [nz[:, 0], nz[:, 1], nz[:, 2]])
 
 
 def noise(H, n, r, seed): a = H.fblur(np.random.default_rng(seed).random((n, n), np.float32), r); return (a - a.mean()) / a.std()
@@ -124,28 +155,28 @@ def folds(P, seed, scale=1.0):
     return out
 
 
-def street(M, body, rig, B, H, size, T, shoes):
+def street(M, body, rig, H, size, T, shoes):
     arm = weights(body, M.arm); zt = M.shoulder[2]; nz = zt - .030; belt = M.waist
     def tank(P):
         x, y, z = np.abs(P[:, 0]), P[:, 1], P[:, 2]; back = ss(M.neck[1] - .010, M.neck[1] + .030, y)
         neck = nz + .030 * (x / .075) ** 4 - back * .006; strap = .0125 - np.abs(x - .076); top = np.maximum(neck - z, strap); hole = np.interp(z, [M.pit - .03, M.pit + .004, M.pit + .03, nz, zt + .06], [.30, .150, .118, .0895, .0885]) - x
-        return np.minimum(np.minimum(top, hole), np.minimum(z - (belt - .06), .5 - arm)) if len(P) == len(arm) else np.minimum(top, hole)
-    t = cut(body, rig, tank, 'human_tank'); shape(t, body, lambda c, n, r: c + n * .0036, 10, lambda c: np.where(c[:, 2] > nz, .0042, .0026))
+        return np.minimum(np.minimum(top, hole), np.minimum(z - (belt - .022), .5 - arm)) if len(P) == len(arm) else np.minimum(top, hole)
+    t = cut(body, rig, tank, 'human_tank'); shape(t, body, lambda c, n, r: span(M, c + n * .0046), 16, lambda c: np.where(c[:, 2] > nz, .0046, .0046)); soften(M, t)
     def jeans(P): return np.minimum(np.minimum(belt + .004 * np.sin(P[:, 0] * 9) - P[:, 2], P[:, 2] - .040), .5 - arm)
     def wide(c, n, rim):
         c = reach(c, M.knee[2], .030)
         z = c[:, 2]; s = np.where(c[:, 0] < 0, -1, 1); a = M.axis(z); d = np.stack([c[:, 0] * s - a[:, 0], c[:, 1] - a[:, 1]], 1); r = np.linalg.norm(d, axis=1); an = np.arctan2(d[:, 1], d[:, 0]); k = np.array([M.ankle[2] - .02, M.ankle[2] + .12, M.knee[2], M.knee[2] + .12, M.crotch, M.hip[2]])
-        R = np.interp(z, k, [.098, .096, .094, .098, .104, .100]) + .0045 * np.sin(z * 75 + 2 * np.sin(an) + s) * ss(M.knee[2], M.ankle[2] + .05, z) + .003 * np.sin(an * 5 + z * 9)
-        w = ss(M.hip[2] + .015, M.crotch - .03, z); rr = mix(r + .006, np.maximum(r + .010, R), w); q = d / np.maximum(r, 1e-5)[:, None] * rr[:, None]; leg = np.stack([(np.maximum(q[:, 0] + a[:, 0], .0035)) * s, q[:, 1] + a[:, 1], z], 1); up = c + n * (.0040 + .006 * ss(belt - .02, M.hip[2], z))[:, None]
+        R = np.interp(z, k, [.100, .096, .090, .089, .090, .092]) + .0018 * np.sin(z * 75 + 2 * np.sin(an) + s) * ss(M.knee[2], M.ankle[2] + .05, z) + .003 * np.sin(an * 5 + z * 9)
+        w = ss(M.hip[2] + .04, M.crotch - .10, z); rr = mix(r + .006, np.maximum(r + .010, R), w); q = d / np.maximum(r, 1e-5)[:, None] * rr[:, None]; leg = np.stack([(np.maximum(q[:, 0] + a[:, 0], .0035)) * s, q[:, 1] + a[:, 1], z], 1); up = c + n * (.0110 + .001 * ss(belt - .02, M.hip[2], z))[:, None]
         return mix(up, leg, w[:, None])
-    shoe = lambda c: np.where(c[:, 2] < M.crotch, .004, .0034)
-    j = cut(body, rig, jeans, 'human_jeans'); shape(j, body, wide, 5, shoe, shoes)
+    shoe = lambda c: np.where(c[:, 2] < M.crotch, .004, .0105)
+    j = cut(body, rig, jeans, 'human_jeans'); shape(j, body, wide, 8, shoe, shoes); soften(M, j)
     # 花樣
-    P, hit = positions(B, t, size // 2); n = size // 2; y_, x_ = np.mgrid[0:n, 0:n]; f = folds(P[..., :3], 4, 1.2); col = np.array([.060, .062, .070], np.float32) * (1 + .10 * noise(H, n, 1, 6) + .10 * (f - f.mean()))[..., None]
+    P, hit = positions(t, size // 2); n = size // 2; y_, x_ = np.mgrid[0:n, 0:n]; f = folds(P[..., :3], 4, 1.2); col = np.array([.060, .062, .070], np.float32) * (1 + .10 * (f - f.mean()))[..., None]
     T(t, 'tank', col, f * .05 + .010 * np.sin(x_ * math.pi / 1.5), .74)
-    P, hit = positions(B, j, size); x, y, z = P[..., 0], P[..., 1], P[..., 2]; ax = np.abs(x); front = y < M.axis(z)[..., 1] - .0; f = folds(P[..., :3], 9); a = M.axis(z); an = np.arctan2(y - a[..., 1], ax - a[..., 0]); n = size
+    P, hit = positions(j, size); x, y, z = P[..., 0], P[..., 1], P[..., 2]; ax = np.abs(x); front = y < M.axis(z)[..., 1] - .0; f = folds(P[..., :3], 9); a = M.axis(z); an = np.arctan2(y - a[..., 1], ax - a[..., 0]); n = size
     weave = .5 + .5 * np.sin((np.mgrid[0:n, 0:n][0] + np.mgrid[0:n, 0:n][1]) * math.pi / 1.5); wash = np.exp(-((ax - a[..., 0]) / .045) ** 2) * front * np.exp(-((z - M.hip[2] + .20) / .22) ** 2)
-    col = np.array([.755, .785, .810], np.float32) * (1 + .030 * noise(H, n, 2, 1) + .025 * noise(H, n, 14, 2) + .05 * (weave - .5) - .13 * (f - f.mean()))[..., None]; col = mix(col, np.array([.90, .91, .92]), (wash * .55)[..., None]); bump = f * .10 + weave * .004
+    col = np.array([.755, .785, .810], np.float32) * (1 + .006 * noise(H, n, 2, 1) + .012 * noise(H, n, 14, 2) + .02 * (weave - .5) - .10 * (f - f.mean()))[..., None]; col = mix(col, np.array([.90, .91, .92]), (wash * .55)[..., None]); bump = f * .10 + weave * .004
     def seam(d, w=.0011, deep=.05):
         nonlocal col, bump; k = np.exp(-(d / w) ** 2); col = col * (1 - .30 * k[..., None]); bump = bump - k * deep
         for o_ in (-.0032, .0032): q = np.exp(-((d - o_) / .0006) ** 2) * (np.sin((z + x * .7) * 2 * math.pi / .0042) > -.3); col = mix(col, np.array([.80, .77, .70]), (q * .55)[..., None])
@@ -159,7 +190,7 @@ def street(M, body, rig, B, H, size, T, shoes):
     T(j, 'jeans', col, bump, .86); return join('human_outfit', [t, j])
 
 
-def pilot(M, body, rig, B, H, size, T, shoes):
+def pilot(M, body, rig, H, size, T, shoes):
     hand, head = weights(body, M.hand), weights(body, M.head); zn = M.neck[2] + .030; c0 = np.array([v.co for v in body.data.vertices]); t0, _ = M.along(c0)
     arm = weights(body, M.arm)
     def suit(P): return np.minimum(np.minimum(zn - P[:, 2] + .25 * np.minimum(P[:, 1] - M.neck[1], 0), P[:, 2] - (M.ankle[2] - .005)), np.where(arm > .5, (1.93 - t0) * .25, 1))
@@ -173,13 +204,13 @@ def pilot(M, body, rig, B, H, size, T, shoes):
         zz['elbow'] = bar(t - 1.0, .11, .012) * onarm; zz['cuff'] = ss(1.76, 1.775, t) * (x > M.elbow[0]); zz['knee'] = bar(z - M.knee[2] - .010, .050) * (y < M.knee[1]); zz['thigh'] = bar(z - M.crotch + .075, .0075); zz['collar'] = ss(zn - .034, zn - .032, z - .25 * np.minimum(y - M.neck[1], 0)) * (x < .09); zz['yoke'] = bar(z - (M.shoulder[2] - .012) - .22 * x * front, .0011, .0009) * torso; zz['shin'] = ss(M.ankle[2] + .125, M.ankle[2] + .122, z)
         return zz
     def move(c, n, rim):
-        c = reach(c, M.knee[2] - .06, M.ankle[2] + .012); k = zones(c); h = .0032 + .0022 * k['strap'] + .0040 * k['guard'] + .0030 * k['knee'] + .0055 * k['collar'] + .0045 * k['cuff'] + .0030 * k['shin'] + .0025 * k['thigh']; return c + n * h[:, None]
+        c = reach(c, M.knee[2] - .06, M.ankle[2] + .012); k = zones(c); h = .0032 + .0022 * k['strap'] + .0040 * k['guard'] + .0030 * k['knee'] + .0055 * k['collar'] + .0045 * k['cuff'] + .0030 * k['shin'] + .0025 * k['thigh']; return span(M, c) + n * h[:, None]
     def thick(c):
-        # 有厚度的布料會跨過凹下去的地方：胸口、胯下、背後中線都撐平
-        x = np.exp(-(c[:, 0] / .034) ** 2); z = c[:, 2]; low = ss(M.crotch - .035, M.crotch - .005, z) * ss(M.crotch + .16, M.crotch + .08, z); up = ss(M.pit - .10, M.pit - .05, z) * ss(M.pit + .05, M.pit + .01, z) * (c[:, 1] < M.neck[1]); return .0030 + x * (.011 * low + .013 * up)
-    s = cut(body, rig, suit, 'human_suit'); shape(s, body, move, 14, thick, shoes)
-    P, hit = positions(B, s, size); k = zones(P[..., :3]); x, y, z = np.abs(P[..., 0]), P[..., 1], P[..., 2]; n = size; f = folds(P[..., :3], 5, .8); white = np.array([.880, .885, .905], np.float32)
-    col = white * (1 + .012 * noise(H, n, 2, 1) - .05 * (f - f.mean()))[..., None]; bump = f * .045 + .003 * noise(H, n, 1, 3); rough = np.full(z.shape, .46, np.float32)
+        # 有厚度的布料會跨過凹下去的地方：胯下撐平（胸口在 span）
+        x = np.exp(-(c[:, 0] / .034) ** 2); z = c[:, 2]; low = ss(M.crotch - .035, M.crotch - .005, z) * ss(M.crotch + .16, M.crotch + .08, z); return .0030 + x * .013 * low
+    s = cut(body, rig, suit, 'human_suit'); shape(s, body, move, 24, thick, shoes); soften(M, s)
+    P, hit = positions(s, size); k = zones(P[..., :3]); x, y, z = np.abs(P[..., 0]), P[..., 1], P[..., 2]; n = size; f = folds(P[..., :3], 5, .8); white = np.array([.880, .885, .905], np.float32)
+    col = white * (1 - .05 * (f - f.mean()))[..., None]; bump = f * .045 + .003 * noise(H, n, 1, 3); rough = np.full(z.shape, .46, np.float32)
     grey, orange, green, dark = (.165, .175, .200), (.900, .390, .090), (.200, .640, .400), (.085, .090, .105)
     for name, c in (('side', grey), ('inner', grey), ('elbow', grey), ('strap', orange), ('guard', green), ('knee', (.80, .81, .84)), ('thigh', orange), ('collar', dark), ('cuff', (.80, .81, .84)), ('yoke', (.45, .46, .50)), ('shin', (.80, .81, .84))):
         m = k[name]; col = mix(col, np.array(c, np.float32), m[..., None] * .97); edge = np.abs(np.roll(m, 1, 0) - m) + np.abs(np.roll(m, 1, 1) - m); g = np.clip(H.fblur(edge.astype(np.float32), 1) * 1.6, 0, 1); col = col * (1 - .35 * g[..., None]); bump = bump + m * .05 - g * .05

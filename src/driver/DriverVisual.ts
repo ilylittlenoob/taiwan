@@ -1,13 +1,14 @@
 import * as THREE from 'three';
-import { glowLit, loader, type CabinGlow } from '../vehicle/glbCar';
+import { loader, type CabinGlow } from '../vehicle/glbCar';
+import { inkOf, toon } from './toon';
 import { Driver, HANDBRAKE_PULL, PEDAL, type DriverInput } from './Driver';
-import { bonesOf, measure } from './measure';
+import { bonesOf, measure, skinned } from './measure';
 import { Rig } from './rig';
 import { personById, type Person } from './people';
 import type { DriverMounts } from './types';
 
 /** 自己的頭：車內視角不畫，免得擋住鏡頭 */
-const HEAD = /^(skin_head|skin_mouth|eye|lash|brow|hair|hair_strand|teeth)$/;
+const HEAD = /^(skin_head|eye|lash|hair)(_ink)?$/;
 /** 各級畫質用哪一級的人（quality.carLod → human 的級） */
 const LOD = [0, 1, 1, 2];
 
@@ -19,6 +20,7 @@ export class DriverVisual {
   readonly driver: Driver;
   private readonly rig: Rig;
   private readonly heads: THREE.Mesh[] = [];
+  private readonly lids: THREE.Mesh[] = [];
   private readonly parts: Record<string, THREE.Object3D | undefined> = {};
   private readonly rest = new Map<THREE.Object3D, THREE.Vector3>();
 
@@ -31,6 +33,8 @@ export class DriverVisual {
     /** 身高（公尺） */
     height = who.tall,
     glow: CabinGlow | null = null,
+    /** 描邊 */
+    lines = false,
   ) {
     this.root.name = 'driver';
     const k = height / who.tall;
@@ -39,16 +43,21 @@ export class DriverVisual {
     this.driver = new Driver(this.rig, mounts, measure(model, this.rig));
     model.scale.setScalar(k);
     this.root.add(model);
-    model.traverse((o) => {
-      const m = o as THREE.SkinnedMesh;
-      if (!m.isSkinnedMesh) return;
+    for (const m of skinned(model)) {
       m.frustumCulled = false; // 骨頭動了以後外框不準
       m.castShadow = m.receiveShadow = true;
       const mat = m.material as THREE.MeshStandardMaterial;
-      if (glow) glowLit(mat, glow); // 晚上儀表的光也照在身上
-      if (HEAD.test(mat.name)) this.heads.push(m);
-      if (/^(lash|brow)$/.test(mat.name)) m.castShadow = false;
-    });
+      toon(mat, glow); // 晚上儀表的光也照在身上
+      if (m.morphTargetInfluences?.length) this.lids.push(m);
+      if (mat.name === 'lash') {
+        mat.depthWrite = m.castShadow = false;
+        m.renderOrder = -1; // 比車窗先畫
+      }
+      const ink = lines ? inkOf(m, glow) : null;
+      if (ink) m.parent!.add(ink);
+      for (const o of [m, ink]) if (o && HEAD.test((o.material as THREE.Material).name)) this.heads.push(o);
+      if (ink?.morphTargetInfluences) this.lids.push(ink);
+    }
     body.add(this.root);
     for (const n of ['shift_lever', 'handbrake_lever', 'pedal_clutch', 'pedal_brake', 'pedal_throttle', 'seat_driver', 'steering_wheel']) {
       const o = (this.parts[n] = body.getObjectByName(n));
@@ -60,7 +69,7 @@ export class DriverVisual {
   static async load(body: THREE.Object3D, mounts: DriverMounts, carLod: number, glow: CabinGlow | null = null, id = 'ren', height?: number): Promise<DriverVisual> {
     const who = personById(id);
     const gltf = await loader().loadAsync(import.meta.env.BASE_URL + humanPath(LOD[carLod] ?? 1, who.id));
-    return new DriverVisual(gltf.scene, body, mounts, who, height, glow);
+    return new DriverVisual(gltf.scene, body, mounts, who, height, glow, carLod < 2);
   }
 
   /** 車內視角藏起自己的頭；其他視角與倒影看得到 */
@@ -75,6 +84,7 @@ export class DriverVisual {
 
   private apply(): void {
     this.rig.apply();
+    for (const m of this.lids) m.morphTargetInfluences![0] = this.driver.lid;
     const c = this.driver.controls;
     const p = this.parts;
     if (p.shift_lever) p.shift_lever.rotation.set(c.lever.z, 0, c.lever.x);

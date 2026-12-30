@@ -1,4 +1,4 @@
-/** 可以選的駕駛。長相與衣服在 tools/blender/human.py 的 PEOPLE，都是原創角色 */
+/** 可以選的駕駛。模型是 VRoid 的官方範例，衣服與轉換在 tools/blender/anime.py 的 PEOPLE */
 export interface Person {
   id: string;
   label: string;
@@ -8,9 +8,10 @@ export interface Person {
 }
 
 export const PEOPLE: Person[] = [
-  { id: 'sora', label: '女性・背心寬褲', hint: '長直髮、黑色細肩背心、刷白寬褲', tall: 1.66 },
+  { id: 'sora', label: '女性・背心寬褲', hint: '黑色細肩背心、刷白寬褲', tall: 1.66 },
   { id: 'sora-pilot', label: '女性・駕駛服', hint: '白色駕駛服：橘色肩帶、綠色護片、手套', tall: 1.66 },
-  { id: 'ren', label: '男性・便服', hint: '短髮、灰色上衣、牛仔褲', tall: 1.75 },
+  { id: 'sora-knit', label: '女性・針織外套', hint: '米白針織外套、短褲、黑色褲襪', tall: 1.66 },
+  { id: 'ren', label: '男性・機能外套', hint: '黑灰色機能外套、工作褲、短靴', tall: 1.78 },
 ];
 
 export const personById = (id: string): Person => PEOPLE.find((p) => p.id === id) ?? PEOPLE[0];

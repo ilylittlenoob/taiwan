@@ -145,7 +145,7 @@ export class Driver {
     readonly car: DriverMounts,
     readonly size: BodySize,
   ) {
-    this.controls.column = clamp(0.014 + (rig.scale - 1) * 0.2, 0, 0.035);
+    this.controls.column = clamp(0.014 + (rig.tall * rig.scale - 1.75) * 0.17, 0, 0.048);
     this.wheelAt = vec(car.wheel.at).add(new V(0, this.controls.column, 0));
     this.wheelTurn = rot(X, (car.wheel.lean * Math.PI) / 180);
     const lift = ((car.wheel.grip ?? 6) * Math.PI) / 180;
@@ -520,13 +520,8 @@ export class Driver {
     rig.set('neck03', head(0.6, 0.7));
     rig.set('head', head(1, 0.45));
     const gaze = head(1, 0.45).multiply(rot(Y, -this.headYaw * 0.35));
-    const lid = Math.sin(Math.min(1, this.blink) * Math.PI);
     for (const s of ['L', 'R']) {
       rig.set('eye' + s, gaze);
-      if (rig.has('orbicularis03' + s)) {
-        rig.set('orbicularis03' + s, head(1, 0.45).multiply(rot(X, lid * 0.52)));
-        rig.set('orbicularis04' + s, head(1, 0.45).multiply(rot(X, -lid * 0.12)));
-      }
     }
     rig.solve();
     this.legs();
@@ -639,6 +634,11 @@ export class Driver {
   /** 眼睛現在的位置（身體傾斜、前傾時跟著動） */
   get eyeNow(): THREE.Vector3 {
     return this.rig.pos('eyeL').clone().add(this.rig.pos('eyeR')).multiplyScalar(0.5);
+  }
+
+  /** 眼睛閉上多少（0～1），畫面用混合形狀做出來 */
+  get lid(): number {
+    return Math.sin(Math.min(1, this.blink) * Math.PI);
   }
 
   get wheelShown(): number {
