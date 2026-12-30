@@ -74,7 +74,10 @@ export async function scanCity(world: Pick<CityWorld, 'city' | 'build'>, load: T
   const where = (e: Edge, x: number, z: number) => `${e.name || '巷道'}（${x.toFixed(0)}, ${z.toFixed(0)}）`;
   const add = (type: Issue['type'], severity: Issue['severity'], e: Edge, s: number, p: { x: number; y: number; z: number }, value: number, unit: Issue['unit'], detail: string) => {
     const at = starts[city.edges.indexOf(e)] + s;
-    if (issues.some((i) => i.type === type && Math.hypot(i.x - p.x, i.z - p.z) < 20)) return;
+    // 20 m 內同一種問題只留一個；紅的不可以被旁邊的黃的蓋掉
+    const near = issues.findIndex((i) => i.type === type && Math.hypot(i.x - p.x, i.z - p.z) < 20);
+    if (near >= 0 && (severity !== 'red' || issues[near].severity === 'red')) return;
+    if (near >= 0) issues.splice(near, 1);
     issues.push({ type, severity, s: at, length: 0, x: p.x, y: p.y, z: p.z, value, unit, detail: `${where(e, p.x, p.z)} ${detail}` });
   };
   const b = city.info.bounds;
@@ -93,6 +96,21 @@ export async function scanCity(world: Pick<CityWorld, 'city' | 'build'>, load: T
       const near: SurfaceIndex[] = [];
       for (let y = j - 1; y <= j + 1; y++) for (let x = i - 1; x <= i + 1; x++) near.push((await tile(x, y)).index);
       const hits = (x: number, z: number) => near.flatMap((n) => n.query(x, z));
+      /** 從 (x, z) 往前後左右各 2.4 m，最上層的路面有沒有直的台階（每 0.15 m 高低不超過 0.14 m） */
+      const gentle = (x: number, z: number, p: { y: number; dx: number; dz: number }, side: number): boolean => {
+        const top = (a: number, b: number) => Math.max(...hits(x + a, z + b).map((h) => h.y).filter((y) => y < p.y + 1.6 && y > p.y - 1.6), -9);
+        const k = side > 0 ? 1 : -1;
+        for (const [a, b] of [[p.dx, p.dz], [-p.dx, -p.dz], [p.dz * k, -p.dx * k]]) {
+          let last = top(0, 0);
+          for (let d = 0.15; d < 2.4; d += 0.15) {
+            const y = top(a * d, b * d);
+            if (y === -9) break;
+            if (Math.abs(y - last) > 0.14) return false;
+            last = y;
+          }
+        }
+        return true;
+      };
       for (const e of own) {
         for (let s = 2; s < e.length; s += 4) {
           const p = city.at(e, s);
@@ -110,10 +128,11 @@ export async function scanCity(world: Pick<CityWorld, 'city' | 'build'>, load: T
             // 斜坡、橫坡與相鄰車道的高低差：0.35 m 內視為路面
             if (!ys.some((h) => Math.abs(h) < slack)) add('collision', 'red', e, s, at, ys.length ? Math.min(...ys.map(Math.abs)) : 9, 'm', '沒有路面');
             const bump = Math.max(0, ...ys.filter((h) => h < 3));
-            // 並排車道之間的緩坡（tile.ts 的 step）只佔路面最外側
+            // 並排的車道高度不同：中間有緩坡（tile.ts 的 step）開得過去，只有直的台階才算擋路
             const tag = found.find((h) => h.y === bump)?.tag;
-            if (Math.abs(k) > 0.8 && tag === '其他車道' && bump < 0.95) continue;
-            if (bump > slack) add('terrain', Math.abs(k) < 0.8 ? 'red' : 'yellow', e, s, at, bump, 'm', `${tag}高出路面 ${bump.toFixed(2)} m`);
+            const ramp = bump > slack && bump < 0.95 && tag === '其他車道' && gentle(x, z, p, k);
+            if (ramp && Math.abs(k) > 0.8) continue;
+            if (bump > slack) add('terrain', Math.abs(k) < 0.8 && !ramp ? 'red' : 'yellow', e, s, at, bump, 'm', `${tag}高出路面 ${bump.toFixed(2)} m${ramp ? '（緩坡相接）' : ''}`);
           }
         }
         for (let s = 0; s + 20 <= e.length; s += 10) {
