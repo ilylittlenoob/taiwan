@@ -1,6 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { Vector3, type Mesh, type Object3D, type WebGLRenderer } from 'three';
 import { CityLevel } from '../city/CityLevel';
+import { NeonLevel } from '../neon/NeonLevel';
 import { CityTraffic } from '../city/CityTraffic';
 import { Level, levelParts, loadLevel, type LevelEntry } from '../levels/Level';
 import type { LevelMode } from '../levels/types';
@@ -120,7 +121,7 @@ export class Ahead {
       await this.pause();
       if (this.dead) return;
     }
-    const level = def.city ? new CityLevel(def, core.value) : new Level(def, core.value);
+    const level = def.city ? new CityLevel(def, core.value) : def.neon ? new NeonLevel(def, core.value) : new Level(def, core.value);
     await this.pause();
     for (const steps = level.steps(this.host.quality, this.host.gl); !steps.next().done; ) {
       await this.pause();

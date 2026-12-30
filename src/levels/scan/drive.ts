@@ -9,7 +9,7 @@ import type { Level } from '../Level';
 import type { Issue } from './scan';
 
 const DT = 1 / 120;
-const LANE = 1.75;
+const MOUNTAIN_LANE = 1.75;
 
 export interface DriveRun {
   /** 目標速度（km/h） */
@@ -31,10 +31,15 @@ export async function driveTest(level: Level, speedKmh: number, strict: boolean,
   const { road } = level;
   const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
   world.timestep = DT;
-  const barriers = buildRoadCollision(world, road);
-  const ground = level.groundGeometries();
-  buildGroundCollision(world, ground);
-  for (const g of ground) g.dispose();
+  let barriers: Set<number>;
+  if (level.open) barriers = level.physics(world);
+  else {
+    barriers = buildRoadCollision(world, road);
+    const ground = level.groundGeometries();
+    buildGroundCollision(world, ground);
+    for (const g of ground) g.dispose();
+  }
+  const LANE = level.open ? road.w.spawn : MOUNTAIN_LANE;
   const car = new VehicleSim(world, carById(carId));
   const events = new RAPIER.EventQueue(true);
   const n = road.samples.length;

@@ -1,10 +1,10 @@
-import RAPIER from '@dimforge/rapier3d-compat';
+import type RAPIER from '@dimforge/rapier3d-compat';
 import { Vector3, type WebGLRenderer } from 'three';
 import type { Quality } from '../core/quality';
-import { Level } from '../levels/Level';
+import { Level, type StreetNet } from '../levels/Level';
 import { HOUSE } from './home';
 import { planRoute, type CityWorld, type RouteGoal } from '../levels/cities';
-import { BARRIER_GROUP, CAR_GROUP, groups, ROAD_GROUP } from '../levels/RoadCollision';
+import { clearSight } from '../levels/sight';
 import { RoadPath, type RoadQuery } from '../levels/RoadPath';
 import type { LevelDefinition } from '../levels/types';
 import type { Edge } from './CityData';
@@ -35,7 +35,6 @@ export class CityLevel extends Level {
   guiding = true;
   private physicsWorld: RAPIER.World | null = null;
   private wait = 0;
-  private readonly ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 1, z: 0 });
 
   constructor(def: LevelDefinition, parts?: ConstructorParameters<typeof Level>[1]) {
     super(def, parts);
@@ -43,7 +42,7 @@ export class CityLevel extends Level {
     // 自己下載的區域沒有國道，也就沒有預設的目的地
     this.guiding = !isRegion(this.world.city.info.id);
     this.streets = new StreetPaths(this.world.city);
-    this.block = { clear: (a, b) => this.sight(a, b) };
+    this.block = { clear: (a, b) => clearSight(this.physicsWorld, a, b) };
   }
 
   override *steps(q: Quality, _gl: WebGLRenderer): Generator<void> {
@@ -128,6 +127,10 @@ export class CityLevel extends Level {
 
   override echoAt(): number {
     return 0;
+  }
+
+  override get net(): StreetNet {
+    return { city: this.world.city, kit: this.kit, clock: this.clock };
   }
 
   /** 號誌的時間 */
@@ -226,16 +229,5 @@ export class CityLevel extends Level {
     const reach = here && (here.edge.cls <= 1 || here.edge.cls === 7) ? 700 : 260;
     const q = city.nearest(x, z, null, reach, (e) => !!e.gate && !pass.has(e));
     return q ? { ...q.edge.gate!, s: q.edge.gate!.s + q.s } : null;
-  }
-
-  /** 鏡頭與車子之間：對真正的碰撞體做射線（建築、橋、車庫），不含會動的車 */
-  private sight(a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }): number {
-    const w = this.physicsWorld;
-    const l = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
-    if (!w || l < 0.05) return 1;
-    this.ray.origin = a;
-    this.ray.dir = { x: (b.x - a.x) / l, y: (b.y - a.y) / l, z: (b.z - a.z) / l };
-    const hit = w.castRay(this.ray, l + 0.35, true, RAPIER.QueryFilterFlags.EXCLUDE_KINEMATIC, groups(CAR_GROUP, ROAD_GROUP | BARRIER_GROUP));
-    return hit ? Math.max(0, Math.min(1, (hit.timeOfImpact - 0.35) / l)) : 1;
   }
 }

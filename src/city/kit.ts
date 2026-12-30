@@ -229,7 +229,7 @@ export class CityKit {
 
   constructor(q: Quality) {
     const make = (kind: Surface, o: THREE.MeshStandardMaterialParameters): THREE.Material => {
-      const { roughness, metalness, ...rest } = o;
+      const { roughness, metalness = 0, ...rest } = o;
       return weathered(q.cheapMaterials ? new THREE.MeshLambertMaterial(rest) : new THREE.MeshStandardMaterial({ roughness, metalness, ...rest }), kind);
     };
     this.ground = patch(make('ground', { vertexColors: true, roughness: 1 }), LAND);

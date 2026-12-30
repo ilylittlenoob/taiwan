@@ -43,6 +43,10 @@ export interface EnvironmentPreset {
   /** 午後上坡霧：雲海沿山谷湧升，能見度忽高忽低 */
   upslope?: boolean;
   godRays: number;
+  /** 夜裡城市的光照亮雲層與霧：加在地平線與天光上 */
+  cityGlow?: RGB;
+  /** 關卡原本的天氣就有閃電 */
+  storm?: boolean;
   grade: Grade;
 }
 

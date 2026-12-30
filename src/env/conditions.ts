@@ -72,7 +72,7 @@ export function applyConditions(p: EnvironmentPreset, base: EnvironmentPreset, c
   // 自己下的雪會積起來；沒下雪時維持關卡原本的積雪（冬季的山路）
   const snow = c ? Math.max(c.snow > 0 ? 0.35 + 0.65 * c.snow : 0, c.rain > 0 ? 0 : base.snow) : base.snow;
   p.snow = go(p.snow, snow, snow > p.snow ? EASE.settling : EASE.melting);
-  p.wind = go(p.wind ?? 1, c ? c.wind : 1, EASE.sky);
+  p.wind = go(p.wind ?? 1, c ? c.wind : (base.wind ?? 1), EASE.sky);
   const g = base.grade;
   p.grade = { ...g, saturation: g.saturation * (1 - 0.14 * p.overcast), contrast: g.contrast };
 }

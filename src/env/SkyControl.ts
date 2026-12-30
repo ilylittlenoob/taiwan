@@ -68,7 +68,7 @@ export class SkyControl {
     const c = this.conditions;
     applyConditions(env.preset, env.base, c, dt * Math.min(20, Math.max(1, speed / 10)), instant);
 
-    if (!c?.thunder || dt === 0) return;
+    if (!(c ? c.thunder : env.base.storm) || dt === 0) return;
     this.strike -= dt;
     if (this.strike > 0) return;
     this.strike = 5 + Math.random() * 16;

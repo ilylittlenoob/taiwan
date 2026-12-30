@@ -40,6 +40,8 @@ export class Environment {
   hour: number;
   /** 真實的日期與地點；null 時用關卡固定的太陽軌道 */
   solar: { ms: number; lat: number; lng: number } | null = null;
+  /** 關卡自己的光（新竹 2087 的招牌）：每一格的平均亮度，體積霧與雨絲取用 */
+  glow: { tex: THREE.Data3DTexture; min: [number, number, number]; size: [number, number, number]; gain: number } | null = null;
   /** 閃電的亮度，自己會衰減 */
   flash = 0;
   /** 目前的天空設定：從 base 開始，由 SkyControl 依天氣調整 */
@@ -102,6 +104,11 @@ export class Environment {
     this.tint = [yellow, bloom, quality.aerial ? (preset.cloudSea ? 2.4 : 1.6) : 0];
     ATMO[19] = quality.fogWall ? quality.viewDistance : 0;
     this.applyLight();
+  }
+
+  /** 雨絲也受關卡的燈光照亮 */
+  lightRain(): void {
+    if (this.glow) this.rain.light(this.glow);
   }
 
   /** 開到另一張地圖：天空、太陽、雲繼續，霧與色調由 SkyControl 慢慢變過去 */
@@ -168,6 +175,7 @@ export class Environment {
     this.sunDisc.position.copy(f.camera.position).addScaledVector(this.sunDir, 5000);
     this.sunDisc.updateMatrixWorld();
     const open = 1 - (f.tunnel ?? 0);
+    this.rain.wind = p.wind ?? 1;
     this.rain.update(dt, p.rain * open, new THREE.Color(...this.light.horizon).addScalar(0.05), f.velocity);
     this.snow.update(dt, (p.snowfall ?? p.snow * 0.35) * open, new THREE.Color(...this.light.hemiSky).multiplyScalar(1.1), f.velocity);
     this.sun.update(f.camera, this.lightDir, this.time, this.renderer.info.memory.geometries);
@@ -205,6 +213,11 @@ export class Environment {
     const l = (this.light = this.solar ? this.realLight(this.solar) : lightAt(this.hour, p.overcast));
     // 閃電：整片天空瞬間變亮
     const bolt = this.flash > 0.02 ? this.flash * (0.6 + 0.4 * Math.sin(this.time * 70)) : 0;
+    if (p.cityGlow) {
+      const k = l.night * (0.55 + 0.45 * p.overcast);
+      l.horizon = l.horizon.map((v, i) => v + p.cityGlow![i] * k) as typeof l.horizon;
+      l.hemiSky = l.hemiSky.map((v, i) => v * (1 - 0.35 * k) + p.cityGlow![i] * 1.6 * k) as typeof l.hemiSky;
+    }
     ATMO.set([Math.max(p.wet, p.rain), p.snow, p.snow, ...this.tint], 12);
     l.exposure *= 1 - this.preset.snow * 0.32; // 雪地反光強，光圈縮小
     this.lightDir.set(...l.dir);

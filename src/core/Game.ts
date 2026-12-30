@@ -11,6 +11,7 @@ import { Headlights } from '../env/Headlights';
 import { neutralInput } from '../input/bindings';
 import { InputManager } from '../input/InputManager';
 import { CityLevel } from '../city/CityLevel';
+import { NeonLevel } from '../neon/NeonLevel';
 import { Level, levelParts, LEVELS, loadLevel, type LevelEntry } from '../levels/Level';
 import type { Place } from '../city/search';
 import { Finder, HOME_RANGE, scout, type Here } from '../nav/Finder';
@@ -432,7 +433,7 @@ export class Game {
     this.unload();
     this.governor = this.newGovernor();
     const env = new Environment(this.scene, this.renderer.gl, mode.env, this.quality);
-    const level = def.city ? new CityLevel(def) : new Level(def);
+    const level = def.city ? new CityLevel(def) : def.neon ? new NeonLevel(def) : new Level(def);
     level.build(this.quality, this.renderer.gl);
     const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
     world.timestep = STEP;
@@ -444,9 +445,10 @@ export class Game {
     this.scene.add(level.root, this.visual.root);
     this.session = { entry, mode, level, env, world, events: new RAPIER.EventQueue(true), barriers, car, lamps };
     this.traffic = def.motorway && this.hwOptions.traffic ? new Traffic(level.road, def, world, this.quality.traffic) : null;
-    if (level instanceof CityLevel) this.traffic = new CityTraffic(level.world.city, world, level.kit, this.quality.traffic);
+    if (level.net) this.traffic = new CityTraffic(level.net.city, world, level.net.kit, this.quality.traffic);
     if (this.traffic) this.scene.add(this.traffic.root);
     this.newSmoke();
+    level.adorn(env, this.guests());
     this.renderer.configure(this.quality, env, this.governor.ratio);
     this.map.setRoad(level.road);
     this.navRoad = this.firstRoad = level.road;
@@ -656,12 +658,17 @@ export class Game {
     this.renderer.setRatio(this.governor.ratio);
   }
 
+  /** 不屬於關卡、但要受關卡的燈光照亮的東西 */
+  private guests(): Object3D[] {
+    return [this.visual.root, ...(this.traffic ? [this.traffic.root] : [])];
+  }
+
   /** 煙霧的數量跟著畫質；烘焙陰影時要避開會動的東西 */
   private newSmoke(): void {
     this.smoke?.dispose();
     this.smoke = new Smoke(this.quality.particles);
     this.scene.add(this.smoke.mesh);
-    this.session!.env.sun.movers = () => [this.visual.root, this.traffic?.root, this.session?.level instanceof CityLevel ? this.session.level.props?.root : undefined];
+    this.session!.env.sun.movers = () => [this.visual.root, this.traffic?.root, ...(this.session?.level.movers ?? []), this.session?.level instanceof CityLevel ? this.session.level.props?.root : undefined];
   }
 
   /** force：顯示卡重設後，烘焙出來的貼圖都不見了，整個場景要重建 */
@@ -683,9 +690,9 @@ export class Game {
     this.visual.root.add(s.lamps.root);
     if (force || needsScene(old, next)) {
       s.level.build(next, this.renderer.gl);
-      if (s.level instanceof CityLevel) {
+      if (s.level.net) {
         this.traffic?.dispose();
-        this.traffic = new CityTraffic(s.level.world.city, s.world, s.level.kit, next.traffic);
+        this.traffic = new CityTraffic(s.level.net.city, s.world, s.level.net.kit, next.traffic);
         this.scene.add(this.traffic.root);
       }
       // 分段載入的關卡連碰撞體一起重建
@@ -696,6 +703,7 @@ export class Game {
     }
     if (this.traffic instanceof Traffic) this.traffic.scale = next.traffic;
     this.newSmoke();
+    s.level.adorn(s.env, this.guests());
     this.renderer.configure(next, s.env, this.governor.ratio);
   }
 
@@ -725,6 +733,7 @@ export class Game {
       s.lamps = new Headlights(this.quality, lampPosition(spec));
       visual.root.add(s.lamps.root);
       this.scene.add(visual.root);
+      s.level.welcome(visual.root);
       if (s.car.car !== spec) {
         s.car.dispose();
         s.car = this.createSim(s.world);
@@ -893,6 +902,13 @@ export class Game {
       this.hud.toast(`抵達${event.name}　總時間 ${clock(event.time)}${event.record ? '　新紀錄！' : event.best === null ? '' : `（最佳 ${clock(event.best)}）`}`);
     }
     if (level instanceof CityLevel) return this.cityStep(dt, level, car);
+    if (level.open) {
+      const { x, y, z } = car.position;
+      if (this.traffic instanceof CityTraffic) this.traffic.step(dt, s.env.hour, level.net!.clock, { x, y, z, v: Math.abs(car.speed) }, car);
+      this.stuckTime = car.uprightness < 0.3 || y < -4 ? this.stuckTime + dt : 0;
+      if (this.stuckTime > 1.5) this.resetCar();
+      return;
+    }
     if (!this.finished && !road.closed && q.index >= road.samples.length - FINISH_MARGIN) {
       this.finished = true;
       this.hud.toast(`抵達終點：${level.def.name}`);
@@ -1104,7 +1120,7 @@ export class Game {
     const o = def.city?.city.info.origin;
     const place = o ? stationAt(o.x + x, o.y - z)
       : def.motorway ? stationAt(250000 + def.motorway.leg.origin[0] + x, 2650000 - def.motorway.leg.origin[1] - z)
-        : mountainStation((def.baseAltitude ?? 3000) + y);
+        : def.neon ? stationAt(247000, 2744000) : mountainStation((def.baseAltitude ?? 3000) + y);
     this.weather.move(place);
     return place;
   }
@@ -1508,6 +1524,7 @@ export class Game {
     this.updateUnit(dt, at, inside);
     this.smoke?.update(running ? dt : 0, car, this.visual.tips(), env.ambient, Math.max(env.preset.wet, env.preset.rain), env.preset.snow > 0.05 ? 1 : 0.35);
     this.renderer.updateReflections(this.quality, root);
+    this.renderer.before((gl, scene, camera) => level.reflect(gl, scene, camera));
     this.renderer.render(dt, running ? Math.abs(car.speed) : 0, cam.position.distanceTo(this.pos));
 
     this.updateSound(dt, at, running);
@@ -2021,6 +2038,8 @@ export class Game {
         `限速 ${this.limitAt(at)}`, `${def.route ?? ''} ${kmAt(def, at).toFixed(1)}K`, `通行費 NT$ ${this.trip.toll}`,
         this.trip.tickets ? `罰單 ${this.trip.tickets}` : '', this.hwOptions.fuel ? `油 ${Math.round(this.status.level * 100)}%` : '', this.hwOptions.lawful ? `安全 ${this.trip.score}` : '',
       ].filter(Boolean).join('　');
+    const street = level.place(this.pos.x, this.pos.z);
+    if (street !== null) return street;
     return def.kmStart === undefined ? `${(at / 1000).toFixed(1)} km` : `${def.route ?? ''} ${kmAt(def, at).toFixed(1)}K`;
   }
 

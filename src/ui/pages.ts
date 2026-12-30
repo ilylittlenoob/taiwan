@@ -76,6 +76,7 @@ export function titlePage(a: GameActions): MenuPage {
       { label: '選擇出發地點', hint: '輸入地址或地名、在地圖上點選，或從常用地點出發', confirm: a.pickStart },
       { label: '開始駕駛', hint: '武嶺，清晨', confirm: () => a.play(LEVELS[0], LEVELS[0].modes[0]) },
       { label: '開車逛城市', hint: '臺北・新北、桃園、臺中、臺南、高雄、新竹：真實的街道，每條都能開', confirm: () => a.menu.push(() => levelPage(a, '開車逛城市', LEVELS.filter((l) => l.city))) },
+      { label: '新竹 2087', hint: '六十年後的東門城：霓虹、斜雨、濕柏油的倒影。目前開放城門前 200 公尺與圓環', confirm: () => { const l = LEVELS.find((e) => e.id === 'hsinchu-2087')!; a.menu.push(() => ({ title: l.name, items: l.modes.map((m) => ({ label: m.name, hint: m.description, confirm: () => a.play(l, m) })) })); } },
       { label: '選擇關卡', confirm: () => a.menu.push(() => levelPage(a)) },
       { label: '車庫', hint: `目前：${carById(a.settings.car).name}`, confirm: () => { a.showGarage(true); a.menu.push(() => garagePage(a)); } },
       { label: '設定', confirm: () => a.menu.push(() => settingsPage(a)) },

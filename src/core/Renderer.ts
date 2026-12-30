@@ -123,7 +123,7 @@ export class Renderer {
       c.addPass(ao);
     }
     if (q.fogSteps || q.cloudSteps || q.cloudSeaSteps)
-      c.addPass((this.volumePass = new EffectPass(cam, (this.volume = new Volumetrics(cam, { fog: q.fogSteps, clouds: q.cloudSteps, sea: q.cloudSeaSteps }, q.aa === 'taa')))));
+      c.addPass((this.volumePass = new EffectPass(cam, (this.volume = new Volumetrics(cam, { fog: q.fogSteps, clouds: q.cloudSteps, sea: q.cloudSeaSteps, glow: !!env.glow }, q.aa === 'taa')))));
     else this.volume = this.volumePass = null;
     // 景深要在 TAA 之前：讀的深度和畫面是同一次抖動，樹梢邊緣才不會有碎點
     if (q.depthOfField || this.photo) {
@@ -244,6 +244,11 @@ export class Renderer {
     this.gl.setRenderTarget(before);
     car.visible = true;
     this.gl.shadowMap.autoUpdate = shadows;
+  }
+
+  /** 主畫面之前的準備（關卡自己的反射） */
+  before(draw: (gl: WebGLRenderer, scene: Scene, camera: PerspectiveCamera) => void): void {
+    draw(this.gl, this.scene, this.camera);
   }
 
   /** 移除車身反射；換車後下一幀會重新套用 */

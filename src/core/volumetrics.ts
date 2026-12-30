@@ -21,6 +21,8 @@ export interface VolumeSteps {
   fog: number;
   clouds: number;
   sea: number;
+  /** 關卡有自己的光（招牌照亮霧氣） */
+  glow: boolean;
 }
 
 /** 光線步進的體積霧（濃淡不均的霧團）、體積雲與雲海。步進次數由畫質決定，0 為關閉。 */
@@ -39,6 +41,7 @@ export class Volumetrics extends Effect {
       uniform float uTime, uMist, uCover, uSeaTime, uHaze, uFrame;
       uniform sampler2D uSeaNoise;
       uniform highp sampler3D uNoise;
+      ${steps.glow ? 'uniform highp sampler3D uGlow;\n uniform vec3 uGlowMin, uGlowSize;' : ''}
       float n3(vec3 p) {
         vec3 i = floor(p), f = fract(p);
         f = f * f * (3.0 - 2.0 * f);
@@ -152,13 +155,17 @@ export class Volumetrics extends Effect {
           float reach = min(dist, 260.0);
           float stride = reach / ${steps.fog}.0;
           float sum = 0.0;
+          vec3 neon = vec3(0.0);
           for (int i = 0; i < ${steps.fog}; i++) {
             vec3 p = uEye + dir * stride * (float(i) + jitter);
             vec3 q = p * 0.028 + vec3(uTime * 0.09, -uTime * 0.03, uTime * 0.05);
-            sum += max(0.0, n3(q) * 0.65 + n3(q * 2.6) * 0.35 - 0.42) * stride;
+            float here = max(0.0, n3(q) * 0.65 + n3(q * 2.6) * 0.35 - 0.42);
+            sum += here * stride;
+            ${steps.glow ? 'neon += textureLod(uGlow, (p - uGlowMin) / uGlowSize, 0.0).rgb * (0.35 + here * 3.0) * stride * exp(-sum * uMist * 0.055);' : ''}
           }
           float k = 1.0 - exp(-sum * uMist * 0.055);
           col = mix(col, uSky * 0.8 + uSunColor * (0.03 + 0.14 * pow(toSun, 6.0)), k);
+          ${steps.glow ? 'col += neon * uMist * (1.0 - 0.5 * uMist) * 0.0012;' : ''}
         }`
             : ''
         }
@@ -183,6 +190,7 @@ export class Volumetrics extends Effect {
           ['uHaze', new Uniform(0)],
           ['uFrame', new Uniform(0)],
           ['uNoise', new Uniform(noise)],
+          ...(steps.glow ? ([['uGlow', new Uniform(null)], ['uGlowMin', new Uniform(new Vector3())], ['uGlowSize', new Uniform(new Vector3(1, 1, 1))]] as [string, Uniform][]) : []),
         ]),
       },
     );
@@ -203,6 +211,11 @@ export class Volumetrics extends Effect {
     u('uCover').value = 0.3 + env.preset.cloudCover * 0.32;
     // 雜點每幀不同，由 TAA 平均；沒有 TAA 時固定，才不會閃爍
     if (this.animate) u('uFrame').value = this.frame = (this.frame + 1) % 16;
+    if (this.steps.glow && env.glow) {
+      u('uGlow').value = env.glow.tex;
+      u('uGlowMin').value.set(...env.glow.min);
+      u('uGlowSize').value.set(...env.glow.size);
+    }
     const sea = env.sea;
     if (!sea) return;
     u('uSea').value.set(sea.bottom, sea.top);

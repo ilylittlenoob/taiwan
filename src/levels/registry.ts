@@ -8,6 +8,7 @@ import { planEdges, planMotorwayEdges, type EdgePlan, type Side } from './roadsi
 import { TerrainField } from './TerrainField';
 import { TEST_LEVEL } from './testTrack';
 import type { LevelDefinition, LevelMode } from './types';
+import { loadNeon, NEON_MODES } from '../neon';
 import { loadWuling, WULING_MODES } from './wuling';
 import { loadWulingFull, WULING_FULL_MODES } from './wulingFull';
 
@@ -99,6 +100,13 @@ export const LEVELS: LevelEntry[] = [
     kaohsiung: '高雄市區、愛河、港邊、左營、鳳山、小港與楠梓。',
   }) as [CityId, string][]).map(([id, text]) => ({ id, name: cityTitle(id), description: `${text}每條街都能開，導航可以帶你上國道。`, modes: CITY_MODES, city: true, load: () => loadTown(id) })),
   {
+    id: 'hsinchu-2087',
+    name: '新竹 2087',
+    description: '六十年後的東門城。下雨的深夜，霓虹倒映在柏油路上，迎曦門還在原地，周圍已經是巨型高樓。目前開放城門前 200 公尺與圓環。',
+    modes: NEON_MODES,
+    load: loadNeon,
+  },
+  {
     id: 'test',
     name: '測試環道',
     description: '環形練習場，有髮夾彎、S 彎與一段隧道。',
@@ -126,7 +134,7 @@ export async function loadById(id: string): Promise<LevelDefinition> {
 export { legId };
 
 export function* coreSteps(def: LevelDefinition): Generator<void, LevelCore> {
-  const road = new RoadPath(def.points, def.closed, def.motorway ? motorway(def.motorway.lanes) : undefined);
+  const road = new RoadPath(def.points, def.closed, def.motorway ? motorway(def.motorway.lanes) : def.width);
   yield;
   const terrain = def.macro ? new TerrainField(road, def) : null;
   const side = (s: Side) => (def.motorway ? planMotorwayEdges(road, s, def.motorway.walls, def.lots) : planEdges(road, terrain, s, def.highway));

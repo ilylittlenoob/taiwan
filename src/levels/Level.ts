@@ -1,5 +1,5 @@
 import { enclosure, streams } from './acoustics';
-import { Group, InstancedMesh, Mesh, Vector3, type BufferGeometry, type Material, type WebGLRenderer } from 'three';
+import { Group, InstancedMesh, Mesh, Vector3, type BufferGeometry, type Material, type Object3D, type PerspectiveCamera, type Scene, type WebGLRenderer } from 'three';
 import { freeMaterial } from './geometry';
 import { CameraBlock } from './CameraBlock';
 import { Corridor } from './Corridor';
@@ -18,6 +18,9 @@ import { landCover } from './scenery/ground';
 import { SceneryView } from './scenery/SceneryView';
 import { buildGroundCollision, buildRoadCollision } from './RoadCollision';
 import type RAPIER from '@dimforge/rapier3d-compat';
+import type { City } from '../city/CityData';
+import type { CityKit } from '../city/kit';
+import type { Environment } from '../env/Environment';
 import { buildTunnels } from './Tunnel';
 import type { LevelDefinition } from './types';
 import { buildVegetation } from './Vegetation';
@@ -42,6 +45,13 @@ export interface WorldStream {
   update(camera: Vector3, car: Vector3 | null): void;
   stats(): { loaded: number; total: number; bytes: number; physics: number };
   dispose(): void;
+}
+
+/** 有市區車流的關卡：路網、機車的模型、號誌的時間 */
+export interface StreetNet {
+  city: City;
+  kit: CityKit | null;
+  clock: number;
 }
 
 interface LevelParts extends LevelCore {
@@ -97,6 +107,28 @@ export class Level {
     this.echo = parts.echo;
     this.streams = parts.streams;
   }
+
+  /** 可以到處開的關卡：沒有終點，也不會因為離開路線被放回去 */
+  get open(): boolean {
+    return false;
+  }
+  get net(): StreetNet | null {
+    return null;
+  }
+  /** 關卡裡會動的東西：烘焙陰影時要避開 */
+  get movers(): Object3D[] {
+    return [];
+  }
+  /** 目前的路名；沒有時畫面顯示里程 */
+  place(_x: number, _z: number): string | null {
+    return null;
+  }
+  /** 環境建好或重建之後：關卡可以加上自己的光。others 是車子、車流 */
+  adorn(_env: Environment, _others: Object3D[]): void {}
+  /** 換車、換車流之後 */
+  welcome(_o: Object3D): void {}
+  /** 畫主畫面之前 */
+  reflect(_gl: WebGLRenderer, _scene: Scene, _camera: PerspectiveCamera): void {}
 
   /** 取樣點的結冰程度與回聲。導航會換路線，索引可能超出原本的長度，不可直接讀陣列（讀到空值，車子的位置會變成 NaN） */
   iceAt(i: number): number {

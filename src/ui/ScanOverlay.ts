@@ -1,6 +1,7 @@
 import type { Camera } from 'three';
 import { Vector3 } from 'three';
 import { scanCity } from '../city/cityScan';
+import { scanNeon } from '../neon/scan';
 import { loadTile } from '../city/load';
 import type { Level } from '../levels/Level';
 import { kmLabel } from '../levels/scan/report';
@@ -62,7 +63,8 @@ export class ScanOverlay {
         const [ci, cj] = [Math.floor((x - b[0]) / tile), Math.floor((z - b[1]) / tile)];
         const near = [-1, 0, 1].flatMap((j) => [-1, 0, 1].map((i) => ({ i: ci + i, j: cj + j })));
         this.result = await scanCity({ city }, (i, j) => loadTile(`${import.meta.env.BASE_URL}levels/${city.info.id}/`, i, j).catch(() => null), near);
-      } else this.result = scanLevel(level.def, { road: level.road, terrain: level.terrain, edges: level.edges, corridor: level.corridor });
+      } else if (level.def.neon) this.result = scanNeon(level.def);
+      else this.result = scanLevel(level.def, { road: level.road, terrain: level.terrain, edges: level.edges, corridor: level.corridor });
       this.level = level;
     }
     const r = this.result;

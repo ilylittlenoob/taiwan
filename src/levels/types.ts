@@ -1,6 +1,7 @@
 import type { EnvironmentPreset } from '../env/presets';
 import type { MotorwayInfo } from './highway';
 import type { CityWorld } from './cities';
+import type { RoadWidth } from './RoadPath';
 import type { Scenery } from './scenery/data';
 
 export interface LevelMode {
@@ -105,6 +106,10 @@ export interface LevelDefinition {
   scenery?: Scenery;
   /** 開放世界的城市：points 只是導航路線，場景由 src/city/ 建 */
   city?: CityWorld;
+  /** 道路斷面；省略時是山路 */
+  width?: RoadWidth;
+  /** 新竹 2087（src/neon/）：場景全部自己建 */
+  neon?: boolean;
   /** npm run scan -- --fix 產生的修正（public/levels/<id>/fixes.json） */
   fixes?: LevelFixes;
 }

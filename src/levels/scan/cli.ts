@@ -5,6 +5,8 @@ import { HIGHWAY_MODES, legCount, legId, loadLeg } from '../highway';
 import { citySetup } from '../../city/landmarks';
 import type { CityTileData } from '../../city/CityData';
 import { allTiles, driveCity, scanCity } from '../../city/cityScan';
+import { NeonLevel } from '../../neon/NeonLevel';
+import { scanNeon } from '../../neon/scan';
 import type { LevelDefinition, LevelFixes } from '../types';
 import { driveTest, type DriveRun } from './drive';
 import { diffIssues, kmLabel, reportHtml, type ScanReport } from './report';
@@ -53,8 +55,8 @@ async function scanTown(def: LevelDefinition, drive: boolean, part: string | nul
 async function scanEntry(entry: LevelEntry, drive: boolean, part: string | null = null, still = true, spots: string | null = null): Promise<ScanReport> {
   const def = await loadLevel(entry);
   if (def.city) return scanTown(def, drive, part, still, spots);
-  const level = new Level(def);
-  const result = scanLevel(def, { road: level.road, terrain: level.terrain, edges: level.edges, corridor: level.corridor });
+  const level = def.neon ? new NeonLevel(def) : new Level(def);
+  const result = def.neon ? scanNeon(def) : scanLevel(def, { road: level.road, terrain: level.terrain, edges: level.edges, corridor: level.corridor });
   const drives: DriveRun[] = [];
   if (drive) {
     for (const [speed, strict] of [[40, true], [80, false]] as const) {
