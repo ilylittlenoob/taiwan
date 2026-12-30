@@ -91,6 +91,8 @@ export interface Quality {
   neonMirror: boolean;
   neonSigns: number;
   neonDetail: 0 | 1 | 2;
+  /** 2087：精細店面的半徑（公尺） */
+  neonRange: number;
 
   /** HRTF 與環境殘響；關閉時只用左右聲像 */
   spatialAudio: boolean;
@@ -105,7 +107,7 @@ export const QUALITY: Record<QualityId, Quality> = {
     bloom: true, ao: 'half', aa: 'taa', ssrSteps: 44, godRays: true, fogSteps: 24, cloudSteps: 36, motionBlur: true, flare: true, depthOfField: false,
     ssgi: true, contactShadows: true, aerial: true, lens: true, road: 2, terrainDetail: true, blades: 1, detailedTrees: true, carDetail: true, cloudSeaSteps: 26,
     cloudSeaLayers: 1, rainDrops: 6000, grass: 1, props: 1, particles: 1, traffic: 1, streetRange: 640, streetDetail: true, viewDistance: 8000, fogWall: false,
-    stream: 2600, terrainCell: 1, cheapMaterials: false, carLod: 0, carReflection: 2, anisotropy: 16, neonLights: 12, neonShadows: 2, neonMirror: true, neonSigns: 4096, neonDetail: 2,
+    stream: 2600, terrainCell: 1, cheapMaterials: false, carLod: 0, carReflection: 2, anisotropy: 16, neonLights: 12, neonShadows: 2, neonMirror: true, neonSigns: 4096, neonDetail: 2, neonRange: 170,
     spatialAudio: true, voices: 40,
   },
   high: {
@@ -114,7 +116,7 @@ export const QUALITY: Record<QualityId, Quality> = {
     bloom: true, ao: 'half', aa: 'smaa', ssrSteps: 26, godRays: false, fogSteps: 14, cloudSteps: 0, motionBlur: false, flare: true, depthOfField: false,
     ssgi: false, contactShadows: false, aerial: false, lens: false, road: 1, terrainDetail: false, blades: 0, detailedTrees: false, carDetail: true, cloudSeaSteps: 0,
     cloudSeaLayers: 14, rainDrops: 4200, grass: 0.6, props: 0.6, particles: 0.7, traffic: 0.8, streetRange: 450, streetDetail: true, viewDistance: 5000, fogWall: false,
-    stream: 2200, terrainCell: 1, cheapMaterials: false, carLod: 1, carReflection: 0, anisotropy: 16, neonLights: 8, neonShadows: 2, neonMirror: false, neonSigns: 4096, neonDetail: 2,
+    stream: 2200, terrainCell: 1, cheapMaterials: false, carLod: 1, carReflection: 0, anisotropy: 16, neonLights: 8, neonShadows: 2, neonMirror: false, neonSigns: 4096, neonDetail: 2, neonRange: 150,
     spatialAudio: true, voices: 32,
   },
   medium: {
@@ -123,7 +125,7 @@ export const QUALITY: Record<QualityId, Quality> = {
     bloom: true, ao: 'off', aa: 'fxaa', ssrSteps: 0, godRays: false, fogSteps: 0, cloudSteps: 0, motionBlur: false, flare: false, depthOfField: false,
     ssgi: false, contactShadows: false, aerial: false, lens: false, road: 0, terrainDetail: false, blades: 0, detailedTrees: false, carDetail: false, cloudSeaSteps: 0,
     cloudSeaLayers: 8, rainDrops: 2400, grass: 0.3, props: 0.3, particles: 0.4, traffic: 0.5, streetRange: 220, streetDetail: true, viewDistance: 3000, fogWall: true,
-    stream: 1600, terrainCell: 1.5, cheapMaterials: false, carLod: 2, carReflection: 0, anisotropy: 8, neonLights: 0, neonShadows: 0, neonMirror: false, neonSigns: 2048, neonDetail: 1,
+    stream: 1600, terrainCell: 1.5, cheapMaterials: false, carLod: 2, carReflection: 0, anisotropy: 8, neonLights: 0, neonShadows: 0, neonMirror: false, neonSigns: 2048, neonDetail: 1, neonRange: 110,
     spatialAudio: true, voices: 22,
   },
   low: {
@@ -132,7 +134,7 @@ export const QUALITY: Record<QualityId, Quality> = {
     bloom: false, ao: 'off', aa: 'fxaa', ssrSteps: 0, godRays: false, fogSteps: 0, cloudSteps: 0, motionBlur: false, flare: false, depthOfField: false,
     ssgi: false, contactShadows: false, aerial: false, lens: false, road: 0, terrainDetail: false, blades: 0, detailedTrees: false, carDetail: false, cloudSeaSteps: 0,
     cloudSeaLayers: 4, rainDrops: 1200, grass: 0.06, props: 0.15, particles: 0.2, traffic: 0.3, streetRange: 130, streetDetail: false, viewDistance: 1500, fogWall: true,
-    stream: 1100, terrainCell: 2, cheapMaterials: true, carLod: 3, carReflection: 0, anisotropy: 8, neonLights: 0, neonShadows: 0, neonMirror: false, neonSigns: 2048, neonDetail: 0,
+    stream: 1100, terrainCell: 2, cheapMaterials: true, carLod: 3, carReflection: 0, anisotropy: 8, neonLights: 0, neonShadows: 0, neonMirror: false, neonSigns: 2048, neonDetail: 0, neonRange: 70,
     spatialAudio: false, voices: 12,
   },
 };
@@ -227,7 +229,7 @@ export const needsScene = (a: Quality, b: Quality) =>
   a.road !== b.road || a.terrainDetail !== b.terrainDetail || a.blades !== b.blades || a.detailedTrees !== b.detailedTrees ||
   a.grass !== b.grass || a.props !== b.props || a.viewDistance !== b.viewDistance || a.terrainCell !== b.terrainCell || a.stream !== b.stream ||
   a.streetRange !== b.streetRange || a.streetDetail !== b.streetDetail || a.traffic !== b.traffic || a.cheapMaterials !== b.cheapMaterials ||
-  a.neonLights !== b.neonLights || a.neonShadows !== b.neonShadows || a.neonMirror !== b.neonMirror || a.neonSigns !== b.neonSigns || a.neonDetail !== b.neonDetail;
+  a.neonLights !== b.neonLights || a.neonShadows !== b.neonShadows || a.neonMirror !== b.neonMirror || a.neonSigns !== b.neonSigns || a.neonDetail !== b.neonDetail || a.neonRange !== b.neonRange;
 
 /** 依顯示卡資訊選擇起始畫質。tier 與 fps 來自 detect-gpu 的跑分資料。 */
 export function pickQuality(gpu: { tier: number; isMobile?: boolean; fps?: number; gpu?: string }): QualityId {

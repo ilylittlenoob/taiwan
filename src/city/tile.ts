@@ -441,6 +441,12 @@ function tunnel(city: City, e: Edge, road: MeshBuilder, m: MeshBuilder, glow: Me
       const [x, , z] = point(clamp(s + into * q, 0, e.length), [d, 0]);
       top = clamp(city.ground(x, z).y - y0 + 0.4, top, 18);
     }
+    // 洞口上方有別條路：蓋板壓在那條路面下
+    for (const q of [0, 3, 6]) for (let d = l; d <= r; d += 2) {
+      const [x, , z] = point(clamp(s + into * q, 0, e.length), [d, 0]);
+      const over = city.nearest(x, z, y0 + 12, 9, (o) => !o.tunnel, 6);
+      if (over && over.distance < over.half + 0.5) top = Math.max(6.4, Math.min(top, over.y - y0 - 0.4));
+    }
     const face = (q: readonly (readonly number[])[]) => m.quad(point(s, q[0]), point(s, q[1]), point(s, q[2]), point(s, q[3]), [168, 164, 154]);
     face([[l, -1.5], [l, top], [-w, top], [-w, -1.5]]);
     face([[w, -1.5], [w, top], [r, top], [r, -1.5]]);
@@ -1096,6 +1102,9 @@ function cellUv(cell: number, upright_: boolean): [number, number][] {
 }
 
 /** 電線桿與電線（巷道一側）、路燈（幹道兩側）、路邊停的車 */
+/** 路燈的位置（「新竹 2087」算光照用） */
+export const streetLamps = (city: City, edges: Edge[]): { lamps: Spots; poles: Spots } => furniture(city, edges);
+
 function furniture(city: City, edges: Edge[]): { poles: Spots; lamps: Spots; wires: Float32Array; scooters: number[]; cars: Spots } {
   const poles: number[] = [];
   const lamps: number[] = [];

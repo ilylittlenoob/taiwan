@@ -1,26 +1,7 @@
 import * as THREE from 'three';
 import { drain } from '../core/pause';
 import { rng } from '../core/math';
-import { FACADE, type Patch } from './kit';
 import { FLOOR, K, SHEETS, WALLS } from './tile';
-
-/** 方塊建築：每個實例的開間數、樓層、種類在 vertex shader 換成外牆座標，窗戶和城市的外牆共用同一段 shader */
-export const BOX: Patch = {
-  ...FACADE,
-  key: 'facade-box',
-  vertex: 'attribute vec4 aBays;\nattribute vec3 aFloors;\nvarying vec4 vFacade;\nvarying vec3 vRoof;',
-  vertexMain: /* glsl */ `
-  {
-    // aBays：寬、深的開間數、種類、亂數；aFloors：地面以下的樓層（負）、樓層數、屋頂顏色
-    float up = position.y;
-    float along = abs(normal.x) > 0.5 ? (position.z + 0.5) * aBays.y : (position.x + 0.5) * aBays.x;
-    vFacade = normal.y > 0.5 ? vec4(0.0, 0.0, -1.0, aBays.w) : vec4(along, mix(aFloors.x, aFloors.y, up), aBays.z, aBays.w);
-    float sheet = fract(aFloors.z / 256.0) * 256.0;
-    vRoof = vec3(floor(aFloors.z / 65536.0), floor(fract(aFloors.z / 65536.0) * 256.0), sheet) / 255.0;
-  }`,
-  fragment: `varying vec3 vRoof;\n${FACADE.fragment}`,
-  color: `if (vFacade.z < -0.5) diffuseColor.rgb = vRoof * vRoof * 1.2;\n${FACADE.color}`,
-};
 
 /** 方塊建築的資料：中心、寬深、方向（弧度）、樓層、種類 */
 export interface Boxes {

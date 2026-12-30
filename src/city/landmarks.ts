@@ -3,10 +3,13 @@ import CITIES from './cities.json';
 /** 各城市的設定（範圍、起點、地區、地標、手動挪開的節點）都在 cities.json，tools/ 的建置程式讀同一份 */
 /** neon 是「新竹 2087」的路網，不是可以導航過去的現代城市 */
 export type CityId = Exclude<keyof typeof CITIES, 'neon'>;
+export const NEON = 'neon' as CityId;
 export const CITY_IDS = Object.keys(CITIES).filter((id) => !citySetup(id).future) as CityId[];
-export const cityTitle = (id: CityId): string => (id === 'hsinchu' ? '新竹：從家裡出發' : isRegion(id) ? '下載的區域' : `${CITIES[id].name}市區`);
+export const cityTitle = (id: CityId): string => (id === 'hsinchu' ? '新竹：從家裡出發' : isNeon(id) ? '新竹 2087' : isRegion(id) ? '下載的區域' : `${CITIES[id].name}市區`);
 /** 玩家在本機下載的區域（tools/fetch-region.mjs），不在 cities.json 裡 */
-export const isRegion = (id: string): boolean => id.startsWith('region-');
+export const isRegion = (id: string): boolean => id.startsWith('region-') || isNeon(id);
+/** 「新竹 2087」全市：和下載的區域一樣自成一張地圖，不接國道、不和別的城市互相導航 */
+export const isNeon = (id: string): boolean => id === 'neon';
 
 /** 地標：取代該處的一般建築。位置取自 Overture 的建築輪廓；yaw 是模型 +Z 的朝向。外型在 LandmarkModels.ts。 */
 export interface Landmark {

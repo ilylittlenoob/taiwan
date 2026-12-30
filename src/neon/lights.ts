@@ -1,5 +1,6 @@
 import { clamp } from '../core/math';
 import type { Lamp } from './kit';
+import type { V3 } from './mesh';
 
 /**
  * 幾百盞招牌與燈管的光：
@@ -12,9 +13,22 @@ export const GRID = { x: -190, z: -110, cell: 4, nx: 120, nz: 56, ny: 3, per: 12
 export const LAYERS_Y = [3.6, 9] as const;
 /** 光源與格子清單放在同一張貼圖（省一個貼圖欄位）：前 LAMP_ROWS 列是光源 */
 export const TEX = { w: 1024, lampRows: 8 } as const;
+/** 光照範圍：主街是固定的一塊；全市版跟著車子移動。地面是斜的平面 y + gx·(x − x0) + gz·(z − z0) */
+export interface Area {
+  x: number;
+  y: number;
+  z: number;
+  nx: number;
+  nz: number;
+  gx: number;
+  gz: number;
+}
 export const VOLUME = { x: -190, y: -1, z: -110, cx: 4, cy: 3, cz: 4, nx: 120, ny: 14, nz: 56 } as const;
 
+export const STREET: Area = { x: GRID.x, y: 0, z: GRID.z, nx: GRID.nx, nz: GRID.nz, gx: 0, gz: 0 };
+
 export interface LightData {
+  area: Area;
   tex: Float32Array;
   height: number;
   volume: Float32Array;
@@ -42,14 +56,18 @@ export function received(l: Lamp, x: number, y: number, z: number, soft = 0.4): 
 }
 const lum = (l: Lamp) => l.color[0] * 0.3 + l.color[1] * 0.55 + l.color[2] * 0.15;
 
-export function bakeLights(lamps: Lamp[]): LightData {
-  const { per, nx, ny, nz, cell } = GRID;
+export function bakeLights(world: Lamp[], area: Area = STREET): LightData {
+  const { per, ny, cell } = GRID;
+  const { nx, nz } = area;
+  // 光源換成以光照範圍的地面為準的座標
+  const flat = ([x, y, z]: V3): V3 => [x - area.x, y - area.y - area.gx * (x - area.x) - area.gz * (z - area.z), z - area.z];
+  const lamps = world.map((l) => ({ ...l, a: flat(l.a), b: flat(l.b) }));
   if (lamps.length > (TEX.w * TEX.lampRows) / 4) throw new Error(`光源太多：${lamps.length}`);
   const cells = nx * ny * nz;
   const texels = per / 4;
   const height = TEX.lampRows + Math.ceil((cells * texels) / TEX.w);
   const tex = new Float32Array(TEX.w * height * 4);
-  lamps.forEach((l, i) => {
+  world.forEach((l, i) => {
     // 顏色只要大小與色相；方向的長度是 0 代表四面都亮
     const n = Math.hypot(...l.n) || 1;
     tex.set([...l.a, l.range, ...l.b, l.flicker, l.n[0] / n, l.n[1] / n, l.n[2] / n, l.post ? 1 : 0, ...l.color, 0], i * 16);
@@ -59,11 +77,11 @@ export function bakeLights(lamps: Lamp[]): LightData {
   lamps.forEach((l, i) => {
     const lo = [Math.min(l.a[0], l.b[0]) - l.range, Math.min(l.a[2], l.b[2]) - l.range];
     const hi = [Math.max(l.a[0], l.b[0]) + l.range, Math.max(l.a[2], l.b[2]) + l.range];
-    const [i0, i1] = [Math.max(0, Math.floor((lo[0] - GRID.x) / cell)), Math.min(nx - 1, Math.floor((hi[0] - GRID.x) / cell))];
-    const [j0, j1] = [Math.max(0, Math.floor((lo[1] - GRID.z) / cell)), Math.min(nz - 1, Math.floor((hi[1] - GRID.z) / cell))];
+    const [i0, i1] = [Math.max(0, Math.floor(lo[0] / cell)), Math.min(nx - 1, Math.floor(hi[0] / cell))];
+    const [j0, j1] = [Math.max(0, Math.floor(lo[1] / cell)), Math.min(nz - 1, Math.floor(hi[1] / cell))];
     for (let j = j0; j <= j1; j++)
       for (let c = i0; c <= i1; c++) {
-        const [x, z] = [GRID.x + (c + 0.5) * cell, GRID.z + (j + 0.5) * cell];
+        const [x, z] = [(c + 0.5) * cell, (j + 0.5) * cell];
         for (let y = 0; y < ny; y++) {
           // 格子裡最靠近光源的角落也可能照得到：往光源的方向移半格再算
           const p = nearest(l, x, mids[y], z);
@@ -82,7 +100,7 @@ export function bakeLights(lamps: Lamp[]): LightData {
     for (let q = 0; q < Math.min(per, list.length); q++) tex[TEX.w * TEX.lampRows * 4 + c * per + q] = list[q].i + 1;
   });
 
-  const v = VOLUME;
+  const v = { ...VOLUME, x: 0, z: 0, nx, nz };
   const volume = new Float32Array(v.nx * v.ny * v.nz * 4);
   for (const l of lamps) {
     const r = l.range * 1.35;
@@ -102,5 +120,5 @@ export function bakeLights(lamps: Lamp[]): LightData {
           for (let c = 0; c < 3; c++) volume[o + c] += l.color[c] * k;
         }
   }
-  return { tex, height, volume, mean: sum / cells, peak };
+  return { area, tex, height, volume, mean: sum / cells, peak };
 }

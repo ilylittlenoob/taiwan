@@ -4,7 +4,8 @@ import { corner, inside } from '../src/neon/layout';
 import { bakeLights, GRID } from '../src/neon/lights';
 import { planNeon } from '../src/neon/plan';
 import { scanNeon } from '../src/neon/scan';
-import { loadNeon, NEON_MODES } from '../src/neon';
+import { loadNeon } from '../src/neon';
+import { NEON_MODES } from '../src/neon/modes';
 import { SHOPFRONT } from '../src/neon/shops';
 import { SHOPS } from '../src/neon/signs';
 

@@ -8,9 +8,9 @@ import { MODEL_LIST, type ModelId } from '../traffic/models';
 import { signal, type City, type CityTileData } from './CityData';
 import type { CityReply, CityRequest } from './cityWorker';
 import { prepareMesh } from './meshPrep';
-import { BOX, Skyline } from './boxes';
+import { Skyline } from './boxes';
 import { Breakables, propKey, type BreakKind, type PropTag } from './Breakables';
-import { boxAt, CityKit, mergeParts, patch, SIGNAL_LAMPS } from './kit';
+import { boxAt, CityKit, mergeParts, SIGNAL_LAMPS } from './kit';
 import type { CityFar } from './load';
 import { buildTile, CHUNK, LAND, owned, type Chunk, type Mesh, type SpotKind, type Spots, type TileMeshes } from './tile';
 
@@ -39,6 +39,14 @@ interface Tile {
   signals: { data: Spots; bulbs: THREE.InstancedMesh; state: string } | null;
 }
 
+/** 換掉街區的外觀（「新竹 2087」）：材質、街區的建法，以及多出來的網格 */
+export interface CityLook {
+  kit: CityKit;
+  build: typeof buildTile;
+  /** 街區多出來的網格放進 g；分好幾幀 */
+  extra(g: THREE.Group, m: TileMeshes): Generator<Step>;
+}
+
 /** 城市的分段載入：500 m 一格。base（地面、街道、建築）到 quality.stream，detail（招牌、電線桿、機車）只在附近。 */
 export class CityStream {
   readonly root = new THREE.Group();
@@ -51,7 +59,7 @@ export class CityStream {
   private worker: Worker | null = null;
   private ready = false;
   private inflight = 0;
-  private origin: { base: string; home: [number, number] } | null = null;
+  private origin: { base: string; home: [number, number] | null } | null = null;
   private later: ReturnType<typeof setTimeout> | undefined;
   private readonly nx: number;
   private readonly nz: number;
@@ -68,16 +76,17 @@ export class CityStream {
     private readonly q: Quality,
     /** 起點附近幾格先下載好，開始時不必等 worker */
     private readonly seed: Map<string, CityTileData>,
+    private readonly look: CityLook | null = null,
   ) {
     const { bounds, tile } = city.info;
     this.nx = (bounds[2] - bounds[0]) / tile;
     this.nz = (bounds[3] - bounds[1]) / tile;
     this.near = q.streetRange;
-    this.kit = new CityKit(q);
+    this.kit = look?.kit ?? new CityKit(q);
   }
 
   /** 遠景、鐵路、天際線，分步建；做完才能 update */
-  *build(base: string, home: [number, number], far: CityFar): Generator<void> {
+  *build(base: string, home: [number, number] | null, far: CityFar): Generator<void> {
     const { city } = this;
     yield;
     this.coarse = { mesh: new THREE.Mesh(this.overview(far.cover), this.kit.ground), stamp: '-' };
@@ -90,7 +99,7 @@ export class CityStream {
     yield;
     this.root.add(this.coarse.mesh, land, this.railway(far.rails));
     yield;
-    this.skyline = new Skyline(far.skyline, patch(this.kit.plain(), BOX), (x, z) => city.terrain(x, z));
+    this.skyline = new Skyline(far.skyline, this.kit.boxes(), (x, z) => city.terrain(x, z));
     this.root.add(this.skyline.root);
     this.start(base, home);
   }
@@ -136,7 +145,7 @@ export class CityStream {
     for (const t of this.around(x, z, 260)) {
       const data = this.seed.get(`${t.i}_${t.j}`);
       if (t.base || !data) continue;
-      const { meshes, chunks } = buildTile(this.city, t.i, t.j, data, owned(this.city, t.i, t.j), 'base');
+      const { meshes, chunks } = (this.look?.build ?? buildTile)(this.city, t.i, t.j, data, owned(this.city, t.i, t.j), 'base');
       drain(this.baseSteps(t, meshes, chunks));
     }
     this.collide(x, z, true);
@@ -263,7 +272,7 @@ export class CityStream {
     this.worker!.postMessage(m);
   }
 
-  private start(base: string, home: [number, number]): void {
+  private start(base: string, home: [number, number] | null): void {
     if (typeof Worker === 'undefined') return;
     this.origin = { base, home };
     this.worker = new Worker(new URL('./cityWorker.ts', import.meta.url), { type: 'module' });
@@ -295,7 +304,7 @@ export class CityStream {
       this.worker?.terminate();
       this.later = setTimeout(() => this.restart(), 1000);
     };
-    this.send({ type: 'init', base, home });
+    this.send({ type: 'init', base, home, neon: !!this.look });
   }
 
   private restart(): void {
@@ -347,6 +356,8 @@ export class CityStream {
     yield true;
     if (gone()) return;
     add(m.walls, kit.walls, true, '建築');
+    if (this.look) yield* this.look.extra(g, m);
+    if (gone()) return;
     this.skyline.swap(`${t.i}_${t.j}`, true);
     yield true;
     if (gone()) return;

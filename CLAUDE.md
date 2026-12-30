@@ -24,7 +24,7 @@
   7. `python3 tools/build-nocar.py <城市>`：禁止汽車的路段 `nocar.json`（傳送時避開）。**重跑 4 之後一定要再跑**（測試會比對路段數）
   8. `npm run scan -- --level <城市>`（很久，可用 `--no-drive --part k/n` 平行、`--drive-only`）紅色要是 0
   樓高＝DSM − DTM，量不到的小房子跟鄰屋，再不行才依地區推估
-- `node tools/fetch-neon.mjs`：「新竹 2087」的道路骨架（OSM → `src/neon/roads.json`，已提交，平常不用重跑）。建築、招牌、光源全部由 `src/neon/` 在執行時產生，不讀真實新竹的資料。掃描：`npm run scan -- --level hsinchu-2087`
+- 「新竹 2087」有兩個關卡：`hsinchu-2087` 是整個新竹市＋竹北市（資料在 `public/levels/neon/`，和城市關卡同一套工具，代號 `neon`：`fetch-overture`、`crop-dtm` 用新竹的資料，接著 `build-city.py neon` → `bake-city.mjs neon` → `infill.py neon` → `build-nocar.py neon`；只改 `shift` 時從 `bake-city` 開始，後兩步一定要重跑），`hsinchu-2087-street` 是手工安排的東門街（`node tools/fetch-neon.mjs` 產生 `src/neon/roads.json`，已提交）。真實的只有街道與房屋輪廓，高度、外觀、招牌、光源都由 `src/neon/` 在執行時產生。掃描：`npm run scan -- --level hsinchu-2087`（靜態檢查分三份約 5 分鐘，另有五條自動駕駛）、`--level hsinchu-2087-street`
 - `node tools/fetch-region.mjs <緯度> <經度>`：下載還沒有地圖的地方（Overpass，半徑 2 km），`tools/region.py` 轉成 Overture 的欄位後沿用城市的建置工具，存到 `data/regions/region-…/`（不提交、不打包）。遊戲裡「下載此區域」經由 `vite.config.ts` 的 `/__regions` 執行它；缺 DTM 時用平地並標示「地形非真實」
 - `node tools/crop-dsm.mjs`：由 `data/dsm/`（全島一個 tif 或各縣市分幅）算出國道兩側建築的實測高度 `data/highway-dsm.bin.gz`（已提交）。可以分批：這次沒涵蓋的格子保留原有內容。全線 419／419 格都是實測；重跑後要再跑 `build-scenery.py`
 - `python3 tools/fetch-scenery.py` 下載國道兩側的建築與土地使用，`python3 tools/build-scenery.py` 產生 `public/levels/highway/scenery/`（4 km 一格，約 9 分鐘；輪廓資料漏掉的房子依門牌補上，規則和城市共用 `tools/infill_core.py`；`ONLY=格子,格子` 加上輸出資料夾可以只試幾格。景觀沒有碰撞體，掃描可用 `--no-drive`；重建後開發伺服器要重開）。檢視時可用 `/?level=highway&month=6` 指定水田的月份
@@ -81,7 +81,7 @@
 | 動漫風駕駛：長直髮女生三套衣服（黑背心寬褲、酒紅賽車服、針織外套）、原創角色澪（藍色短髮、深藍駕駛服）、男生一套；車庫可以換駕駛 | 完成，待使用者看圖確認 |
 | 駕駛角色其餘階段：角色自訂頁、下車走動；後照鏡真實反射；AI 汽機車與行人重做（共用同一套人物） | 未開始，每階段等使用者確認 |
 | 新地圖「新竹 2087」：東門城前 200 公尺的一條街與圓環（迎曦門、騎樓店面、空橋、高架、空中交通、行人撐傘、招牌光源、濕路面倒影；深夜小雨、黃昏雨後、深夜暴雨、黎明濃霧） | 第一段完成，待使用者看圖確認後再擴大（紅 0）。未在真機量過 fps |
-| 「新竹 2087」擴大到 1 km × 1 km：城隍廟夜市、新竹車站、科技園區、頭前溪 | 未開始 |
+| 「新竹 2087」擴大到整個新竹市與竹北市（19.5 × 19.5 km）：真實街道、房屋輪廓全部改成未來風，車子附近才換成有騎樓與店面的精細版；行人、飛行車、四種時段；原本的東門街保留為另一個關卡 | 完成，待試玩（紅 0）。沒有做頭前溪、車站等地標的專屬造型 |
 | 改車與賺錢 | 未開始 |
 | 天氣與時間：十種天氣、Open-Meteo 即時同步（十四個固定觀測點）、台灣現在時間、自訂時刻、時間流速到 600 倍；真實的太陽、月亮（月相）、星空；路面逐漸濕、乾、積雪；雷雨 | 完成，待試玩 |
 | 玩法：限時、撞擊扣分、過彎加分；對向來車、機車、落石 | 未開始 |
@@ -165,6 +165,7 @@ src/
     lights.ts materials.ts  光源的分區貼圖、烘焙的平均亮度；全部 shader（牆面紋路、窗內房間、招牌、濕路面倒影）
     art.ts signs.ts      招牌、廣告的貼圖；虛構店名；life.ts 行人、雨傘、飛行車、蒸氣、水花
     NeonLevel.ts scan.ts 關卡本體、關卡掃描
+    town/              全市版（NeonTown 繼承 CityLevel）：future.ts 把真實輪廓變成未來的樓（外殼、店面在哪些牆，純計算，`futures`、`buildNeonTile`）；near.ts 62.5 m 一格的騎樓、店面、立面（`planCell`）與光照範圍；nearWorker.ts、NearStream.ts 在車子附近載入；TownKit.ts 外牆、遠景、水田的 shader；TownLife.ts 行人與飛行車
   driver/              駕駛角色
     types.ts           掛載點 `DriverMounts`（CarSpec.driver）、H 檔的檔位位置
     rig.ts             骨架姿勢（記「相對於建模姿勢轉多少」，不管骨頭自己的軸向）、兩節 IK；hands.ts 手指照物體表面彎到剛好貼上
@@ -198,6 +199,7 @@ tests/
 - **城市的樹與停車格**：樹一律經過 `hitsRoad`（樹冠不可伸進車道、不可穿出橋面），`CROWNS` 要和 `kit.ts` 的模型一致；停車格一律用 `parkingSlots`（橋、隧道、橋頭、引道沒有），標線、停著的車與車流的靠邊距離都讀它。掃描會檢查樹（紅色）。山路與國道的植物用 `Vegetation.ts` 的 `REACH`。
 - **城市的路線會變**：導航後 `level.road` 會換成別的長度，不可直接用 `roadIndex` 去讀關卡建立時的陣列（`ice`、`echo` 要用 `iceAt`、`echoAt`）；曾經讀到 undefined，抓地力變成 NaN，畫面全黑卡死。下載失敗的格子要放開並重試，不然車子會一直等路面。
 - **新竹 2087**：招牌只用 `signs.ts` 的虛構店名。發光的東西一律用 `Kit` 的 `strip`、`fascia`、`blade` 等，才會同時登記光源（`lamps`）照亮路面與車身；光源不是 three 的燈，放在貼圖裡由 `NeonMaterials.light` 加進材質，外來的材質（車子、車流）經過 `adopt`。只有離車子最近的幾盞路燈（`quality.neonShadows`）換成有陰影的聚光燈。`planNeon` 各精細度的碰撞體、機車、號誌必須相同（測試會檢查），所以只影響畫面的亂數不可和配置共用。法線不可為零：算不出來的法線會變成無效數值，經過倒影與 bloom 擴散成整片黑。倒影：超高即時畫鏡像，其他等級由 `NeonLevel.reflections` 預拍，時刻或雲量改變才重拍。自己畫到貼圖時要經過 `snapshot`（後製會關掉 `gl.autoClear`，不打開就會疊在舊畫面上，車子停著看不出來）。貼圖單元上限 16，車漆與碳纖維已經用到 14，加貼圖前先算。
+- **新竹 2087 全市版**：遠處的樓是一層外殼（窗戶、店面都畫在 shader 裡），車子靠近才由 `NearStream` 換成 `planCell` 的真實店面，同時收起外殼的那一段（`skins`、`parts`），兩邊的 `cell` 與 `cut` 高度必須一致，不然會破洞或重疊。店面、招牌只能放在 `fronts` 選出來的牆：緊貼車道、旁邊有高架的牆不可以有凸出物，改由 `TownKit` 在牆上畫壁燈、鐵捲門、海報；橋下的房子高度受 `ceiling` 限制。光照範圍（224 m）跟著車子每 24 m 換一次，地面坡度由 `Area` 的 `gx`、`gz` 扣掉。資料 `neon` 標示 `future: true`，不列入 `CITY_IDS`、跨城市導航與地址搜尋；開著它時傳送留在 2087（`atlas.locate`）。改 `future.ts`、`near.ts` 後跑 `tests/neonTown.test.ts` 與掃描。
 - **不沿路線開的關卡**：`Level.open` 為 true 時沒有終點，也不會因為離開路線被放回去；`Level.net` 提供路網就有市區車流；`adorn`、`welcome`、`reflect` 是關卡自己的光與反射的掛勾，不要寫進 Game。
 - **跨城市導航**：`src/nav/journey.ts`（純計算）由最後的目的地決定這張地圖上要開到哪裡（`Hop`），`Game.follow` 每次換地圖都重算，`Game.connect` 在接點換地圖。城市與國道的接點在 `src/nav/links.json`，改了路網、`cities.json` 的 `joins`（被地圖邊界切斷的匝道）或國道後要跑 `node tools/build-links.mjs`。從國道哪裡下去由 `scoutWorker.ts` 在背景算（要載入整座城市的街道，不可在主執行緒）；換到城市後車子還在國道上，路線經過的國道路段在 `CityWorld.pass`，不會又跳回國道關卡。搜尋在 `Finder.ts`。`tests/journey.test.ts` 檢查三十種城市組合。
 - **導航**：目的地離家 60 m 內一律當作「家」，不可顯示地址，也不可存進最近的目的地。車機導航輸入的文字不可送到任何網站。目的地在路的中間：`planRoute` 算到那裡為止（`tests/city.test.ts`）。

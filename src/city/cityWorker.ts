@@ -2,13 +2,14 @@ import type { City, CityTileData, Edge } from './CityData';
 import { layoutHome } from './home';
 import { loadCity, loadTile } from './load';
 import { prepareMesh } from './meshPrep';
+import { buildNeonTile } from '../neon/town/future';
 import { buildTile, owned, type Chunk, type Mesh, type TileMeshes } from './tile';
 
 /** 城市的網格在這裡算：主執行緒只負責上傳。 */
-export type CityRequest = { type: 'init'; base: string; home: [number, number] } | { type: 'tile'; i: number; j: number; part: 'base' | 'detail' };
+export type CityRequest = { type: 'init'; base: string; home: [number, number] | null; neon?: boolean } | { type: 'tile'; i: number; j: number; part: 'base' | 'detail' };
 export type CityReply = { type: 'ready' } | { type: 'error'; message: string; tile?: { i: number; j: number; part: 'base' | 'detail' } } | { type: 'tile'; i: number; j: number; part: 'base' | 'detail'; meshes: TileMeshes; chunks: Chunk[] };
 
-let state: { base: string; city: City } | null = null;
+let state: { base: string; city: City; make: typeof buildTile } | null = null;
 const cache = new Map<string, { data: CityTileData; edges: Edge[] }>();
 const post = (m: CityReply, t: Transferable[] = []) => (self as unknown as Worker).postMessage(m, t);
 
@@ -32,11 +33,11 @@ self.onmessage = async (e: MessageEvent<CityRequest>) => {
   try {
     if (m.type === 'init') {
       const city = await loadCity(m.base);
-      layoutHome(city, ...m.home);
-      state = { base: m.base, city };
+      if (m.home) layoutHome(city, ...m.home);
+      state = { base: m.base, city, make: m.neon ? buildNeonTile : buildTile };
       return post({ type: 'ready' });
     }
-    const { base, city } = state!;
+    const { base, city, make } = state!;
     const key = `${m.i}_${m.j}`;
     let t = cache.get(key);
     if (!t) {
@@ -44,7 +45,7 @@ self.onmessage = async (e: MessageEvent<CityRequest>) => {
       cache.set(key, t);
       if (cache.size > 200) cache.delete(cache.keys().next().value!);
     }
-    const { meshes, chunks } = buildTile(city, m.i, m.j, t.data, t.edges, m.part);
+    const { meshes, chunks } = make(city, m.i, m.j, t.data, t.edges, m.part);
     for (const v of Object.values(meshes) as unknown[]) if (v && typeof v === 'object' && 'position' in v && 'color' in v) prepareMesh(v as Mesh);
     post({ type: 'tile', i: m.i, j: m.j, part: m.part, meshes, chunks }, transfers(meshes, chunks));
   } catch (err) {

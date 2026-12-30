@@ -131,6 +131,24 @@ float facBox(vec2 p, vec2 a, vec2 b, vec2 w) { vec2 q = smoothstep(a - w, a + w,
   emissive: 'totalEmissiveRadiance += facGlow * facLit * smoothstep(0.15, 0.9, uAtmo[4].z) * 0.9;',
 };
 
+/** 方塊建築：每個實例的開間數、樓層、種類在 vertex shader 換成外牆座標，窗戶和城市的外牆共用同一段 shader */
+export const BOX: Patch = {
+  ...FACADE,
+  key: 'facade-box',
+  vertex: 'attribute vec4 aBays;\nattribute vec3 aFloors;\nvarying vec4 vFacade;\nvarying vec3 vRoof;',
+  vertexMain: /* glsl */ `
+  {
+    // aBays：寬、深的開間數、種類、亂數；aFloors：地面以下的樓層（負）、樓層數、屋頂顏色
+    float up = position.y;
+    float along = abs(normal.x) > 0.5 ? (position.z + 0.5) * aBays.y : (position.x + 0.5) * aBays.x;
+    vFacade = normal.y > 0.5 ? vec4(0.0, 0.0, -1.0, aBays.w) : vec4(along, mix(aFloors.x, aFloors.y, up), aBays.z, aBays.w);
+    float sheet = fract(aFloors.z / 256.0) * 256.0;
+    vRoof = vec3(floor(aFloors.z / 65536.0), floor(fract(aFloors.z / 65536.0) * 256.0), sheet) / 255.0;
+  }`,
+  fragment: `varying vec3 vRoof;\n${FACADE.fragment}`,
+  color: `if (vFacade.z < -0.5) diffuseColor.rgb = vRoof * vRoof * 1.2;\n${FACADE.color}`,
+};
+
 /** 地面：水田的田埂與每塊田的顏色、草地雜訊。顏色的第 4 個分量是水田的比例 */
 const LAND: Patch = {
   key: 'land',
@@ -207,10 +225,10 @@ export interface PropMesh {
 }
 
 export class CityKit {
-  readonly ground: THREE.Material;
-  readonly road: THREE.Material;
-  readonly marks: THREE.Material;
-  readonly walls: THREE.Material;
+  ground: THREE.Material;
+  road: THREE.Material;
+  marks: THREE.Material;
+  walls: THREE.Material;
   readonly detail: THREE.Material;
   /** 沒有加工過的外牆材質（遠方的方塊建築自己加 shader） */
   readonly plain: () => THREE.Material;
@@ -246,6 +264,11 @@ export class CityKit {
       tree: tree(), far: farTree(), palm: palm(), bamboo: bamboo(), pole: pole(), lamp: lamp(), lampHead: lampHead(), lampPool: pool(13, 3.2), poleLamp: boxAt(0.22, 0.06, 0.4, 0, 6.6, 0.35, 0xffffff), polePool: pool(9, 0), scooter: scooter(true), scooterTrim: scooter(false), rider: rider(), signal: signalPole(), bulb: new THREE.SphereGeometry(0.13, 10, 8),
     };
     for (const id of MODEL_LIST) if (MODELS[id].kind === 'car' || MODELS[id].kind === 'suv') this.cars[id] = modelGeometry(id);
+  }
+
+  /** 遠方高樓的方塊 */
+  boxes(): THREE.Material {
+    return patch(this.plain(), BOX);
   }
 
   setNight(night: number): void {

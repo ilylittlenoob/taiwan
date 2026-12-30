@@ -73,7 +73,7 @@ export class Kit {
   /** 燈管：color 是發光強度（1 左右不會糊、3 以上有光暈） */
   neon(points: V3[], hue: number, gain = 2.4, r = 0.022): void {
     this.glow.paint(hex(hue, gain));
-    this.glow.tube(points, r, this.detail ? 5 : 3);
+    this.glow.tube(points, r, this.detail > 1 ? 5 : 3);
   }
   strip(f: Frame, a0: number, a1: number, y0: number, y1: number, d0: number, d1: number, hue: number, gain = 2.2): void {
     this.glow.paint(hex(hue, gain));

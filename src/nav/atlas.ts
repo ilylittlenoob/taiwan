@@ -1,6 +1,6 @@
 import type { City } from '../city/CityData';
 import { latLng, tm2 } from '../city/home';
-import { CITY_IDS, citySetup, type CityId } from '../city/landmarks';
+import { CITY_IDS, citySetup, NEON, type CityId } from '../city/landmarks';
 import { loadCity } from '../city/load';
 import { cityBase, homeSpot } from '../levels/cities';
 import { routeLine, routeMaps, ROUTES, type RouteMap } from '../levels/highway';
@@ -153,6 +153,12 @@ export class Atlas {
     const q = m.road.nearest(mx, mz);
     const hill = Math.hypot(q.sample.x - mx, q.sample.z - mz);
     if (hill < FAR) return { kind: 'mountain', at };
+    // 正在開 2087：傳送留在 2087
+    if (this.loaded()?.id === NEON) {
+      const { name, origin: [ox, oy], bounds: b } = citySetup(NEON);
+      const [x, z] = [at[0] - ox, oy - at[1]];
+      if (x > b[0] + 40 && x < b[2] - 40 && z > b[1] + 40 && z < b[3] - 40) return { kind: 'city', city: NEON, name, x, z };
+    }
     // 自己下載的區域優先：它比較小，通常就是玩家要去的地方
     const inside = [...this.regions, ...this.areas].find(({ box: [w, s, e, n] }) => at[0] > w + 40 && at[0] < e - 40 && at[1] > s + 40 && at[1] < n - 40);
     if (inside) {

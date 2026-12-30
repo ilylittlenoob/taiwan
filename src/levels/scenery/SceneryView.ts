@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { drain } from '../../core/pause';
-import { BOX, boxSteps, unitBox } from '../../city/boxes';
-import { FACADE, patch, type Patch } from '../../city/kit';
+import { boxSteps, unitBox } from '../../city/boxes';
+import { BOX, FACADE, patch, type Patch } from '../../city/kit';
 import { geometry } from '../../city/CityStream';
 import type { Mesh } from '../../city/tile';
 import { clamp, rng, smoothstep } from '../../core/math';

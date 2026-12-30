@@ -13,7 +13,7 @@ import { VehicleSim } from '../vehicle/VehicleSim';
 import { cityTitle, type CityId } from './landmarks';
 import type { City, CityTileData, Edge } from './CityData';
 import { HOUSE } from './home';
-import { buildTile, CHUNK, lanesOf, owned, plants, type Chunk } from './tile';
+import { CHUNK, lanesOf, owned, plants, type Chunk } from './tile';
 
 /**
  * 城市的品質掃描（純計算，Node 與遊戲裡都能跑）。
@@ -43,7 +43,7 @@ export function networkAt(city: City, s: number): { x: number; y: number; z: num
 
 const STEEP = [8, 9, 14, 16, 22, 28, 32, 14];
 
-export async function scanCity(world: Pick<CityWorld, 'city'>, load: TileLoader, tiles: { i: number; j: number }[]): Promise<ScanResult> {
+export async function scanCity(world: Pick<CityWorld, 'city' | 'build'>, load: TileLoader, tiles: { i: number; j: number }[]): Promise<ScanResult> {
   const t0 = Date.now();
   const { city } = world;
   const starts = networkStarts(city);
@@ -61,7 +61,7 @@ export async function scanCity(world: Pick<CityWorld, 'city'>, load: TileLoader,
     let trees: ReturnType<typeof plants> = [];
     if (data)
       {
-        const { meshes, chunks } = buildTile(city, i, j, data, owned(city, i, j), 'base');
+        const { meshes, chunks } = world.build(city, i, j, data, owned(city, i, j), 'base');
         if (meshes.ground) index.addMesh(meshes.ground.position, meshes.ground.index, '地面');
         if (meshes.road) index.addMesh(meshes.road.position, meshes.road.index, '其他車道');
         walls.push(...chunks.filter((c) => c.kind === 'wall'));
@@ -193,7 +193,7 @@ export async function driveCity(w: CityWorld, load: TileLoader, from: [number, n
           const key = `${i}_${j}`;
           if (!tiles.has(key)) {
             const data = await load(i, j);
-            tiles.set(key, data ? buildTile(city, i, j, data, owned(city, i, j), 'base').chunks : []);
+            tiles.set(key, data ? w.build(city, i, j, data, owned(city, i, j), 'base').chunks : []);
           }
           for (const c of tiles.get(key)!) {
             if (c.key !== k) continue;

@@ -27,21 +27,25 @@ const FINE_LAYER = 1;
 const DARK = { red: 0x300402, yellow: 0x2a1c02, green: 0x02240c };
 const BRIGHT = { red: 0xff2a14, yellow: 0xffb020, green: 0x28ff70 };
 
-/** 路面的即時鏡像：由路面底下往上看的鏡頭畫一次，路面 shader 再取用 */
-class Mirror {
+/** 路面的即時鏡像：由路面底下往上看的鏡頭畫一次，路面 shader 再取用。plane 是路面（法線、常數），預設是 y = 0 */
+const LEVEL = new THREE.Vector4(0, 1, 0, 0);
+export class Mirror {
   readonly target = new THREE.WebGLRenderTarget(16, 16, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
   readonly camera = new THREE.PerspectiveCamera();
 
-  render(gl: THREE.WebGLRenderer, scene: THREE.Scene, eye: THREE.PerspectiveCamera, at: THREE.Matrix4, hidden: THREE.Object3D[]): void {
+  render(gl: THREE.WebGLRenderer, scene: THREE.Scene, eye: THREE.PerspectiveCamera, at: THREE.Matrix4, hidden: THREE.Object3D[], plane = LEVEL): void {
     const size = gl.getDrawingBufferSize(new THREE.Vector2()).multiplyScalar(0.4).floor(); // 路面本來就會把倒影抹糊
     if (this.target.width !== size.x || this.target.height !== size.y) this.target.setSize(size.x, size.y);
     const c = this.camera;
     const p = new THREE.Vector3().setFromMatrixPosition(eye.matrixWorld);
     const look = new THREE.Vector3(0, 0, -1).transformDirection(eye.matrixWorld);
     const up = new THREE.Vector3(0, 1, 0).transformDirection(eye.matrixWorld);
-    c.position.set(p.x, -p.y, p.z);
-    c.up.set(up.x, -up.y, up.z);
-    c.lookAt(p.x + look.x, -p.y - look.y, p.z + look.z);
+    const n = new THREE.Vector3(plane.x, plane.y, plane.z);
+    const flip = (v: THREE.Vector3) => v.addScaledVector(n, -2 * v.dot(n));
+    flip(p).addScaledVector(n, -2 * plane.w);
+    c.position.copy(p);
+    c.up.copy(flip(up));
+    c.lookAt(p.clone().add(flip(look)));
     c.projectionMatrix.copy(eye.projectionMatrix);
     c.projectionMatrixInverse.copy(eye.projectionMatrixInverse);
     c.updateMatrixWorld();
@@ -53,7 +57,7 @@ class Mirror {
   }
 }
 /** 暫時藏起一些東西、不重算陰影地畫一次 */
-function snapshot(gl: THREE.WebGLRenderer, hidden: THREE.Object3D[], draw: () => void): void {
+export function snapshot(gl: THREE.WebGLRenderer, hidden: THREE.Object3D[], draw: () => void): void {
   const before = gl.getRenderTarget();
   const shadows = gl.shadowMap.autoUpdate;
   const shown = hidden.filter((o) => o.visible);

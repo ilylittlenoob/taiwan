@@ -28,7 +28,7 @@ export class CityLevel extends Level {
   home: HomeModel | null = null;
   /** 導航地圖上的街道 */
   readonly streets: StreetPaths;
-  private sights: LandmarkModels | null = null;
+  protected sights: LandmarkModels | null = null;
   /** 導航目的地；null 是最近的國道 */
   goal: { name: string; to: RouteGoal } | null = null;
   /** 正在指引；抵達或按了結束導航之後是 false（路線還在，只是不顯示） */
@@ -62,7 +62,7 @@ export class CityLevel extends Level {
   override physics(world: RAPIER.World): Set<number> {
     this.physicsWorld = world;
     const barriers = this.stream!.attach(world);
-    this.home!.attach(world, barriers);
+    this.home?.attach(world, barriers);
     this.sights!.attach(world, barriers);
     return barriers;
   }

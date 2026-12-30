@@ -1,5 +1,6 @@
 import { City, type CityInfo, type CityRoads, type Edge, type RawEdge } from '../city/CityData';
 import { clamp, rng } from '../core/math';
+import type { Hue } from './kit';
 import type { Frame } from './mesh';
 import OSM from './roads.json';
 
@@ -131,6 +132,8 @@ export interface Lot extends Frame {
   seed: number;
   /** 大馬路旁的超高大樓 */
   mega?: { height: number; kind: string };
+  /** 這一帶的主色；省略時依主街的位置 */
+  hues?: Hue[];
 }
 
 /** 沿街切出一塊一塊的基地：不壓到路面、不互相重疊 */

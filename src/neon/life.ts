@@ -3,37 +3,28 @@ import { clamp, rng } from '../core/math';
 import type { Quality } from '../core/quality';
 import { weathered } from '../env/atmosphere';
 import { CURB, GATE } from './layout';
-import { ADD, NEON_PARS, type NeonUniforms } from './materials';
+import { ADD, NEON_VOLUME, type NeonUniforms } from './materials';
 import { at, hex, Mesh, shift, WORLD, type V3 } from './mesh';
+import { pack, type Packed } from './pack';
 import type { NeonPlan } from './plan';
 
-export function geometryOf(m: Mesh): THREE.BufferGeometry {
-  const a = m.arrays;
+export function geometryOf(m: Mesh | Packed): THREE.BufferGeometry {
+  const a = 'half' in m ? m : pack(m.arrays);
   const g = new THREE.BufferGeometry();
-  const half = (v: Float32Array) => {
-    const out = new Uint16Array(v.length);
-    for (let i = 0; i < v.length; i++) out[i] = THREE.DataUtils.toHalfFloat(clamp(v[i], -65000, 65000));
-    return out;
-  };
-  // 法線與顏色用較小的格式：整條街約一百萬個三角形，頂點資料少四成
-  const normal = new Int8Array((a.normal.length / 3) * 4);
-  for (let i = 0; i < a.normal.length / 3; i++) for (let c = 0; c < 3; c++) normal[i * 4 + c] = Math.round(a.normal[i * 3 + c] * 127);
-  const color = new Float32Array((a.color.length / 3) * 4).fill(1);
-  for (let i = 0; i < a.color.length / 3; i++) color.set(a.color.subarray(i * 3, i * 3 + 3), i * 4);
-  const packed = new THREE.InterleavedBuffer(normal, 4);
   g.setAttribute('position', new THREE.BufferAttribute(a.position, 3));
-  g.setAttribute('normal', new THREE.InterleavedBufferAttribute(packed, 3, 0, true));
+  g.setAttribute('normal', new THREE.InterleavedBufferAttribute(new THREE.InterleavedBuffer(a.normal, 4), 3, 0, true));
   g.setAttribute('uv', new THREE.BufferAttribute(a.uv, 2));
   // three 只看這個記號分辨半精度浮點數與整數
-  const tint = Object.assign(new THREE.InterleavedBuffer(half(color), 4), { isFloat16BufferAttribute: true });
+  const tint = Object.assign(new THREE.InterleavedBuffer(a.half, 4), { isFloat16BufferAttribute: true });
   g.setAttribute('color', new THREE.InterleavedBufferAttribute(tint, 3, 0));
-  g.setAttribute('extra', new THREE.Float16BufferAttribute(half(a.extra), 4));
-  g.setIndex(new THREE.BufferAttribute(a.vertexCount < 65536 ? new Uint16Array(a.index) : a.index, 1));
+  g.setAttribute('extra', new THREE.Float16BufferAttribute(a.extra, 4));
+  g.setIndex(new THREE.BufferAttribute(a.index, 1));
+  if (a.ball) g.boundingSphere = new THREE.Sphere(new THREE.Vector3(a.ball[0], a.ball[1], a.ball[2]), a.ball[3]);
   return g;
 }
 
 /** 行人：身體、頭、會擺動的手腳。extra.y：1、-1 左右腳，2、-2 左右手 */
-function person(): Mesh {
+export function person(): Mesh {
   const m = new Mesh();
   const limb = (x: number, y0: number, y1: number, r0: number, r1: number, id: number, c: number) => {
     m.paint(hex(c), 'smooth');
@@ -60,7 +51,7 @@ function person(): Mesh {
   return m;
 }
 /** 雨傘：八片傘面、發光的傘柄 */
-function umbrella(): [Mesh, Mesh] {
+export function umbrella(): [Mesh, Mesh] {
   const [cloth, rod] = [new Mesh(), new Mesh()];
   cloth.paint([1, 1, 1], 'smooth');
   const top = (u: number, v: number): V3 => {
@@ -79,7 +70,7 @@ function umbrella(): [Mesh, Mesh] {
   return [cloth, rod];
 }
 /** 飛行車：車身與前後燈（車頭朝 +Z） */
-function flyer(): [Mesh, Mesh] {
+export function flyer(): [Mesh, Mesh] {
   const [body, lights] = [new Mesh(), new Mesh()];
   body.paint(hex(0x363c46), 'smooth');
   body.surface((u, v) => {
@@ -98,11 +89,35 @@ function flyer(): [Mesh, Mesh] {
   return [body, lights];
 }
 
-const COATS = [0x1a1d24, 0x24323e, 0x3c2430, 0x4a4438, 0x202c26, 0x5a1c24, 0x6a6e74, 0x1c2a4a];
-const BROLLY = [0x101318, 0x18222c, 0x4a1420, 0x122c3c, 0x3a3c40, 0x5a3a10, 0x1c1430];
-const SHAFT = [0x18e0ff, 0xff2a9d, 0xffa030, 0x8a4dff, 0xdfeaff];
+export const COATS = [0x1a1d24, 0x24323e, 0x3c2430, 0x4a4438, 0x202c26, 0x5a1c24, 0x6a6e74, 0x1c2a4a];
+export const BROLLY = [0x101318, 0x18222c, 0x4a1420, 0x122c3c, 0x3a3c40, 0x5a3a10, 0x1c1430];
+export const SHAFT = [0x18e0ff, 0xff2a9d, 0xffa030, 0x8a4dff, 0xdfeaff];
 
-interface Walker {
+/** 衣服的材質；legs：手腳依走過的距離擺動 */
+export function clothing(q: Quality, o: THREE.MeshStandardMaterialParameters, legs: boolean): THREE.Material {
+  const { roughness, ...rest } = o;
+  const mat = weathered(q.cheapMaterials ? new THREE.MeshLambertMaterial(rest) : new THREE.MeshStandardMaterial({ roughness, ...rest }), 'object');
+  if (!legs) return mat;
+  const compile = mat.onBeforeCompile;
+  mat.onBeforeCompile = (s, gl) => {
+    compile.call(mat, s, gl);
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 extra;').replace('#include <begin_vertex>', /* glsl */ `#include <begin_vertex>
+      if (extra.y != 0.0) {
+        // 腳步由走過的距離決定，不會滑步
+        float stride = sin((instanceMatrix[3].x + instanceMatrix[3].z) * 4.4 + instanceMatrix[3].y * 3.0);
+        bool arm = abs(extra.y) > 1.5;
+        float hip = arm ? 1.4 : 0.86;
+        float a = stride * sign(extra.y) * (arm ? 0.45 : 0.5);
+        float down = hip - transformed.y;
+        transformed.z += sin(a) * down;
+        transformed.y = hip - cos(a) * down + (transformed.y < 0.1 ? max(0.0, a) * 0.12 : 0.0);
+      }`);
+  };
+  mat.customProgramCacheKey = () => 'neon-person';
+  return mat;
+}
+
+export interface Walker {
   a: V3;
   b: V3;
   length: number;
@@ -130,28 +145,7 @@ export class NeonLife {
   constructor(plan: NeonPlan, q: Quality, U: NeonUniforms) {
     const r = rng(777);
     this.uniforms = { uTime: { value: 0 }, uRain: U.uRain, uDamp: { value: 1 } };
-    const cloth = (o: THREE.MeshStandardMaterialParameters, legs: boolean) => {
-      const { roughness, ...rest } = o;
-      const mat = weathered(q.cheapMaterials ? new THREE.MeshLambertMaterial(rest) : new THREE.MeshStandardMaterial({ roughness, ...rest }), 'object');
-      if (!legs) return mat;
-      const compile = mat.onBeforeCompile;
-      mat.onBeforeCompile = (s, gl) => {
-        compile.call(mat, s, gl);
-        s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 extra;').replace('#include <begin_vertex>', /* glsl */ `#include <begin_vertex>
-          if (extra.y != 0.0) {
-            // 腳步由走過的距離決定，不會滑步
-            float stride = sin((instanceMatrix[3].x + instanceMatrix[3].z) * 4.4 + instanceMatrix[3].y * 3.0);
-            bool arm = abs(extra.y) > 1.5;
-            float hip = arm ? 1.4 : 0.86;
-            float a = stride * sign(extra.y) * (arm ? 0.45 : 0.5);
-            float down = hip - transformed.y;
-            transformed.z += sin(a) * down;
-            transformed.y = hip - cos(a) * down + (transformed.y < 0.1 ? max(0.0, a) * 0.12 : 0.0);
-          }`);
-      };
-      mat.customProgramCacheKey = () => 'neon-person';
-      return mat;
-    };
+    const cloth = (o: THREE.MeshStandardMaterialParameters, legs: boolean) => clothing(q, o, legs);
     // 每段路一到三個人，依畫質減量
     const share = 0.25 + 0.75 * q.props;
     for (const w of plan.walks)
@@ -213,7 +207,7 @@ export class NeonLife {
     const mat = new THREE.ShaderMaterial({
       ...ADD,
       side: THREE.DoubleSide,
-      uniforms: { ...this.uniforms, uNeonTex: U.uNeonTex, uNeonVol: U.uNeonVol, uNeonSpot: U.uNeonSpot, uNeonPer: U.uNeonPer, uWind: { value: 1 } },
+      uniforms: { ...this.uniforms, uNeonTex: U.uNeonTex, uNeonVol: U.uNeonVol, uNeonO: U.uNeonO, uNeonG: U.uNeonG, uWind: { value: 1 } },
       vertexShader: /* glsl */ `
         attribute vec4 at;
         uniform highp sampler3D uNeonVol;
@@ -221,7 +215,7 @@ export class NeonLife {
         varying vec2 vUv2;
         varying vec4 vTone;
         varying float vSeed;
-        ${NEON_PARS.slice(NEON_PARS.indexOf('vec3 neonVolume'), NEON_PARS.indexOf('// 壞掉的燈管'))}
+        ${NEON_VOLUME}
         void main() {
           float life = fract(uTime * 0.16 + at.w);
           float street = step(at.y, 0.1);
@@ -270,14 +264,14 @@ export class NeonLife {
     g.instanceCount = count;
     const mat = new THREE.ShaderMaterial({
       ...ADD,
-      uniforms: { ...this.uniforms, uNeonVol: U.uNeonVol },
+      uniforms: { ...this.uniforms, uNeonVol: U.uNeonVol, uNeonO: U.uNeonO, uNeonG: U.uNeonG },
       vertexShader: /* glsl */ `
         attribute vec3 at;
         uniform highp sampler3D uNeonVol;
         uniform float uTime, uRain;
         varying vec2 vUv2;
         varying vec4 vTone;
-        ${NEON_PARS.slice(NEON_PARS.indexOf('vec3 neonVolume'), NEON_PARS.indexOf('// 壞掉的燈管'))}
+        ${NEON_VOLUME}
         void main() {
           float t = uTime * 2.6 + at.z * 17.0;
           float life = fract(t);

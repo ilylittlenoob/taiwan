@@ -1,7 +1,10 @@
 import { guide, SPEED, type City, type CityTileData, type Edge, type Gate, type Near, type Turn } from '../city/CityData';
-import { HOME_STYLE, layoutHome, tm2, type HomePlan, type HomeStyle } from '../city/home';
-import { citySetup, cityTitle, isRegion, type CityId } from '../city/landmarks';
+import { curbside, HOME_STYLE, layoutHome, tm2, type HomePlan, type HomeStyle } from '../city/home';
+import { citySetup, cityTitle, isNeon, isRegion, type CityId } from '../city/landmarks';
 import { loadCity, loadFar, loadTile, type CityFar } from '../city/load';
+import { NEON_MODES } from '../neon/modes';
+import { buildTile } from '../city/tile';
+import { buildNeonTile, futureSkyline } from '../neon/town/future';
 import { BASE, type EnvironmentPreset } from '../env/presets';
 import type { LevelDefinition, LevelMode } from './types';
 
@@ -9,6 +12,8 @@ import type { LevelDefinition, LevelMode } from './types';
 export interface CityWorld {
   city: City;
   base: string;
+  /** 街區的建法；「新竹 2087」換成未來的建築 */
+  build: typeof buildTile;
   /** 起點（家）的區域座標，worker 要用同一個 */
   at: [number, number];
   home: HomePlan;
@@ -129,7 +134,10 @@ export async function loadTown(id: CityId, start?: string, have?: Promise<City> 
     if (!spot) throw new Error(`沒有起點 ${start}`);
     at = spot;
   }
-  const home = layoutHome(city, ...at);
+  const neon = isNeon(id);
+  // 2087 的國道沒有接到別的關卡，只是一般的路
+  if (neon) for (const e of city.edges) e.gate = null;
+  const home = neon ? curbside(city, ...at) : layoutHome(city, ...at);
   const seed = new Map<string, CityTileData>();
   const jobs: Promise<void>[] = [];
   const [ci, cj] = [Math.floor((home.x - bounds[0]) / tile), Math.floor((home.z - bounds[1]) / tile)];
@@ -138,8 +146,8 @@ export async function loadTown(id: CityId, start?: string, have?: Promise<City> 
 
   const plan = isRegion(id) ? roam(city, home) : planRoute(city, home, null);
   return {
-    id, name: cityTitle(id), points: plan.points, closed: false, baseAltitude: city.info.base, modes: CITY_MODES,
-    city: { city, base, at, home, label: id === 'hsinchu' && !start ? '家' : '車庫', style: { ...HOME_STYLE, ...mine?.style }, far, seed, turns: plan.turns, gate: plan.gate, pass: plan.pass },
+    id, name: cityTitle(id), points: plan.points, closed: false, baseAltitude: city.info.base, modes: neon ? NEON_MODES : CITY_MODES, neon: neon || undefined,
+    city: { city, base, build: neon ? buildNeonTile : buildTile, at, home, label: neon ? '起點' : id === 'hsinchu' && !start ? '家' : '車庫', style: { ...HOME_STYLE, ...mine?.style }, far: neon ? { ...far, skyline: futureSkyline(city, far.skyline) } : far, seed, turns: plan.turns, gate: plan.gate, pass: plan.pass },
   };
 }
 

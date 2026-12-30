@@ -90,6 +90,15 @@ export function layoutHome(city: City, x: number, z: number): HomePlan {
   return { x: car[0], y: road.y, z: car[1], yaw: Math.atan2(-nx, -nz), front, center, road, pad };
 }
 
+/** 沒有房子的起點（「新竹 2087」）：停在最近街道的右側車道 */
+export function curbside(city: City, x: number, z: number): HomePlan {
+  const road = city.nearest(x, z, null, 400, (e) => !e.bridge && !e.tunnel && e.cls >= 2 && e.cls <= 5);
+  if (!road) throw new Error('起點附近沒有街道');
+  const d = road.edge.oneway ? 0 : Math.min(road.half * 0.5, 1.8);
+  const [px, pz] = [road.x - road.dz * d, road.z + road.dx * d];
+  return { x: px, y: road.y, z: pz, yaw: Math.atan2(road.dx, road.dz), front: [px, pz], center: [px, pz], road, pad: { x0: px, z0: pz, x1: px + 1, z1: pz, y: road.y, half: 0 } };
+}
+
 /** 經緯度（TWD97／WGS84）換成 TM2 二度分帶（中央經線 121°）的公尺座標 */
 export function tm2(lat: number, lng: number): [number, number] {
   const [a, f, k0] = [6378137, 1 / 298.257222101, 0.9999];

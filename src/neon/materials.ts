@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Quality } from '../core/quality';
 import { weathered } from '../env/atmosphere';
 import { adAtlas, signAtlas, wordAtlas } from './art';
-import { GRID, LAYERS_Y, TEX, VOLUME, type LightData } from './lights';
+import { GRID, LAYERS_Y, STREET, TEX, VOLUME, type Area, type LightData } from './lights';
 import { LAYER } from './mesh';
 
 /** 陰影燈最多幾盞（quality.neonShadows 不可超過） */
@@ -22,7 +22,7 @@ function inject<T extends THREE.Material>(mat: T, key: string, edit: (s: Shader)
 }
 
 /** 線段形光源的分區光照。加在 lights_fragment_maps 前面，Standard、Physical、Lambert 都能用 */
-const LIGHTS = (clustered: boolean, mirror: boolean) => /* glsl */ `
+const LIGHTS = (clustered: boolean, mirror: boolean, { nx, nz }: Area) => /* glsl */ `
 {
   mat3 toWorld = transpose(mat3(viewMatrix));
   vec3 np = cameraPosition - toWorld * vViewPosition;
@@ -34,11 +34,12 @@ const LIGHTS = (clustered: boolean, mirror: boolean) => /* glsl */ `
   #endif
   // 牆面之間反彈的光：往法線方向外移取樣，背光面才會比較暗
   vec3 bounce = neonVolume(np + nn * 1.8);
-  reflectedLight.indirectDiffuse += nAlbedo * RECIPROCAL_PI * bounce * ${clustered ? '0.36' : '1.2'};
+  reflectedLight.indirectDiffuse += nAlbedo * RECIPROCAL_PI * bounce * ${clustered ? '0.36' : nx === GRID.nx ? '1.2' : '0.45'};
   ${clustered ? /* glsl */ `
-  ivec3 nc = ivec3(int(floor((np.x - ${f(GRID.x)}) / ${f(GRID.cell)})), np.y + nn.y < ${f(LAYERS_Y[0])} ? 0 : np.y < ${f(LAYERS_Y[1])} ? 1 : 2, int(floor((np.z - ${f(GRID.z)}) / ${f(GRID.cell)})));
-  if (nc.x >= 0 && nc.x < ${GRID.nx} && nc.z >= 0 && nc.z < ${GRID.nz} && np.y < 30.0) {
-    int cellAt = ((nc.y * ${GRID.nz} + nc.z) * ${GRID.nx} + nc.x) * ${GRID.per / 4};
+  vec3 nq = neonLocal(np);
+  ivec3 nc = ivec3(int(floor(nq.x / ${f(GRID.cell)})), nq.y + nn.y < ${f(LAYERS_Y[0])} ? 0 : nq.y < ${f(LAYERS_Y[1])} ? 1 : 2, int(floor(nq.z / ${f(GRID.cell)})));
+  if (nc.x >= 0 && nc.x < ${nx} && nc.z >= 0 && nc.z < ${nz} && nq.y < 30.0) {
+    int cellAt = ((nc.y * ${nz} + nc.z) * ${nx} + nc.x) * ${GRID.per / 4};
     #ifdef STANDARD
     vec3 nr = reflect(-toWorld * geometryViewDir, nn);
     float na = max(material.roughness * material.roughness, 0.012);
@@ -104,14 +105,24 @@ const LIGHTS = (clustered: boolean, mirror: boolean) => /* glsl */ `
 }
 `;
 
-const PARS = /* glsl */ `
+const PARS = ({ nx, nz }: Area) => /* glsl */ `
 uniform highp sampler2D uNeonTex;
 uniform highp sampler3D uNeonVol;
 uniform vec4 uNeonSpot[${MAX_SPOTS}];
 uniform int uNeonPer;
+// 光照範圍的角落與地面坡度
+uniform vec3 uNeonO;
+uniform vec2 uNeonG;
+vec3 neonLocal(vec3 p) {
+  p -= uNeonO;
+  p.y -= dot(uNeonG, p.xz);
+  return p;
+}
 vec3 neonVolume(vec3 p) {
-  vec3 q = (p - vec3(${f(VOLUME.x)}, ${f(VOLUME.y)}, ${f(VOLUME.z)})) / vec3(${f(VOLUME.nx * VOLUME.cx)}, ${f(VOLUME.ny * VOLUME.cy)}, ${f(VOLUME.nz * VOLUME.cz)});
-  return textureLod(uNeonVol, q, 0.0).rgb;
+  vec3 q = (neonLocal(p) - vec3(0.0, ${f(VOLUME.y)}, 0.0)) / vec3(${f(nx * VOLUME.cx)}, ${f(VOLUME.ny * VOLUME.cy)}, ${f(nz * VOLUME.cz)});
+  // 範圍外漸漸沒有，不會把邊緣的顏色一直拉出去
+  vec2 e = smoothstep(vec2(0.0), vec2(0.06), q.xz) * smoothstep(vec2(1.0), vec2(0.94), q.xz);
+  return textureLod(uNeonVol, q, 0.0).rgb * e.x * e.y;
 }
 // 壞掉的燈管：大多亮著，偶爾連閃幾下
 float neonFlick(float phase) {
@@ -533,6 +544,49 @@ const ROAD = (planar: boolean, s: Streets) => /* glsl */ `
   wetMask = k;
 }`;
 
+/** 全市版的濕路面：即時鏡像只在鏡面附近準（路有坡度），離開平面就改由光的體積沿著反射方向取樣 */
+const TOWN_ROAD = (planar: boolean) => /* glsl */ `
+if (vWN.y > 0.7) {
+  float wet = uAtmo[3].x;
+  float pool = puddle * smoothstep(0.25, 0.7, wet);
+  vec3 toEye = cameraPosition - vWPos;
+  float dist = length(toEye);
+  vec3 v = -toEye / dist;
+  vec3 n = normalize(vWN + vec3(ripple.x, 0.0, ripple.y));
+  float cosV = clamp(dot(-v, n), 0.0, 1.0);
+  float fres = 0.02 + 0.98 * pow(1.0 - cosV, 5.0);
+  float k = clamp(wet * 1.15, 0.0, 1.0) * mix(0.3 * (fres + 0.13), min(fres * 1.05 + 0.055, 1.0), pool);
+  vec3 image = vec3(0.0);
+  if (k > 0.003) {
+    vec3 r = reflect(v, n);
+    r.y = max(r.y, 0.02);
+    for (int i = 0; i < 4; i++) {
+      float t = 2.5 * exp2(float(i) * 1.1);
+      image += neonVolume(vWPos + r * t) * ${planar ? '0.16' : '0.15'};
+    }
+    ${planar ? /* glsl */ `
+    float near = smoothstep(1.3, 0.3, abs(dot(vWPos, uPlane.xyz) + uPlane.w)) * smoothstep(170.0, 110.0, dist);
+    if (near > 0.0) {
+      vec4 m = uMirrorAt * vec4(vWPos, 1.0);
+      vec2 uv = m.xy / m.w + ripple * vec2(0.05, 0.09) / (1.0 + dist * 0.03);
+      float blur = mix(1.0, 0.1, pool);
+      float reach = blur * (0.13 + 0.5 / (dist + 4.0));
+      float sum = 0.0;
+      vec3 acc = vec3(0.0);
+      float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+      for (int i = 0; i < 9; i++) {
+        float o = (float(i) + dither - 4.2) / 4.5;
+        float w = exp(-o * o * 2.2);
+        acc += min(textureLod(uMirror, uv + vec2(o * reach * 0.06, o * reach), blur * 2.6 + 0.3).rgb, vec3(9.0)) * w;
+        sum += w;
+      }
+      image = mix(image, acc / sum, near);
+    }` : ''}
+  }
+  totalEmissiveRadiance += image * k;
+  wetMask = k;
+}`;
+
 const GROUND = /* glsl */ `
 {
   vec2 q = vWPos.xz;
@@ -591,6 +645,10 @@ export interface NeonUniforms {
   uNeonVol: { value: THREE.Data3DTexture };
   uNeonSpot: { value: THREE.Vector4[] };
   uNeonPer: { value: number };
+  uNeonO: { value: THREE.Vector3 };
+  uNeonG: { value: THREE.Vector2 };
+  /** 全市版：即時倒影的平面（法線、常數） */
+  uPlane: { value: THREE.Vector4 };
   uRain: { value: number };
   uMirror: { value: THREE.Texture | null };
   uMirrorAt: { value: THREE.Matrix4 };
@@ -616,14 +674,17 @@ export class NeonMaterials {
   /** 接手過的外來材質（車子、車流）：離開時還原 */
   private readonly adopted = new Map<THREE.Material, [THREE.Material['onBeforeCompile'], THREE.Material['customProgramCacheKey']]>();
   private readonly clustered: boolean;
+  private readonly area: Area;
 
-  constructor(q: Quality, data: LightData, streets: Streets) {
+  /** streets 是 null 時是全市版：路面沒有固定的倒影，只有即時鏡像或由光的體積估算 */
+  constructor(private readonly q: Quality, data: LightData, streets: Streets | null) {
     this.clustered = q.neonLights > 0;
+    const area = (this.area = data.area);
     const tex = new THREE.DataTexture(data.tex, TEX.w, data.height, THREE.RGBAFormat, THREE.FloatType);
     tex.needsUpdate = true;
     const half = new Uint16Array(data.volume.length);
     for (let i = 0; i < half.length; i++) half[i] = THREE.DataUtils.toHalfFloat(data.volume[i]);
-    const vol = new THREE.Data3DTexture(half, VOLUME.nx, VOLUME.ny, VOLUME.nz);
+    const vol = new THREE.Data3DTexture(half, area.nx, VOLUME.ny, area.nz);
     vol.format = THREE.RGBAFormat;
     vol.type = THREE.HalfFloatType;
     vol.minFilter = vol.magFilter = THREE.LinearFilter;
@@ -634,6 +695,7 @@ export class NeonMaterials {
     this.textures = [tex, vol, signs, ads, words];
     this.uniforms = {
       uNeonTex: { value: tex }, uNeonVol: { value: vol }, uNeonSpot: { value: Array.from({ length: MAX_SPOTS }, () => new THREE.Vector4(-1, 0, 0, 0)) }, uNeonPer: { value: Math.min(GRID.per, q.neonLights) },
+      uNeonO: { value: new THREE.Vector3(area.x, area.y, area.z) }, uNeonG: { value: new THREE.Vector2(area.gx, area.gz) }, uPlane: { value: new THREE.Vector4(0, 1, 0, 0) },
       uRain: { value: 0 }, uMirror: { value: null }, uMirrorAt: { value: new THREE.Matrix4() }, uStrip: { value: null }, uRing: { value: null },
     };
     const U = this.uniforms;
@@ -675,7 +737,7 @@ export class NeonMaterials {
         Object.assign(s.uniforms, extra, U);
         s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWPos;').replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
         s.fragmentShader = s.fragmentShader
-          .replace('#include <common>', `#include <common>\n${VARYINGS}\nvarying vec3 vWPos;\n${PARS}\n${Object.keys(extra).map((n) => `uniform sampler2D ${n};`).join('\n')}`)
+          .replace('#include <common>', `#include <common>\n${VARYINGS}\nvarying vec3 vWPos;\n${PARS(area)}\n${Object.keys(extra).map((n) => `uniform sampler2D ${n};`).join('\n')}`)
           .replace('#include <color_fragment>', `#include <color_fragment>\n${code}`);
       });
     this.sign = flat(new THREE.MeshBasicMaterial({ vertexColors: true }), 'neon-sign', SIGN, { uSigns: { value: signs }, uAds: { value: ads }, uWords: { value: words } });
@@ -683,7 +745,7 @@ export class NeonMaterials {
     this.holo = flat(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, fog: false, ...ADD }), 'neon-holo', HOLO, { uAds: { value: ads }, uWords: { value: words } }, SPIN);
 
     const planar = q.neonMirror;
-    this.ground = inject(weathered(Lit({ vertexColors: true, roughness: 0.92 }), 'paint'), `neon-ground${planar ? 1 : 0}`, (s) => {
+    this.ground = !streets ? this.street('road') : inject(weathered(Lit({ vertexColors: true, roughness: 0.92 }), 'paint'), `neon-ground${planar ? 1 : 0}`, (s) => {
       vertex(s);
       Object.assign(s.uniforms, { uRain: U.uRain }, planar ? { uMirror: U.uMirror, uMirrorAt: U.uMirrorAt } : { uStrip: U.uStrip, uRing: U.uRing });
       // 標線貼在路面上：往鏡頭移一點，遠處才不會閃
@@ -699,15 +761,65 @@ export class NeonMaterials {
         .replace('#include <tonemapping_fragment>', `${planar ? 'gl_FragColor.a = 1.0;' : 'gl_FragColor.a = 1.0 - wetMask * (vE.z > 1.5 ? 1.0 : smoothstep(0.45, 0.95, puddle)) * 0.8;'}\n#include <tonemapping_fragment>`);
     });
     for (const m of [this.wall, this.glass]) this.light(m, false);
-    this.light(this.ground, true);
+    if (streets) this.light(this.ground, true);
+  }
+
+  /** 全市版的路面與標線：網格沒有 extra，種類由朝向與顏色判斷 */
+  street(kind: 'road' | 'marks'): THREE.Material {
+    const { q, uniforms: U } = this;
+    const planar = q.neonMirror;
+    const base = q.cheapMaterials ? new THREE.MeshLambertMaterial({ vertexColors: true }) : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 });
+    const mat = inject(weathered(base, 'paint'), `neon-town-${kind}${planar ? 1 : 0}`, (s) => {
+      Object.assign(s.uniforms, { uRain: U.uRain, uPlane: U.uPlane }, planar && { uMirror: U.uMirror, uMirrorAt: U.uMirrorAt });
+      s.vertexShader = s.vertexShader
+        .replace('#include <common>', `#include <common>\n${VARYINGS}`)
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+          vWN = normalize(mat3(modelMatrix) * normal);
+          vS = vec2(0.0);
+          vE = ${kind === 'marks' ? 'vec4(12.0, 0.0, 1.0, 0.0)' : 'vec4(normal.y > 0.7 ? (color.r < 0.2 ? 12.0 : 10.0) : 0.0, 0.0, 0.0, 0.0)'};`)
+        .replace('#include <fog_vertex>', `#include <fog_vertex>\n${kind === 'marks' ? 'gl_Position.z -= 0.00035 * gl_Position.w;' : ''}`);
+      s.fragmentShader = s.fragmentShader
+        .replace('#include <common>', `#include <common>\n${VARYINGS}\nuniform float uRain;\nuniform vec4 uPlane;\n${planar ? 'uniform sampler2D uMirror;\nuniform mat4 uMirrorAt;' : ''}\nvec2 ripple = vec2(0.0), grain = vec2(0.0);\nfloat wetMask = 0.0;`)
+        .replace('#include <color_fragment>', `#include <color_fragment>\n${GROUND}`)
+        .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nif (vWN.y > 0.7) normal = normalize(normal + mat3(viewMatrix) * vec3(grain.x, 0.0, grain.y) * (1.0 - 0.8 * uAtmo[3].x * puddle) + mat3(viewMatrix) * vec3(ripple.x, 0.0, ripple.y));')
+        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${TOWN_ROAD(planar)}`)
+        .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directSpecular = min(reflectedLight.directSpecular, vec3(0.14));')
+        .replace('#include <tonemapping_fragment>', `${planar ? 'gl_FragColor.a = 1.0;' : 'gl_FragColor.a = 1.0 - wetMask * smoothstep(0.45, 0.95, puddle) * 0.8;'}\n#include <tonemapping_fragment>`);
+    });
+    this.light(mat, planar);
+    return mat;
+  }
+
+  /** 讓別的模組建的材質（街區外殼、地面）也受霓虹燈照亮 */
+  receive(mat: THREE.Material): void {
+    if (this.adopted.has(mat)) return;
+    this.adopted.set(mat, [mat.onBeforeCompile, mat.customProgramCacheKey]);
+    this.light(mat, false);
+  }
+
+  /** 車子開遠了：換上新算好的光照範圍（大小不變） */
+  relight(d: LightData): void {
+    const U = this.uniforms;
+    const tex = new THREE.DataTexture(d.tex, TEX.w, d.height, THREE.RGBAFormat, THREE.FloatType);
+    tex.needsUpdate = true;
+    const old = U.uNeonTex.value;
+    U.uNeonTex.value = tex;
+    this.textures[0] = tex;
+    old.dispose();
+    const vol = U.uNeonVol.value;
+    const half = vol.image.data as unknown as Uint16Array;
+    for (let i = 0; i < half.length; i++) half[i] = THREE.DataUtils.toHalfFloat(d.volume[i]);
+    vol.needsUpdate = true;
+    U.uNeonO.value.set(d.area.x, d.area.y, d.area.z);
+    U.uNeonG.value.set(d.area.gx, d.area.gz);
   }
 
   /** 讓材質受霓虹燈照亮。mirror：鏡面高光改由倒影負責 */
   private light(mat: THREE.Material, mirror: boolean): void {
     const U = this.uniforms;
     inject(mat, `lamps${this.clustered ? 1 : 0}${mirror ? 'm' : ''}`, (s) => {
-      Object.assign(s.uniforms, { uNeonTex: U.uNeonTex, uNeonVol: U.uNeonVol, uNeonSpot: U.uNeonSpot, uNeonPer: U.uNeonPer });
-      s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\n${PARS}`).replace('#include <lights_fragment_maps>', `${LIGHTS(this.clustered, mirror)}\n#include <lights_fragment_maps>`);
+      Object.assign(s.uniforms, { uNeonTex: U.uNeonTex, uNeonVol: U.uNeonVol, uNeonSpot: U.uNeonSpot, uNeonPer: U.uNeonPer, uNeonO: U.uNeonO, uNeonG: U.uNeonG });
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\n${PARS(this.area)}`).replace('#include <lights_fragment_maps>', `${LIGHTS(this.clustered, mirror, this.area)}\n#include <lights_fragment_maps>`);
     });
   }
 
@@ -734,4 +846,5 @@ export class NeonMaterials {
     for (const t of this.textures) t.dispose();
   }
 }
-export { PARS as NEON_PARS };
+/** 自己寫的 shader 要讀街上的光（主街那一塊） */
+export const NEON_VOLUME = PARS(STREET).slice(PARS(STREET).indexOf('// 光照範圍'), PARS(STREET).indexOf('// 壞掉的燈管'));

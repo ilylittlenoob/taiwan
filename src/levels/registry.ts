@@ -2,13 +2,14 @@ import { drain } from '../core/pause';
 import { Corridor } from './Corridor';
 import { motorway, RoadPath } from './RoadPath';
 import { HIGHWAY_MODES, legId, loadLeg } from './highway';
-import { cityTitle, type CityId } from '../city/landmarks';
+import { cityTitle, NEON, type CityId } from '../city/landmarks';
 import { CITY_MODES, loadTown } from './cities';
 import { planEdges, planMotorwayEdges, type EdgePlan, type Side } from './roadside';
 import { TerrainField } from './TerrainField';
 import { TEST_LEVEL } from './testTrack';
 import type { LevelDefinition, LevelMode } from './types';
-import { loadNeon, NEON_MODES } from '../neon';
+import { loadNeon } from '../neon';
+import { NEON_MODES } from '../neon/modes';
 import { loadWuling, WULING_MODES } from './wuling';
 import { loadWulingFull, WULING_FULL_MODES } from './wulingFull';
 
@@ -102,7 +103,14 @@ export const LEVELS: LevelEntry[] = [
   {
     id: 'hsinchu-2087',
     name: '新竹 2087',
-    description: '六十年後的東門城。下雨的深夜，霓虹倒映在柏油路上，迎曦門還在原地，周圍已經是巨型高樓。目前開放城門前 200 公尺與圓環。',
+    description: '六十年後的整個新竹市與竹北市。下雨的深夜，霓虹倒映在柏油路上：東門城、車站、竹科、高鐵特區、南寮，真實的每條街都能開。',
+    modes: NEON_MODES,
+    load: () => loadTown(NEON),
+  },
+  {
+    id: 'hsinchu-2087-street',
+    name: '新竹 2087：東門街',
+    description: '手工安排的一小段：東門城前 200 公尺與圓環，招牌、行人、空中交通最密的地方。',
     modes: NEON_MODES,
     load: loadNeon,
   },

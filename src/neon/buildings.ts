@@ -17,7 +17,7 @@ interface Style {
   floors: [number, number];
 }
 /** 建築的類型：外牆材料、會用到的立面模組、樓層數 */
-const STYLES: Record<string, Style> = {
+export const STYLES: Record<string, Style> = {
   老公寓: { walls: [[0xb8ab92, 'tile'], [0x9a8a70, 'tile'], [0x8a9490, 'mosaic'], [0xa88878, 'tile']], bays: ['grille', 'cage', 'balcony', 'acwall', 'patchwork'], floors: [4, 6] },
   馬賽克大樓: { walls: [[0x7a8a90, 'mosaic'], [0x9c9a88, 'mosaic'], [0x6a7c78, 'mosaic']], bays: ['cage', 'grille', 'block', 'acwall', 'piping', 'balcony'], floors: [5, 8] },
   清水模: { walls: [[0x7c7e7c, 'concrete'], [0x65696a, 'concrete']], bays: ['ribbon', 'louvre', 'gallery', 'porthole', 'piping'], floors: [5, 9] },
@@ -42,7 +42,7 @@ export function building(k: Kit, lot: Lot, before: string | null, force?: string
   if (lot.w < 5.5 && name === '玻璃辦公') name = '老公寓' === before ? '馬賽克大樓' : '老公寓';
   const style = STYLES[name];
   const [color, layer] = k.pick(style.walls);
-  const accent = NEON[k.pick(district(lot.x))];
+  const accent = NEON[k.pick(lot.hues ?? district(lot.x))];
   const skin: Skin = { color: hex(color, k.range(0.42, 0.72)), layer, accent };
   const { w, depth } = lot;
   const floors = Math.round(k.range(...style.floors)) + (lot.main ? 0 : -1);
@@ -171,7 +171,7 @@ function sideWall(k: Kit, g: Frame, a0: number, a1: number, top: number, skin: S
 }
 
 /** 騎樓：柱子、天花板、店面 */
-function arcade(k: Kit, lot: Lot, skin: Skin): void {
+export function arcade(k: Kit, lot: Lot, skin: Skin): void {
   k.use('騎樓');
   const { w } = lot;
   const f: Frame = lot;
@@ -195,7 +195,7 @@ function arcade(k: Kit, lot: Lot, skin: Skin): void {
   // 店面用自己的亂數：換店不會影響樓上的外觀
   const mine = k.r;
   k.r = rng(lot.seed * 7 + 31);
-  const accent = NEON[k.pick(district(lot.x))];
+  const accent = NEON[k.pick(lot.hues ?? district(lot.x))];
   // 柱子正面與騎樓頂的光線
   for (let i = 0; i <= n; i++) {
     const a = Math.min(w - 0.5, Math.max(0, i * sw - 0.25));

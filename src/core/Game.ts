@@ -14,6 +14,7 @@ import { wheelName } from '../input/WheelSource';
 import { InputManager } from '../input/InputManager';
 import { CityLevel } from '../city/CityLevel';
 import { NeonLevel } from '../neon/NeonLevel';
+import { NeonTown } from '../neon/town/NeonTown';
 import { Level, levelParts, LEVELS, loadLevel, type LevelEntry } from '../levels/Level';
 import type { Place } from '../city/search';
 import { Finder, HOME_RANGE, scout, type Here } from '../nav/Finder';
@@ -414,7 +415,10 @@ export class Game {
       this.timer = cps ? new RouteTimer(entry.id, mode.id, cps, run ?? { from: 0, to: cps.length - 1, free: false }) : null;
       this.restart();
       this.resume();
-      if (this.session!.level instanceof CityLevel) this.session!.level.home!.target = 1;
+      {
+        const home = this.session!.level instanceof CityLevel ? this.session!.level.home : null;
+        if (home) home.target = 1;
+      }
       this.unit.restart();
       this.weather.start();
       this.hud.toast(this.music.pending ? '上次的音樂資料夾需要重新授權，請打開車機（M）' : `${entry.name}　${mode.name}`);
@@ -443,7 +447,7 @@ export class Game {
     this.unload();
     this.governor = this.newGovernor();
     const env = new Environment(this.scene, this.renderer.gl, mode.env, this.quality);
-    const level = def.city ? new CityLevel(def) : def.neon ? new NeonLevel(def) : new Level(def);
+    const level = def.city ? new (def.neon ? NeonTown : CityLevel)(def) : def.neon ? new NeonLevel(def) : new Level(def);
     level.build(this.quality, this.renderer.gl);
     const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
     world.timestep = STEP;
@@ -1515,7 +1519,7 @@ export class Game {
     } else if (this.state === 'title') {
       this.orbit += dt * 0.12;
       this.chase.orbit(this.pos, this.rot, this.orbit);
-      if (level instanceof CityLevel) this.porch(level);
+      if (level instanceof CityLevel && level.home) this.porch(level);
     }
     const cam = this.chase.camera;
     if (this.photo) {
@@ -1891,9 +1895,9 @@ export class Game {
   /** 城市的暫停選單：車庫（停在家裡時）、導航目的地 */
   private cityItems(level: CityLevel): MenuItem[] {
     const car = this.session!.car;
-    const home = level.home!;
+    const home = level.home;
     const items: MenuItem[] = [];
-    if (home.inside(car.position)) {
+    if (home?.inside(car.position)) {
       const shut = home.target === 0;
       items.push({ label: shut ? '打開鐵捲門' : '關上鐵捲門', hint: '約 7 秒', confirm: () => { home.target = shut ? 1 : 0; this.resume(); } });
       if (Math.abs(car.speed) < 1) items.push({ label: '換車', hint: `目前：${carById(this.settings.car).name}`, confirm: () => { this.showGarage(true); this.menu.push(() => garagePage(this.actions)); } });
@@ -2113,9 +2117,9 @@ export class Game {
     else this.roadIndex = START_INDEX;
     this.resetCar(true);
     const level = this.session?.level;
-    if (level instanceof CityLevel) {
-      level.home!.shut();
-      if (this.state !== 'title') level.home!.target = 1;
+    if (level instanceof CityLevel && level.home) {
+      level.home.shut();
+      if (this.state !== 'title') level.home.target = 1;
     }
   }
 
@@ -2307,7 +2311,7 @@ export class Game {
     if (o.home && level instanceof CityLevel) {
       const h = level.world.home;
       await this.solid(level, h, budget);
-      level.home!.target = 1;
+      if (level.home) level.home.target = 1;
       return { x: h.x, y: h.y, z: h.z, yaw: h.yaw, grade: 0, bank: 0, name: level.world.label, heading: headingOf(Math.sin(h.yaw), Math.cos(h.yaw)), oneway: false, distance: 0, room: [2, 2] };
     }
     // 國道主線要玩家指定；目標本身就是國道時已經指定了
