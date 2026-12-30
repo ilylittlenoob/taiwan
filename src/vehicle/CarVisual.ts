@@ -17,6 +17,8 @@ export interface CarLook {
 const WHEELS = ['wheel_FL', 'wheel_FR', 'wheel_RL', 'wheel_RR'];
 const FLAME_TIME = 0.09;
 const corner = new THREE.Vector3();
+const TURN = new THREE.Quaternion();
+const AXIS = new THREE.Vector3(0, 0, 1);
 
 /** 讓任何符合命名規則的車輛模型動起來：車輪、方向盤、頭燈、尾燈、噴火、水珠。 */
 export class CarVisual {
@@ -345,7 +347,10 @@ export class CarVisual {
   private instruments(dt: number, sim: VehicleSim): void {
     const point = (name: string, k: number) => {
       const n = this.nodes.get(name);
-      if (n) n.rotation.z = -THREE.MathUtils.degToRad(lerp(DIAL.start, DIAL.end, clamp(k, 0, 1)));
+      if (!n) return;
+      // 錶面朝後又傾斜：節點本身帶著轉 180° 的角度，只改 rotation.z 會把它蓋掉，指針就差半圈
+      const rest = (n.userData.rest ??= n.quaternion.clone()) as THREE.Quaternion;
+      n.quaternion.copy(rest).multiply(TURN.setFromAxisAngle(AXIS, -THREE.MathUtils.degToRad(lerp(DIAL.start, DIAL.end, clamp(k, 0, 1)))));
     };
     this.needle = damp(this.needle, sim.rpm, 22, dt);
     point('needle_rpm', this.needle / tachoMax(this.car));

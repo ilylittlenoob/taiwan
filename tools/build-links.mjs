@@ -15,7 +15,8 @@ for (const r of ['n1s', 'n3n']) {
   const d = read(`public/levels/highway/${r}.json`);
   out.routes[r] = (d.points.length - 1) * d.step;
 }
-for (const id of Object.keys(read('src/city/cities.json'))) {
+for (const [id, setup] of Object.entries(read('src/city/cities.json'))) {
+  if (setup.future) continue;
   const dir = `public/levels/${id}/`;
   const bin = fs.readFileSync(`${dir}heights.bin`);
   const city = joinRoutes(new City(read(`${dir}city.json`), read(`${dir}roads.json`), new Uint16Array(bin.buffer, bin.byteOffset, bin.length / 2)));

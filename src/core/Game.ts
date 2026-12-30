@@ -56,7 +56,7 @@ import { CarStatus } from '../vehicle/CarStatus';
 import { CarVisual } from '../vehicle/CarVisual';
 import { Smoke } from '../vehicle/Smoke';
 import { carScreens, type CarScreens } from '../ui/headunit/carScreens';
-import { eyePosition, lampPosition } from '../vehicle/buildCar';
+import { eyePosition, hoodPosition, lampPosition } from '../vehicle/buildCar';
 import { carById, diffLabel, DIFF_MODES, groundOf } from '../vehicle/cars';
 import { FreeCamera } from '../vehicle/FreeCamera';
 import { ChaseCamera } from '../vehicle/ChaseCamera';
@@ -731,6 +731,9 @@ export class Game {
     const seen = visual.driver?.driver.eye;
     const eye = seen ? { x: seen.x, y: seen.y + groundOf(spec), z: seen.z } : eyePosition(spec);
     this.chase.eye.set(eye.x, eye.y, eye.z);
+    const hood = hoodPosition(spec);
+    this.chase.hood.front.set(...hood.front);
+    this.chase.hood.back.set(...hood.back);
     const old = this.visual as CarVisual | undefined;
     this.visual = visual;
     this.applyLook();

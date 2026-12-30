@@ -1,8 +1,9 @@
 import CITIES from './cities.json';
 
 /** 各城市的設定（範圍、起點、地區、地標、手動挪開的節點）都在 cities.json，tools/ 的建置程式讀同一份 */
-export type CityId = keyof typeof CITIES;
-export const CITY_IDS = Object.keys(CITIES) as CityId[];
+/** neon 是「新竹 2087」的路網，不是可以導航過去的現代城市 */
+export type CityId = Exclude<keyof typeof CITIES, 'neon'>;
+export const CITY_IDS = Object.keys(CITIES).filter((id) => !citySetup(id).future) as CityId[];
 export const cityTitle = (id: CityId): string => (id === 'hsinchu' ? '新竹：從家裡出發' : isRegion(id) ? '下載的區域' : `${CITIES[id].name}市區`);
 /** 玩家在本機下載的區域（tools/fetch-region.mjs），不在 cities.json 裡 */
 export const isRegion = (id: string): boolean => id.startsWith('region-');
@@ -37,6 +38,8 @@ export interface CitySetup {
   drop?: [number, number][];
   /** 立體交叉被畫成一樣高的地方：[x, z, 抬高幾公尺] */
   lift?: [number, number, number][];
+  /** 「新竹 2087」用的資料：不列入城市、導航與搜尋 */
+  future?: boolean;
   /** 街道的轉折換成圓弧（smooth.ts） */
   smooth?: boolean;
   /** 接上國道的匝道被地圖邊界切斷的地方：終點在 at 的路段，開上去就接到國道 route 的里程 s */
@@ -45,6 +48,8 @@ export interface CitySetup {
   merge?: [number, number, number, number][];
 }
 const PLAIN: CitySetup = { name: '下載的區域', origin: [0, 0], bounds: [0, 0, 0, 0], places: [], landmarks: [], drives: [], shift: [] };
-export const citySetup = (id: string): CitySetup => (CITIES[id as CityId] as unknown as CitySetup | undefined) ?? PLAIN;
+export function citySetup(id: string): CitySetup {
+  return (CITIES[id as CityId] as unknown as CitySetup | undefined) ?? PLAIN;
+}
 
 export const replaced = (id: string, x: number, z: number): boolean => citySetup(id).landmarks.some((l) => Math.hypot(x - l.at[0], z - l.at[1]) < l.skip);

@@ -58,7 +58,8 @@ export function glowLit(mat: THREE.MeshStandardMaterial, u: CabinGlow, share = 1
             vec3 dir = l / sqrt(d2);
             sum += (0.25 + 0.75 * max(dot(n, dir), 0.0)) * smoothstep(-0.1, 0.5, dir.z) * 0.05 / d2;
           }
-          reflectedLight.directDiffuse += uDash * ${share.toFixed(2)} * (sum + 0.035) * room * (diffuseColor.rgb + 0.012);
+          sum /= sqrt(1.0 + sum * sum * 16.0); // 離光源很近的零件（排檔頭）不會過曝
+          reflectedLight.directDiffuse += uDash * ${share.toFixed(2)} * (sum + 0.035) * room * (diffuseColor.rgb * (1.0 - 0.65 * metalnessFactor) + 0.012);
         }`,
       );
   };

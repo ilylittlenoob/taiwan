@@ -66,6 +66,14 @@ export function eyePosition(car: CarSpec): { x: number; y: number; z: number } {
   return { x: 0.36, y: groundOf(car) + Math.min(belt + 0.24, roof - 0.13), z: s.cowl - 0.76 };
 }
 
+/** 引擎蓋視角的鏡頭：擋風玻璃底部前面、引擎蓋上方；看後方時在車頂後緣上方。車室高的車（玄武）也不會跑進車廂 */
+export function hoodPosition(car: CarSpec): { front: [number, number, number]; back: [number, number, number] } {
+  const s = car.shape;
+  const ground = groundOf(car);
+  const roof = Math.max(...s.roof.map((p) => p[1]));
+  return { front: [0, ground + profile(s.belt, s.smooth)(s.cowl) + 0.24, s.cowl + 0.05], back: [0, ground + roof + 0.14, s.roofRear] };
+}
+
 /** 轉速表的最大刻度：紅線之後約 1000 轉 */
 export const tachoMax = (car: CarSpec) => Math.ceil((car.engine.redline + 900) / 1000) * 1000;
 /** 時速表的最大刻度 */

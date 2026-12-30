@@ -51,7 +51,7 @@ name = lambda r: ((r.get('names') or {}).get('primary')) or ''
 def srtm(lat, lon):
     n = f'N{lat}E{lon}'
     return np.frombuffer(gzip.open(f'{ROOT}/data/srtm/{n}.hgt.gz').read(), '>i2').reshape(3601, 3601).astype(np.float32)
-dem = np.concatenate([srtm(24, 120)[:, :-1], srtm(24, 121)], axis=1) if CITY == 'hsinchu' else None
+dem = np.concatenate([srtm(24, 120)[:, :-1], srtm(24, 121)], axis=1) if CITY in ('hsinchu', 'neon') else None
 inv = Transformer.from_crs(tm2.target_crs, 'EPSG:4326', always_xy=True)
 def sample_dem(x, z):
     if dem is None: return np.zeros(np.shape(x))   # DTM 涵蓋全島，缺的只有海面
@@ -561,7 +561,7 @@ for area, c, g in sorted(polys, key=lambda p: -p[0]):
 for r in rows('water'):
     g = geom(r)
     if g.geom_type in ('Polygon', 'MultiPolygon'):
-        if r['class'] == 'ocean' and CITY == 'hsinchu': continue
+        if r['class'] == 'ocean' and CITY in ('hsinchu', 'neon'): continue
         # 頭前溪、鳳山溪平時水面只佔河床一部分，其餘是礫石灘
         if r['class'] == 'river' and g.area > 2e4 and CFG.get('gravel'): fill(g, GRAVEL); fill(g.buffer(-28), WATER)
         else: fill(g, WATER)
@@ -595,7 +595,7 @@ class_at = lambda x, z: int(cls[min(NZ - 1, max(0, int((z - Z0) / CLS))), min(NX
 # ── 建築 ──
 def region(x, z):
     """依地區推估樓層用"""
-    if CITY != 'hsinchu': return ''
+    if CITY not in ('hsinchu', 'neon'): return ''
     d = lambda lat, lon: math.hypot(x - (tm2.transform(lon, lat)[0] - ORIGIN[0]), z - (ORIGIN[1] - tm2.transform(lon, lat)[1]))
     if d(24.8080, 121.0400) < 1500: return 'hsr'
     if d(24.8270, 121.0130) < 1800: return 'zhubei'
@@ -746,7 +746,7 @@ for g, c, kind, levels, known, m in found:
     ring = np.asarray(shapely.geometry.polygon.orient(g).exterior.coords)[:-1]
     if len(ring) < 3: continue
     ox, oz = X0 + i * TILE, Z0 + j * TILE
-    if levels * FLOOR[kind] >= (16 if CITY == 'hsinchu' else 23) and kind != TEMPLE and not lost(c.x, c.y):
+    if levels * FLOOR[kind] >= (16 if CITY in ('hsinchu', 'neon') else 23) and kind != TEMPLE and not lost(c.x, c.y):
         mr = np.asarray(g.minimum_rotated_rectangle.exterior.coords)
         a, b = mr[1] - mr[0], mr[2] - mr[1]
         k = math.sqrt(g.area / max(1, np.hypot(*a) * np.hypot(*b)))   # L 形的樓：方塊縮成相同面積

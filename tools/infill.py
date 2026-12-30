@@ -100,7 +100,7 @@ for g, kind, levels in made:
     i, j = int((c.x - X0) // TILE), int((c.y - Z0) // TILE)
     ring = shapely.get_coordinates(shapely.geometry.polygon.orient(g))[:-1]
     tiles[i, j]['b'].append([kind, levels, *np.round((ring - [X0 + i * TILE, Z0 + j * TILE]) * 10).astype(int).ravel().tolist()])
-    if levels * FLOOR[kind] >= (16 if CITY == 'hsinchu' else 23):
+    if levels * FLOOR[kind] >= (16 if CITY in ('hsinchu', 'neon') else 23):
         a, b = ring[1] - ring[0], ring[2] - ring[1]
         more.append([c.x * 2, c.y * 2, np.hypot(*a) * 10, np.hypot(*b) * 10, math.atan2(a[1], a[0]) * 1e4, levels, kind, i * 64 + j])
     # 房子四周原本當成草地的，是街區

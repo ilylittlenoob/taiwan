@@ -37,6 +37,8 @@ export class ChaseCamera {
   readonly camera = new PerspectiveCamera(58, 1, 0.12, 16000);
   /** 駕駛的眼睛位置（車身座標） */
   readonly eye = new Vector3(0.36, 0.5, 0);
+  /** 引擎蓋視角的鏡頭位置（車身座標）：前方與看後方，依每台車的外型（buildCar.ts 的 hoodPosition） */
+  readonly hood = { front: new Vector3(0, 0.72, 0.3), back: new Vector3(0, 0.84, -1.3) };
   private view = 0;
   private readonly sway = new Vector3();
   private yaw = 0;
@@ -167,7 +169,7 @@ export class ChaseCamera {
       const apex = this.back ? 0 : this.look * (1 - smoothstep(0.05, 0.5, Math.hypot(headX, headY)));
       cam.lookAt(gaze(headX + apex, headY, 0.075).multiplyScalar(10).add(head).applyQuaternion(rot).add(pos));
     } else if (v.attached) {
-      const eye = this.back ? new Vector3(0, v.height + 0.12, -1.3) : new Vector3(0, v.height, 0.3);
+      const eye = this.back ? this.hood.back : this.hood.front;
       cam.position.copy(eye).applyQuaternion(rot).add(pos);
       cam.up.set(0, 1, 0).applyQuaternion(rot);
       cam.up.y += 1; // 只帶一半側傾，避免暈眩
