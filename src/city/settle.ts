@@ -271,6 +271,12 @@ function solve(city: City, rounds: number, banked: boolean, log: (s: string) => 
       const flat = (e === o && !e.bridge && Math.abs(mid) < 4) || (e.cls === 0 && o.cls === 0 && Math.abs(mid) < 4.6 && run.every((q) => Math.abs(q.dot) > 0.9));
       let sign = 0;
       if (!ends && !flat && (Math.abs(mid) > 1.6 || low(e) !== low(o))) sign = low(e) ? -1 : low(o) ? 1 : Math.sign(mid);
+      // 很短的匝道和它接上的那條路：高度各自漸變到會合，硬分成上下層會在匯入處留下台階
+      if (sign && e.length < 60 && e !== o && [e.a, e.b].some((k) => k === o.a || k === o.b)) return;
+      // 夾在主線中間或旁邊、由同樣的高度往下（往上）分開的匝道：一直並排，不是誰在誰上面。
+      // 硬分開的話主線會被抬高、匝道會被壓低，匯入處留下台階；重疊的寬度由 widths 收窄
+      const beside = Math.min(Math.abs(dy[0]), Math.abs(dy[dy.length - 1])) < 1.6 && run.every((q) => Math.abs(q.dot) > 0.95 && q.side * run[0].side > 0 && Math.abs(q.side) > 3.6);
+      if (sign && beside && !low(e) && !low(o) && e !== o) return;
       // 路口本身的坡面由 joinCrossings 處理，這裡只管並行的岔路
       for (const q of run) {
         if (ends && Math.abs(q.dot) < 0.35) continue;
@@ -412,9 +418,10 @@ function solve(city: City, rounds: number, banked: boolean, log: (s: string) => 
 /**
  * 各等級常見的「開很快」（km/h）與豎曲線的曲率上限：這個車速下，路面往下彎的加速度不超過 0.35 g，
  * 再快 1.6 倍輪胎才會離地。
+ * 快速道路依 220 設計，開到 250 也貼著路面；匝道太密、抬不平的城市用 cities.json 的 `expressway` 調低。
  */
-const FAST = [130, 120, 100, 90, 75, 55, 40, 80];
-const CURVE = FAST.map((v) => (0.35 * 9.81) / (v / 3.6) ** 2);
+const FAST = [130, 220, 100, 90, 75, 55, 40, 80];
+const curves = (city: City) => FAST.map((v, i) => (0.35 * 9.81) / (((i === 1 && citySetup(city.info.id).expressway) || v) / 3.6) ** 2);
 
 /** 節點上直直接下去的路段：主要的一對，十字路口再加上橫街的那一對 */
 export function straights(city: City, node: number): [Edge, Edge][] {
@@ -471,6 +478,7 @@ function lines(city: City): { e: Edge; forward: boolean }[][] {
 
 /** 坡度轉折太急的地方，前後約 60 m 的路段每 6 m 補一點，才有圓弧可以做 */
 function soften(city: City): void {
+  const CURVE = curves(city);
   const dense = new Set<Edge>();
   for (const line of lines(city)) {
     const pts: { e: Edge; s: number; y: number }[] = [];
@@ -512,6 +520,7 @@ interface Chain {
 }
 
 function chains(city: City, id: (e: Edge, i: number) => number): Chain[] {
+  const CURVE = curves(city);
   const mains = city.links.map((l, n) => (l.length > 1 ? through(city, n) : null));
   return lines(city).flatMap((line) => {
     const k: number[] = [];

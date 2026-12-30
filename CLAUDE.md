@@ -37,6 +37,7 @@
 - `npm run scan -- --level taipei --no-drive --spots 'x,z;x,z'`：城市只掃這些位置所在的格子（約半分鐘），修路網時快速確認；定案前仍要整座掃
 - 開發用車輛檢視：`/debug/cars.html?view=front|rear|side|top|nose|tail|inside|cabin|wheel&car=id,id`；`&traffic=1` 看 AI 車款（`&double=1` 兩面都畫，破圖因此消失就是面方向反了；`&lit=1` 亮燈）
 
+- `npm run scan -- --level hsinchu --bridges [--part k/n] [--spots 'x,z']`：每座橋、高架、匝道靠兩側各用 70 km/h 開一次，快速道路用 250 km/h 開到底；卡住、四輪離地是紅色。改了 `settle.ts`、`tile.ts` 或城市的橋之後要跑（分四份約 3 分鐘）
 - `npm run scan -- --level <id|all|highway-n1s|highway-n1s-3> [--no-drive] [--fix]`：關卡品質掃描（`all` 只掃國道第一段；`highway-<路線>` 掃全部分段）（Node，不用瀏覽器）。第一層每 1 m 九個橫向點做靜態檢查，第二層用真正的車輛物理以 40、80 km/h 自動駕駛。報告在 `reports/scan-<關卡>-<日期>.html` 與 `.json`，會和上一次（`-latest.json`）比較新增與修好；新竹（`--level hsinchu`）沿著每條街檢查，再自動駕駛六條路線；`--part k/n` 只跑其中一份（可平行），`--drive-only` 只跑自動駕駛。`--fix` 把地形穿出與浮空、埋入的設施寫進 `public/levels/<id>/fixes.json` 再重掃。遊戲裡按 F4 跑同一份靜態檢查並在畫面上標出；報告的「在遊戲中開啟」連到 `/?level=<id>&at=<公尺>&scan=1`
 
 改動 `vehicle/` 或 `levels/` 的數值後一定要跑 `npm test`。
@@ -189,7 +190,8 @@ tests/
 - **新增或修改車輛（玩家的車與 AI 車）之後，必須執行 npm run scan-cars，紅色必須為 0。**
 - **隱私**：家的住址與座標只能放在 `config/home.local.json`（已在 .gitignore），不可提交，也不可出現在畫面、存檔、報告、測試或註解；畫面只顯示「家」。
 - **城市路網**：不要手改 `roads.json`；高低不對就改 `settle.ts` 再重跑 `bake-city.mjs`（六個城市都要重跑、重掃），只有一處解不開就加進 `cities.json` 的 `shift`、`drop`、`lift`、`merge`。改 `tile.ts` 後六個城市都要重掃。
-- **城市的坡度**：`settle.ts` 的 `CURVE` 依各等級常見車速限制路面往下彎的曲率（0.35 g），開快車才不會起飛；磨圓後高架疊得近的地方可能差幾十公分，用 `cities.json` 的 `lift` 逐點調。
+- **城市的坡度**：`settle.ts` 的 `FAST`、`curves` 依各等級常見車速限制路面往下彎的曲率（0.35 g），開快車才不會起飛。快速道路依 220 km/h 設計，台68 開 250 也貼著路面（`tests/bridges.test.ts`）；匝道太密的臺北用 `cities.json` 的 `expressway` 降到 150。磨圓後高架疊得近的地方可能差幾十公分，用 `cities.json` 的 `lift` 逐點調。
+- **並排的高低路面**：由同高處分出去、一直並排的匝道不是上下層（`solve` 的 `beside`），當成上下層的話主線會被抬高幾公尺，匯入處留下台階，車子會卡住。剩下 5～90 公分的落差由 `tile.ts` 的 `step` 補緩坡（有護欄的地方不補），不可留直的台階。
 - **城市的路寬**：`build-city.py` 的 `HALF` 是各等級下限、`WIDE` 是上限，依兩旁房子的距離決定（同一條街一致），房子跟著新的路寬切；改這兩個表要從 `build-city.py` 重跑。`settle.ts` 先用較窄的 `LEAN`、`squeeze` 解高低關係（用寬的路解會多出幾十處錯層），定案後 `widths` 才放寬到不碰高度不同的別條路為止，沿線漸變（`Edge.w` 各頂點半寬，`half` 是最寬處）。量「離路邊多遠」一律用當地的寬度：`city.at().half`、`city.nearest().half`，不要用 `edge.half`。
 - **城市的護欄**：`tile.ts` 的 `railRuns` 決定哪些里程有護欄。橋與引道、同一條路的前後段用 `through(city, node)` 配對，兩段在節點的寬度與邊緣方向（`offsets`）相同，護欄才接得起來；過了橋頭沿引道延伸，斷開的一端逐漸降低。鐵路的高度在 `rails.ts`（從橋下穿過或抬到橋上）。
 - **補上的房子**（`tools/infill.py`）：每格 `t/*.json` 的 `n` 是來源輪廓的棟數，之後的都是補的，可以重跑。離路面至少 1 m（橋 3 m），用整理後的路寬，所以要在 `bake-city.mjs` 之後；路寬改大後要重跑。

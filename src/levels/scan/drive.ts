@@ -20,6 +20,8 @@ export interface DriveRun {
   /** 最高車速（km/h） */
   top: number;
   resets: number;
+  /** 四輪同時離地最久幾秒 */
+  air?: number;
 }
 
 /**

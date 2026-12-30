@@ -1,7 +1,7 @@
 import { replaced } from './landmarks';
 import { ShapeUtils, Vector2 } from 'three';
 import { clamp, noise2, rng, smoothstep } from '../core/math';
-import { classes, REACH, through, type City, type CityTileData, type Edge, type Pad } from './CityData';
+import { classes, REACH, through, type City, type CityTileData, type Edge, type Near, type Pad } from './CityData';
 
 /**
  * 把 500 m 一格的城市資料變成頂點陣列（純計算，在 cityWorker 執行）。
@@ -317,7 +317,8 @@ function streets(city: City, edges: Edge[], road: MeshBuilder, marks: MeshBuilde
       return y - low > 0.45 ? -Math.min(9, y - low + 0.8) : -0.5;
     };
     /** 側面每 4 m 一節，下緣跟著地面 */
-    const side = (a: number[], b: number[], k: number) => {
+    const fence = new Map([1, -1].map((k) => [k, e.tunnel ? [] : railRuns(city, e, k, off)]));
+    const side = (a: number[], b: number[], k: number, i: number) => {
       const l = Math.hypot(b[0] - a[0], b[2] - a[2]);
       if (l < 0.01) return;
       const [ox, oz] = [(-(b[2] - a[2]) / l) * k, ((b[0] - a[0]) / l) * k];
@@ -338,11 +339,24 @@ function streets(city: City, edges: Edge[], road: MeshBuilder, marks: MeshBuilde
         const low = city.nearest(x, z, null, 12, (o) => o !== e && !o.bridge && !o.tunnel);
         return !low || low.distance > low.half + 0.5;
       }) ? GUTTER : 0);
+      /** 旁邊並排著低一點的車道（剛分開的匝道、側車道）：低多少；沒有是 0 */
+      const step = (t: number) => {
+        const s = e.s[i] + (e.s[i + 1] - e.s[i]) * t;
+        // 有護欄的地方過不去，不用補
+        if (fence.get(k)!.some(([u, v]) => s > u - 1 && s < v + 1)) return 0;
+        const q = p(t, 0);
+        const beside = city.nearest(q[0] + ox * 0.5, q[2] + oz * 0.5, q[1], 12, (o) => o !== e, 1.5);
+        if (!beside || beside.distance > beside.half + 0.4) return 0;
+        const drop = q[1] - surface(city, beside, q[0] + ox * 0.5, q[2] + oz * 0.5);
+        return drop > 0.05 && drop < 0.9 ? drop : 0;
+      };
+      let low0 = step(0);
       let d0 = deep(0);
       let near = width(0, d0);
       for (let q = 0; q < m; q++) {
         const [t0, t1] = [q / m, (q + 1) / m];
         const d1 = deep(t1);
+        const low1 = step(t1);
         // 兩端只要有一端懸在別條路上，整節都不往下蓋
         const [u, v] = d0 === -0.6 || d1 === -0.6 ? [-0.6, -0.6] : [d0, d1];
         const out = (t: number, d: number, o = 1.1) => {
@@ -350,6 +364,13 @@ function streets(city: City, edges: Edge[], road: MeshBuilder, marks: MeshBuilde
           return [a[0] + ox * o, a[1], a[2] + oz * o];
         };
         const face = (a: number[], b: number[], c: number[], d: number[], col: readonly [number, number, number]) => (k > 0 ? road.quad(b, a, d, c, col) : road.quad(a, b, c, d, col));
+        // 兩片路面之間補一段緩坡：不補的話是一道直的台階，車輪滑出去就回不來，車底會卡在邊緣
+        // 頭尾漸變到零，斜坡才不會突然冒出來擋在車道上。底下照常有路緣側面
+        if (low0 || low1) {
+          const foot = (t: number, low: number) => (low ? out(t, -low - 0.05, 0.3 + low * 2.4) : out(t, 0, 0.01));
+          face(p(t0, 0), p(t1, 0), foot(t1, low1), foot(t0, low0), col);
+        }
+        low0 = low1;
         // 平的水溝蓋加斜坡：地面是 5 m 一格，只有斜坡的話露出來的寬度忽大忽小，路邊像鋸齒
         const far = width(t1, d1);
         const [w0, w1] = u === -0.6 ? [0, 0] : [near, far];
@@ -376,8 +397,8 @@ function streets(city: City, edges: Edge[], road: MeshBuilder, marks: MeshBuilde
     const to = (i: number, d: number, y: number) => (sharp[i + 1] ? square(i + 1, i, d, y) : at(i + 1, d, y));
     for (let i = 0; i < n - 1; i++) {
       road.quad(from(i, e.half, 0), to(i, e.half, 0), to(i, -e.half, 0), from(i, -e.half, 0), col);
-      side(from(i, e.half, 0), to(i, e.half, 0), 1);
-      side(from(i, -e.half, 0), to(i, -e.half, 0), -1);
+      side(from(i, e.half, 0), to(i, e.half, 0), 1, i);
+      side(from(i, -e.half, 0), to(i, -e.half, 0), -1, i);
       if (e.bridge) {
         road.quad(from(i, -e.half, -1.1), to(i, -e.half, -1.1), to(i, e.half, -1.1), from(i, e.half, -1.1), CONCRETE);
       }
@@ -460,6 +481,12 @@ function tunnel(city: City, e: Edge, road: MeshBuilder, m: MeshBuilder, glow: Me
     if (into > 0) apron.reverse();
     road.quad(apron[0], apron[1], apron[2], apron[3], [128, 127, 123]);
   }
+}
+
+/** 另一條路在 (x, z) 的路面高度（含橫坡，超出路緣時取路緣） */
+function surface(city: City, q: Near, x: number, z: number): number {
+  const p = city.at(q.edge, q.s);
+  return p.y + p.bank * clamp((x - p.x) * -p.dz + (z - p.z) * p.dx, -p.half, p.half);
 }
 
 /** 路邊的落差（地下道的深溝、高擋土牆）：外側 0.8 與 2.2 m 處比路面低多少 */

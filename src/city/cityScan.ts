@@ -110,7 +110,10 @@ export async function scanCity(world: Pick<CityWorld, 'city' | 'build'>, load: T
             // 斜坡、橫坡與相鄰車道的高低差：0.35 m 內視為路面
             if (!ys.some((h) => Math.abs(h) < slack)) add('collision', 'red', e, s, at, ys.length ? Math.min(...ys.map(Math.abs)) : 9, 'm', '沒有路面');
             const bump = Math.max(0, ...ys.filter((h) => h < 3));
-            if (bump > slack) add('terrain', Math.abs(k) < 0.8 ? 'red' : 'yellow', e, s, at, bump, 'm', `${found.find((h) => h.y === bump)!.tag}高出路面 ${bump.toFixed(2)} m`);
+            // 並排車道之間的緩坡（tile.ts 的 step）只佔路面最外側
+            const tag = found.find((h) => h.y === bump)?.tag;
+            if (Math.abs(k) > 0.8 && tag === '其他車道' && bump < 0.95) continue;
+            if (bump > slack) add('terrain', Math.abs(k) < 0.8 ? 'red' : 'yellow', e, s, at, bump, 'm', `${tag}高出路面 ${bump.toFixed(2)} m`);
           }
         }
         for (let s = 0; s + 20 <= e.length; s += 10) {
@@ -156,19 +159,35 @@ export function allTiles(city: City): { i: number; j: number }[] {
   return out;
 }
 
+export interface DriveHow {
+  /** 不找路線，直接沿這條線開 */
+  path?: [number, number, number][];
+  /** 開在路面的哪裡：-1 左緣、0 中央、1 右緣；不填就走平常的車道 */
+  side?: number;
+  car?: string;
+  /** 離地超過幾秒算飛起來 */
+  air?: number;
+  /** 每一步都會呼叫（找原因用） */
+  trace?: (car: VehicleSim, t: number) => void;
+  /** 連續開很多條時共用已經建好的街道 */
+  cache?: Map<string, Chunk[]>;
+  /** 彎道容許的橫向加速度 */
+  grip?: number;
+}
+
 /** 用真正的車輛物理沿導航路線開：from、to 是地點座標；from 為 null 從車庫出發，to 為 null 開到國道 */
-export async function driveCity(w: CityWorld, load: TileLoader, from: [number, number] | null, to: [number, number] | null, speedKmh: number, name: string): Promise<{ run: DriveRun; issues: Issue[]; gate: boolean }> {
+export async function driveCity(w: CityWorld, load: TileLoader, from: [number, number] | null, to: [number, number] | null, speedKmh: number, name: string, how: DriveHow = {}): Promise<{ run: DriveRun; issues: Issue[]; gate: boolean }> {
   await RAPIER.init();
   const { city, home } = w;
-  const start = from && city.nearest(from[0], from[1], null, 600, (e) => e.cls >= 2 && !e.bridge && !e.tunnel);
-  const plan = planRoute(city, home, start || null, to);
-  const road = new RoadPath(plan.points, false);
+  const start = !how.path && from && city.nearest(from[0], from[1], null, 600, (e) => e.cls >= 2 && !e.bridge && !e.tunnel);
+  const road = new RoadPath(how.path ?? planRoute(city, home, start || null, to).points, false);
   const starts = networkStarts(city);
   const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
   world.timestep = 1 / 120;
   const walls = new Set<number>();
   const bodies = new Map<string, RAPIER.Collider[]>();
-  const tiles = new Map<string, Chunk[]>();
+  const tiles = how.cache ?? new Map<string, Chunk[]>();
+  while (tiles.size > 90) tiles.delete(tiles.keys().next().value!);
   const { bounds: b, tile: T } = city.info;
   const pad = home.pad;
   const [hx, hz] = [(pad.x0 + pad.x1) / 2, (pad.z0 + pad.z1) / 2];
@@ -205,7 +224,7 @@ export async function driveCity(w: CityWorld, load: TileLoader, from: [number, n
       bodies.set(k, made);
     }
   };
-  const car = new VehicleSim(world, carById(DEFAULT_CAR));
+  const car = new VehicleSim(world, carById(how.car ?? DEFAULT_CAR));
   const events = new RAPIER.EventQueue(true);
   const issues: Issue[] = [];
   const add = (type: Issue['type'], value: number, unit: Issue['unit'], detail: string) => {
@@ -214,11 +233,29 @@ export async function driveCity(w: CityWorld, load: TileLoader, from: [number, n
     const q = city.nearest(p.x, p.z, null, 100);
     issues.push({ type, severity: 'red', s: q ? starts[city.edges.indexOf(q.edge)] + q.s : 0, length: 0, x: p.x, y: p.y, z: p.z, value, unit, detail: `${name} ${speedKmh} km/h（${p.x.toFixed(0)}, ${p.z.toFixed(0)}）${detail}` });
   };
+  // 開在固定的橫向位置：岔路口最近的路會突然換一條，前後 24 m 取平均才不會猛打方向盤
+  const drift = new Float32Array(road.samples.length);
+  if (how.side !== undefined) {
+    const raw = Float32Array.from(road.samples, (_, i) => {
+      const p = road.at(i);
+      const q = city.nearest(p.x, p.z, p.y, 6);
+      return q ? how.side! * Math.max(0, q.half - 1.5) - ((p.x - q.x) * -p.fz + (p.z - q.z) * p.fx) : 0;
+    });
+    const w = Math.round(24 / (road.length / road.segments));
+    raw.forEach((_, i) => {
+      const part = raw.subarray(Math.max(0, i - w), i + w + 1);
+      drift[i] = part.reduce((a, v) => a + v, 0) / part.length;
+    });
+  }
   /** 路線上的行車位置：雙向道靠右，單行道走中央；車庫裡走正中 */
   const lane = (i: number): [number, number, number] => {
     const p = road.at(i);
     const q = city.nearest(p.x, p.z, p.y, 6);
-    const garage = from === null && p.s < 14;
+    if (how.side !== undefined) {
+      const d = drift[i];
+      return [p.x - p.fz * d, p.y, p.z + p.fx * d];
+    }
+    const garage = !how.path && from === null && p.s < 14;
     const d = garage || !q || q.edge.oneway ? 0 : q.half < 3.4 ? q.half * 0.35 : Math.min(q.half / 2, (q.half - 0.4) / lanesOf(q.edge) / 2 + (lanesOf(q.edge) > 1 ? 0 : 0.1));
     return [p.x - p.fz * d, p.y, p.z + p.fx * d];
   };
@@ -241,7 +278,7 @@ export async function driveCity(w: CityWorld, load: TileLoader, from: [number, n
   };
   await place(hint);
   const n = road.samples.length;
-  let [t, travelled, slow, top, resets, lastVy, hit, step] = [0, 0, 0, 0, 0, 0, 0, 0];
+  let [t, travelled, slow, top, resets, lastVy, hit, step, air, flying] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
   const limit = (road.length / (speedKmh / 3.6)) * 6 + 90;
   while (hint < n - 8 && t < limit) {
     if (step++ % 30 === 0) {
@@ -266,7 +303,7 @@ export async function driveCity(w: CityWorld, load: TileLoader, from: [number, n
     // 巷弄照速限 30 km/h 開
     if (step % 12 === 0) alley = [0, 6, 12, 18].some((k) => (city.nearest(road.at(Math.min(n - 1, hint + k)).x, road.at(Math.min(n - 1, hint + k)).z, road.at(Math.min(n - 1, hint + k)).y, 6)?.edge.cls ?? 0) === 6);
     let want = (alley ? Math.min(30, speedKmh) : speedKmh) / 3.6;
-    for (let k = 0; k < 40 && hint + k < n; k++) want = Math.min(want, Math.sqrt(3.2 / Math.max(Math.abs(road.at(hint + k).k), 1e-4) + 5 * Math.max(0, k * (road.length / road.segments) - 5)));
+    for (let k = 0; k < 40 && hint + k < n; k++) want = Math.min(want, Math.sqrt((how.grip ?? 3.2) / Math.max(Math.abs(road.at(hint + k).k), 1e-4) + 5 * Math.max(0, k * (road.length / road.segments) - 5)));
     want = Math.max(want, 2.4);
     const e = want - car.speed;
     const input: Partial<DriveInput> = { steer: clamp(err * 3, -1, 1), throttle: clamp(e * 0.4, 0, 1), brake: clamp(-e * 0.3, 0, 1) };
@@ -274,6 +311,7 @@ export async function driveCity(w: CityWorld, load: TileLoader, from: [number, n
     world.step(events);
     car.sync();
     t += 1 / 120;
+    how.trace?.(car, t);
     top = Math.max(top, car.speed * 3.6);
     events.drainContactForceEvents((ev) => {
       if (walls.has(ev.collider1()) || walls.has(ev.collider2())) hit = Math.max(hit, ev.totalForceMagnitude());
@@ -289,8 +327,11 @@ export async function driveCity(w: CityWorld, load: TileLoader, from: [number, n
       lastVy = 0;
       continue;
     }
-    if (vy > 4 || (vy - lastVy) * 120 > 90) add('bounce', vy, 'm/s', `垂直速度 ${vy.toFixed(1)} m/s`);
+    if (vy > Math.max(4, car.speed * 0.09) || (vy - lastVy) * 120 > 90) add('bounce', vy, 'm/s', `垂直速度 ${vy.toFixed(1)} m/s`);
     lastVy = vy;
+    air = car.wheels.some((w) => w.grounded) ? 0 : air + 1 / 120;
+    if (how.air && air > how.air) add('bounce', air, 's', `四輪離地（${(car.speed * 3.6).toFixed(0)} km/h）`);
+    flying = Math.max(flying, air);
     slow = car.speed < 0.6 ? slow + 1 / 120 : 0;
     if (slow > 4) {
       add('stuck', 4, 's', '卡住超過 4 秒');
@@ -301,5 +342,5 @@ export async function driveCity(w: CityWorld, load: TileLoader, from: [number, n
   }
   if (!gate && hint < n - 8) add('stuck', t, 's', `時間到了還沒開到終點（${(road.at(hint).s / 1000).toFixed(2)}／${(road.length / 1000).toFixed(2)} km）`);
   world.free();
-  return { run: { speed: speedKmh, distance: travelled, time: t, top, resets }, issues, gate };
+  return { run: { speed: speedKmh, distance: travelled, time: t, top, resets, air: flying }, issues, gate };
 }

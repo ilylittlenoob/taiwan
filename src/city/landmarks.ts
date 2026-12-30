@@ -41,6 +41,8 @@ export interface CitySetup {
   drop?: [number, number][];
   /** 立體交叉被畫成一樣高的地方：[x, z, 抬高幾公尺] */
   lift?: [number, number, number][];
+  /** 快速道路依多快的車速磨圓坡度（km/h，預設 220，見 settle.ts 的 FAST） */
+  expressway?: number;
   /** 「新竹 2087」用的資料：不列入城市、導航與搜尋 */
   future?: boolean;
   /** 街道的轉折換成圓弧（smooth.ts） */
