@@ -49,6 +49,10 @@ export class Kit {
     readonly detail: number,
     /** 最近掛出去的招牌（全區共用一份） */
     private readonly recent: number[] = [],
+    /** 全息投影（全區共用一份網格） */
+    readonly holo: Mesh | null = null,
+    /** 最近開的店：同一種不會連著出現 */
+    readonly shops: string[] = [],
   ) {}
   r: () => number = Math.random;
 
@@ -76,7 +80,7 @@ export class Kit {
     this.glow.box(f, a0, a1, y0, y1, d0, d1, 'flrtu');
   }
 
-  /** 窗戶或店面的玻璃：後面的房間由 shader 算。kind：0 住家、1 商店、2 辦公室、3 拉上窗簾、4 高樓整面窗格 */
+  /** 窗戶或店面的玻璃：後面的房間由 shader 算。kind：0 住家、1 商店、2 辦公室、3 拉上窗簾、4 高樓整面窗格、5 伺服器、6 蜂巢格、7 液體槽、8 資料流 */
   pane(f: Frame, a0: number, a1: number, y0: number, y1: number, d: number, kind: number, tint: RGB): void {
     const g = this.glass;
     const [w, h] = [a1 - a0, y1 - y0];
@@ -155,7 +159,14 @@ export class Kit {
     this.wall.paint(hex(0x15171b), 'smooth');
     this.wall.slab(f, a0, a1, y0, y1, 0, d, 0.03);
     this.face([at(f, m - sw / 2, y0 + 0.06, d + 0.012), at(f, m + sw / 2, y0 + 0.06, d + 0.012), at(f, m + sw / 2, y1 - 0.06, d + 0.012), at(f, m - sw / 2, y1 - 0.06, d + 0.012)], s, false, 1, 0, this.r() < 0.06 ? this.r() * 50 + 1 : 0);
-    if (this.detail) this.strip(f, a0, a1, y0 - 0.03, y0, d - 0.05, d, s.glow, 1.6);
+    if (this.detail) {
+      this.strip(f, a0, a1, y0 - 0.03, y0, d - 0.05, d, s.glow, 1.6);
+      // 兩側的燈條與斜出去的角：招牌像裝甲板
+      for (const [e, o] of [[a0, -1], [a1, 1]] as const) {
+        this.neon([at(f, e - o * 0.35, y1 + 0.07, d), at(f, e, y1 + 0.07, d), at(f, e, y0 + (y1 - y0) * 0.45, d + 0.02)], s.glow, 2.2, 0.018);
+        if (w - sw > 0.7) for (let i = 0; i < 3; i++) this.strip(f, e - o * (0.12 + i * 0.1) - 0.02, e - o * (0.12 + i * 0.1) + 0.02, y0 + 0.2, y1 - 0.2 - i * 0.12, d, d + 0.012, s.glow, 1.3 - i * 0.3);
+      }
+    }
     this.lamp(at(f, a0 + 0.3, (y0 + y1) / 2, d + 0.1), at(f, a1 - 0.3, (y0 + y1) / 2, d + 0.1), [f.wx, -0.25, f.wz], s.glow, w * h * 3.2, 11);
   }
 

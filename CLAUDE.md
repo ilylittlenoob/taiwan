@@ -151,7 +151,7 @@ src/
     kit.ts landmarks.ts LandmarkModels.ts  共用材質與模型、地標
     boxes.ts           方塊建築（國道兩旁共用）、新竹天際線 Skyline
   neon/                「新竹 2087」（獨立地圖，和 city/ 的新竹互不影響，只共用路網與車流的程式）
-    layout.ts plan.ts    路網、基地、整區的配置（純計算，`planNeon(精細度)`）；buildings.ts modules.ts structures.ts 建築、立面模組、城門與高架
+    layout.ts plan.ts    路網、基地、整區的配置（純計算，`planNeon(精細度)`）；buildings.ts modules.ts structures.ts 建築、立面模組、城門與高架；shops.ts 一樓的未來風店面（門面形狀、室內零件、立體投影 `ghost`）；megatower.ts 大條道路旁的超高大樓（基地在 `layout.ts` 的 `landmarks` 先留）
     mesh.ts kit.ts       網格產生器；招牌、燈管等零件，擺零件的同時登記光源與碰撞體
     lights.ts materials.ts  光源的分區貼圖、烘焙的平均亮度；全部 shader（牆面紋路、窗內房間、招牌、濕路面倒影）
     art.ts signs.ts      招牌、廣告的貼圖；虛構店名；life.ts 行人、雨傘、飛行車、蒸氣、水花

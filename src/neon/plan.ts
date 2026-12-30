@@ -4,6 +4,7 @@ import { building, GROUND, wires } from './buildings';
 import { Kit, NEON, type Box, type Lamp } from './kit';
 import { corner, CURB, EAST_END, GATE, inside, junction, MOAT, neonCity, planBarriers, planLots, RING, RoadField, SETBACK, type Barrier, type Lot } from './layout';
 import { at, hex, LAYER, Mesh, shift, WORLD, type Frame, type V3 } from './mesh';
+import { megatower } from './megatower';
 import { lanterns } from './modules';
 import { gate, hologram, holoFrame, skybridge, tower, viaduct } from './structures';
 
@@ -55,16 +56,18 @@ export function planNeon(detail: number): NeonPlan {
   const used = new Map<string, number>();
   const chunks = new Map<string, Kit>();
   const recent: number[] = [];
+  const holo = new Mesh();
+  const shops: string[] = [];
   const kitAt = (x: number, z: number, detailed = detail): Kit => {
     const key = `${Math.floor(x / CHUNK)},${Math.floor(z / CHUNK)}`;
     let k = chunks.get(key);
     if (!k) {
-      chunks.set(key, (k = new Kit(lamps, solids, steam, used, detailed, recent)));
+      chunks.set(key, (k = new Kit(lamps, solids, steam, used, detailed, recent, holo, shops)));
       k.r = rng(chunks.size * 131 + 7);
     }
     return k;
   };
-  const plan: NeonPlan = { city, field, lots, chunks, ground: new Mesh(), holo: new Mesh(), lamps, solids, steam, barriers: planBarriers(city), scooters: [], walks: [], signals: [], flights: [], used, tops: new Map() };
+  const plan: NeonPlan = { city, field, lots, chunks, ground: new Mesh(), holo, lamps, solids, steam, barriers: planBarriers(city), scooters: [], walks: [], signals: [], flights: [], used, tops: new Map() };
 
   const last = new Map<string, string>();
   for (const lot of lots) {
@@ -72,7 +75,10 @@ export function planNeon(detail: number): NeonPlan {
     const side = `${lot.street}${Math.round(Math.atan2(lot.wx, lot.wz))}`;
     const k = kitAt(x, z);
     const from = solids.length;
-    last.set(side, building(k, lot, last.get(side) ?? null));
+    if (lot.mega) {
+      k.r = rng(lot.seed);
+      megatower(k, lot);
+    } else last.set(side, building(k, lot, last.get(side) ?? null));
     plan.tops.set(lot.id, Math.max(...solids.slice(from).map((s) => s.y + s.hy)));
   }
   wires(kitAt(0, -13), lots);
@@ -211,9 +217,9 @@ function street(plan: NeonPlan, kitAt: (x: number, z: number) => Kit): void {
   }
   viaduct(kitAt, path, j, plan.holo);
   plan.flights.push(path.map(([x, , z]) => [x, 14.1, z]));
-  // 空中交通：街道上空與圓環
-  plan.flights.push([[330, 46, -20], [120, 44, -16], [-20, 48, -30], [-160, 52, -60], [-330, 50, -70]]);
-  plan.flights.push([[-330, 62, -4], [-120, 58, 0], [60, 56, -2], [330, 60, 6]]);
+  // 空中交通：沿著街道的中心線，從兩排超高大樓中間穿過
+  plan.flights.push([[330, 46, -7], [120, 46, -11.5], [-20, 48, -14.7], [-110, 54, -20], [-330, 56, -30]]);
+  plan.flights.push([[-330, 66, 10], [-110, 64, -12], [-20, 62, -14.7], [120, 60, -11.5], [330, 60, -7]]);
   plan.flights.push([[-60, 72, 330], [-80, 70, 60], [-40, 74, -90], [40, 78, -330]]);
 }
 
@@ -275,34 +281,34 @@ function cabinet(k: Kit, f: Frame): void {
   k.solid(f, -0.5, 0.5, 0, 1.15, -0.25, 0.25);
 }
 
-/** 路邊攤：棚子、燈泡、鍋子冒著蒸氣 */
+/** 懸浮餐車：底盤浮在光上，頂棚的邊緣是燈條，鍋子冒著蒸氣 */
 function stall(k: Kit, f: Frame, r: () => number): void {
-  k.use('路邊攤');
-  k.wall.paint(hex(0xb0b6ba, 0.6), 'smooth');
-  k.wall.slab(f, 0, 2.2, 0.35, 0.95, -0.4, 0.4, 0.02);
-  k.wall.box(f, 0, 2.2, 0.35, 0.95, -0.42, -0.4, 'b');
-  k.fine.paint(hex(0x101112), 'smooth');
-  for (const a of [0.35, 1.85]) for (const d of [-0.36, 0.3]) k.fine.box(f, a, a + 0.06, 0, 0.36, d, d + 0.3, 'flrb');
-  k.wall.paint(hex(0x707478), 'smooth');
-  for (const a of [0.02, 2.13]) for (const d of [-0.38, 0.33]) k.wall.box(f, a, a + 0.05, 0.9, 2.35, d, d + 0.05, 'flrb');
-  const c = k.pick([0xb02a1e, 0x1e4a8a, 0x2a7a4a, 0xc0a02a]);
-  k.wall.paint(hex(c, 0.7), 'cloth', 1, 0.03);
-  const roof = (y: number): [V3, V3, V3, V3] => [at(f, -0.25, y - 0.1, 0.75), at(f, 2.45, y - 0.1, 0.75), at(f, 2.45, y + 0.25, -0.6), at(f, -0.25, y + 0.25, -0.6)];
-  const p = roof(2.4);
-  k.wall.quad(p);
-  k.wall.quad([p[3], p[2], p[1], p[0]].map(([x, y, z]) => [x, y - 0.015, z]) as [V3, V3, V3, V3]);
+  k.use('懸浮餐車');
+  const hue = k.pick([NEON.amber, NEON.magenta, NEON.cyan, NEON.green]);
+  k.wall.paint(hex(k.pick([0x30363e, 0x4a2620, 0x1e3440]), 0.9), 'smooth');
+  k.wall.slab(f, 0, 2.2, 0.34, 0.98, -0.4, 0.4, 0.09);
+  k.wall.box(f, 0.02, 2.18, 0.36, 0.95, -0.42, -0.4, 'b');
+  // 底盤的光
+  k.strip(f, 0.12, 2.08, 0.29, 0.33, -0.34, 0.34, hue, 1.8);
+  k.lamp(at(f, 0.4, 0.2, 0), at(f, 1.8, 0.2, 0), [0, 0, 0], hue, 4, 4);
+  // 兩支往前彎的支架與切角的頂棚
+  k.wall.paint(hex(0x8a929a, 0.7), 'smooth');
+  for (const a of [0.12, 2.08]) k.wall.tube([at(f, a, 0.9, -0.34), at(f, a, 1.7, -0.36), at(f, a, 2.3, -0.2), at(f, a, 2.42, 0.1)], 0.035, 6);
+  k.wall.paint(hex(0x20252d), 'smooth');
+  k.wall.slab(f, -0.2, 2.4, 2.4, 2.52, -0.5, 0.75, 0.04);
+  k.neon([at(f, -0.2, 2.4, -0.45), at(f, -0.2, 2.4, 0.76), at(f, 2.4, 2.4, 0.76), at(f, 2.4, 2.4, -0.45)], hue, 2.4, 0.022);
+  k.strip(f, 0.2, 2.0, 2.37, 2.4, 0.05, 0.15, 0xffd8a0, 2.6);
   const s = k.sign4('food');
-  k.face([at(f, -0.2, 0.42, 0.412), at(f, 2.4, 0.42, 0.412), at(f, 2.4, 0.92, 0.412), at(f, -0.2, 0.92, 0.412)], s, false, 0.8);
+  k.face([at(f, 0.08, 0.44, 0.412), at(f, 2.12, 0.44, 0.412), at(f, 2.12, 0.9, 0.412), at(f, 0.08, 0.9, 0.412)], s, false, 0.8);
   for (const a of [0.55, 1.4]) {
     k.fine.paint(hex(0x9aa0a4, 0.7), 'smooth');
-    k.fine.lathe(shift(f, 0, 0.95, 0), a, 0, [[0.22, 0], [0.25, 0.28]], 12, false);
+    k.fine.lathe(shift(f, 0, 0.98, 0), a, 0, [[0.2, 0], [0.25, 0.1], [0.24, 0.26]], 14, false);
+    k.neon(Array.from({ length: 15 }, (_, i) => at(f, a + Math.cos((i / 14) * 6.2832) * 0.23, 1.0, Math.sin((i / 14) * 6.2832) * 0.23)), NEON.amber, 2.2, 0.012);
     k.steam.push(at(f, a, 1.25, 0));
   }
-  for (const a of [0.4, 1.1, 1.8]) {
-    k.glow.paint(hex(0xffc070, 5), 'smooth', 1, 0.03);
-    k.glow.lathe(shift(f, 0, 2.02, 0), a, 0.2, [[0.01, 0], [0.055, 0.05], [0.04, 0.12]], 8);
-  }
-  if (r() < 0.5) lanterns(k, shift(f, -0.2, 2.35, 0.72), 2.6, 0.6);
+  // 浮在檯面上的菜單
+  hologram(k.holo!, [at(f, 1.72, 1.35, 0.3), at(f, 2.3, 1.35, 0.3), at(f, 2.3, 2.15, 0.3), at(f, 1.72, 2.15, 0.3)], hue, 0.9, 13, 0.72);
+  if (r() < 0.4) lanterns(k, shift(f, -0.2, 2.35, 0.72), 2.6, 0.6);
   k.lamp(at(f, 0.4, 2, 0.2), at(f, 1.8, 2, 0.2), [0, 0, 0], NEON.warm, 13, 8);
   k.solid(f, 0, 2.2, 0, 2.3, -0.4, 0.4);
 }
@@ -490,7 +496,7 @@ function towers(plan: NeonPlan, kitAt: (x: number, z: number) => Kit): void {
     })))) continue;
     done.push({ x, z, w });
     const away = Math.hypot(x - 30, z + 14);
-    const h = 38 + r() ** 1.7 * 150 + (away > 200 ? 30 : 0);
+    const h = 38 + r() ** 1.7 * 190 + (away > 200 ? 30 : 0);
     const k = kitAt(x, z);
     k.r = rng(n * 77 + 5);
     tower(k, { ...WORLD, x, z, ...facing(x, z) }, w, w * (0.7 + r() * 0.3), h, plan.holo, Math.hypot(x - GATE.x, z - GATE.z) < 115);

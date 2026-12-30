@@ -1,4 +1,5 @@
-import { BAYS, lanterns, ROOFS, SHOPFRONT, type Bay, type Skin } from './modules';
+import { BAYS, lanterns, ROOFS, type Bay, type Skin } from './modules';
+import { clutter, emblem, SHOPFRONT } from './shops';
 import { Kit, NEON, type Hue } from './kit';
 import { CURB, type Lot } from './layout';
 import { at, hex, shift, turn, type Frame, type Layer, type V3 } from './mesh';
@@ -8,7 +9,7 @@ import { rng } from '../core/math';
 export const GROUND = 4.3;
 const FLOOR = 3.35;
 /** 騎樓深度 */
-const ARCADE = 3.1;
+export const ARCADE = 3.1;
 
 interface Style {
   walls: [number, Layer][];
@@ -191,40 +192,44 @@ function arcade(k: Kit, lot: Lot, skin: Skin): void {
     k.hull.box(f, a, a + 0.5, 0, GROUND, -0.5, 0, 'flrb');
     k.solid(f, a, a + 0.5, 0, GROUND, -0.5, 0);
   }
+  // 店面用自己的亂數：換店不會影響樓上的外觀
+  const mine = k.r;
+  k.r = rng(lot.seed * 7 + 31);
+  const accent = NEON[k.pick(district(lot.x))];
+  // 柱子正面與騎樓頂的光線
+  for (let i = 0; i <= n; i++) {
+    const a = Math.min(w - 0.5, Math.max(0, i * sw - 0.25));
+    k.strip(f, a + 0.235, a + 0.265, 0.7, GROUND - 0.9, 0, 0.012, accent, 1.2);
+  }
+  if (k.detail) k.strip(f, 0.1, w - 0.1, GROUND - 0.36, GROUND - 0.335, -0.5, -0.46, accent, 1.6);
   const kinds = Object.entries(SHOPFRONT);
   for (let i = 0; i < n; i++) {
-    const open = lot.main ? k.r() < 0.84 : k.r() < 0.45;
-    const [kind, shop] = open ? k.pick(kinds.slice(1)) : kinds[0];
+    const open = lot.main ? k.r() < 0.96 : k.r() < 0.55;
+    // 附近開過的店種先跳過
+    const fresh = kinds.slice(1).filter(([name]) => !k.shops.includes(name));
+    const [kind, shop] = open ? k.pick(fresh) : kinds[0];
+    if (open) k.shops.push(kind);
+    if (k.shops.length > 9) k.shops.shift();
     k.use(kind);
     const q = shift(g, i * sw, 0, 0);
     const h = GROUND - 0.35;
     const { hue, power } = shop.build(k, q, sw, h);
-    const sign = k.sign4(k.pick(shop.trades));
+    const trade = k.pick(shop.trades);
+    const sign = k.sign4(trade);
     // 店裡的光從門口灑到騎樓和路面
     if (power > 4) {
       k.lamp(at(q, sw * 0.2, h - 1.1, 0.35), at(q, sw * 0.8, h - 1.1, 0.35), [f.wx, -0.35, f.wz], hue, power * 1.2, 12);
       k.fascia(shift(f, i * sw, 0, 0), 0.08, sw - 0.08, GROUND - 0.72, GROUND + 0.42, sign, 0.24);
+      if (lot.main && k.r() < 0.5) emblem(k, shift(f, i * sw, 0, 0), k.r() < 0.5 ? 0.75 : sw - 0.75, GROUND + 0.6, 0.75, trade, hue);
     } else if (k.r() < 0.4) k.fascia(shift(f, i * sw, 0, 0), 0.5, sw - 0.5, GROUND - 0.6, GROUND + 0.1, sign, 0.12);
-    // 騎樓的日光燈
-    k.strip(f, i * sw + sw * 0.3, i * sw + sw * 0.7, GROUND - 0.41, GROUND - 0.36, -1.7, -1.6, k.r() < 0.5 ? 0xfff0d8 : 0xd8ecff, 2.2);
-    if (k.detail && open && k.r() < 0.35) lanterns(k, shift(f, i * sw, GROUND - 0.75, -0.3), sw, 0.95);
-    if (k.detail > 1 && k.r() < 0.5) clutter(k, shift(f, i * sw, 0, 0), sw);
+    // 騎樓頂的燈：斜的兩道
+    for (const e of [0.3, 0.55]) k.strip(f, i * sw + sw * e, i * sw + sw * (e + 0.16), GROUND - 0.4, GROUND - 0.36, -1.75, -1.68, 0xd8ecff, 1.6);
+    // 門檻的光
+    k.strip(q, sw * 0.18, sw * 0.82, 0.004, 0.012, 0.16, 0.2, hue, 1.6);
+    if (k.detail && open && k.r() < 0.16) lanterns(k, shift(f, i * sw, GROUND - 0.75, -0.3), sw, 0.95);
+    if (k.detail > 1 && k.r() < 0.55) clutter(k, shift(f, i * sw, 0, 0), sw, -ARCADE + 0.35);
   }
-}
-
-/** 騎樓柱邊的雜物：紙箱、瓦斯桶、垃圾桶、立牌 */
-function clutter(k: Kit, f: Frame, w: number): void {
-  k.use('騎樓雜物');
-  const a = k.range(0.7, Math.max(0.8, w - 1.4));
-  if (k.r() < 0.5) {
-    for (let i = 0; i < 3; i++) {
-      k.fine.paint(hex(k.pick([0x9a7448, 0x8a6840, 0x2a5a9a, 0xb04028]), 0.6), 'smooth');
-      k.fine.box(f, a + (i % 2) * 0.05, a + 0.5, i * 0.34, i * 0.34 + 0.32, -ARCADE + 0.4, -ARCADE + 0.8, 'flrt');
-    }
-  } else {
-    k.fine.paint(hex(0x8a9094, 0.7), 'smooth');
-    for (const x of [0, 0.42]) k.fine.lathe(f, a + x, -ARCADE + 0.5, [[0.16, 0], [0.18, 0.08], [0.18, 0.75], [0.08, 0.92], [0.06, 1.02]], 10);
-  }
+  k.r = mine;
 }
 
 /** 招牌、管線、外掛 */
@@ -284,4 +289,4 @@ export function wires(k: Kit, lots: Lot[]): void {
     k.cable(a, b, 0.25, 3, 0.014);
   }
 }
-export { ARCADE, CURB };
+export { CURB };

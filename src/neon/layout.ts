@@ -129,6 +129,8 @@ export interface Lot extends Frame {
   /** 轉角：左右兩側牆露出來 */
   bare: [boolean, boolean];
   seed: number;
+  /** 大馬路旁的超高大樓 */
+  mega?: { height: number; kind: string };
 }
 
 /** 沿街切出一塊一塊的基地：不壓到路面、不互相重疊 */
@@ -159,6 +161,7 @@ export function planLots(city: City, field: RoadField): Lot[] {
     if (hub(a)) both(e, 0, 78, false);
     else if (hub(b)) both(e, e.length - 78, e.length, false);
   }
+  landmarks(city, field, lots, runs);
   for (const run of runs) {
     let s = run.from;
     while (s < run.to - 3) {
@@ -187,12 +190,34 @@ export function planLots(city: City, field: RoadField): Lot[] {
   return lots;
 }
 
-function place(city: City, run: { edge: Edge; side: 1 | -1 }, s: number, w: number, depth: number): Omit<Lot, 'id' | 'street' | 'main' | 'bare' | 'seed'> | null {
+const TOWERS = ['螺旋塔', '水晶塔', '骨架塔', '雙子塔', '月門塔'];
+/** 先在大條的路旁留出超高大樓的基地：每隔一段一座，兩側錯開，相鄰的造型不同 */
+function landmarks(city: City, field: RoadField, lots: Lot[], runs: { edge: Edge; side: 1 | -1; from: number; to: number; main: boolean }[]): void {
+  const r = rng(420);
+  const wide = runs.filter((q) => q.edge.half >= 5.4);
+  for (const run of wide) {
+    let s = run.from + 6 + (run.side > 0 ? 0 : 24);
+    while (s < run.to - 18) {
+      const w = 21 + r() * 7;
+      const lot = [22, 19, 17].map((depth) => place(city, run, s, w, depth, run.edge.name === RING ? 2.2 : 0.5)).find((l) => l && fits(l, field, lots));
+      // 兩座之間留一段原本的街屋，天空才看得到
+      if (lot && !lots.some((o) => Math.hypot(o.x - lot.x, o.z - lot.z) < 46)) {
+        const n = lots.length;
+        const near = lots.filter((o) => Math.hypot(o.x - lot.x, o.z - lot.z) < 130).map((o) => o.mega!.kind);
+        const kinds = TOWERS.filter((k) => !near.includes(k));
+        lots.push({ ...lot, id: n, street: run.edge.name, main: run.main, bare: [false, false], seed: Math.floor(r() * 1e6), mega: { height: Math.round(210 + r() ** 1.3 * 230), kind: kinds.length ? kinds[Math.floor(r() * kinds.length)] : TOWERS[n % TOWERS.length] } });
+        s += w + 42;
+      } else s += 3;
+    }
+  }
+}
+
+function place(city: City, run: { edge: Edge; side: 1 | -1 }, s: number, w: number, depth: number, back = 0): Omit<Lot, 'id' | 'street' | 'main' | 'bare' | 'seed'> | null {
   const { edge, side } = run;
   if (s + w > edge.length + 2) return null;
   const point = (q: number) => {
     const p = city.at(edge, clamp(q, 0, edge.length));
-    const d = (edge.half + SETBACK) * side;
+    const d = (edge.half + SETBACK + back) * side;
     return [p.x - p.dz * d, p.z + p.dx * d];
   };
   let [a, b] = [point(s), point(s + w)];

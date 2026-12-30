@@ -197,6 +197,14 @@ export class Mesh {
     }
   }
 
+  /** 從第 from 個頂點起繞著 (x, z) 的直軸轉：把離軸的距離記在 uv，由投影的 shader 轉動 */
+  spin(from: number, x: number, z: number): void {
+    for (let i = from; i < this.vertices; i++) {
+      this.uvs.data[i * 2] = this.pos.data[i * 3] - x;
+      this.uvs.data[i * 2 + 1] = this.pos.data[i * 3 + 2] - z;
+    }
+  }
+
   /** 直立的旋轉體：profile 是由下往上的 [半徑, 高度] */
   lathe(f: Frame, a: number, d: number, profile: [number, number][], seg = 12, cap = true, from = 0, sweep = Math.PI * 2): void {
     const start = this.vertices;

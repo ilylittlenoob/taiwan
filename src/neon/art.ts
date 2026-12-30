@@ -50,6 +50,48 @@ function ground(g: CanvasRenderingContext2D, s: Sign, w: number, h: number): voi
     g.lineWidth = 12;
     g.strokeRect(0, 0, w, h);
   }
+  if (s.look === 'holo') {
+    // 深色面板：底紋是電路與六角格，四角切掉，兩道光框
+    const wide = w > h;
+    const fade = g.createLinearGradient(0, 0, wide ? w : 0, wide ? 0 : h);
+    fade.addColorStop(0, `color-mix(in srgb, ${s.ink} 34%, ${s.bg})`);
+    fade.addColorStop(0.5, s.bg);
+    fade.addColorStop(1, `color-mix(in srgb, ${s.ink} 22%, ${s.bg})`);
+    g.fillStyle = fade;
+    g.fillRect(0, 0, w, h);
+    const r = rng(s.id * 91 + (wide ? 3 : 8));
+    g.strokeStyle = g.fillStyle = s.ink;
+    g.globalAlpha = 0.16;
+    g.lineWidth = 2;
+    for (let i = 0; i < 16; i++) {
+      const [x, y, q] = [r() * w, r() * h, 14 + r() * 26];
+      g.beginPath();
+      for (let k = 0; k < 6; k++) g.lineTo(x + Math.cos(k * 1.0472) * q, y + Math.sin(k * 1.0472) * q);
+      g.closePath();
+      r() < 0.3 ? g.fill() : g.stroke();
+    }
+    g.globalAlpha = 0.1;
+    for (let y = 0; y < h; y += 6) g.fillRect(0, y, w, 2);
+    g.globalAlpha = 1;
+    const cut = (m: number, c: number) => {
+      g.beginPath();
+      g.moveTo(m + c, m);
+      g.lineTo(w - m, m);
+      g.lineTo(w - m, h - m - c);
+      g.lineTo(w - m - c, h - m);
+      g.lineTo(m, h - m);
+      g.lineTo(m, m + c);
+      g.closePath();
+    };
+    g.lineWidth = 6;
+    cut(12, 34);
+    g.stroke();
+    // 角落的粗標記與條碼
+    g.fillRect(w - 78, 12, 66, 12);
+    g.fillRect(12, h - 24, 66, 12);
+    if (wide) for (let x = w - 120, i = 0; i < 12; i++, x += 7) g.fillRect(x, h - 52, 2 + Math.floor(r() * 4), 26);
+    return;
+  }
   if (s.look === 'tube') {
     g.strokeStyle = s.ink;
     g.lineWidth = 5;
@@ -63,7 +105,7 @@ function text(g: CanvasRenderingContext2D, s: Sign, t: string, x: number, y: num
   g.font = `900 ${size}px ${FONT}`;
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  if (s.look === 'tube') {
+  if (s.look === 'tube' || s.look === 'holo') {
     g.lineJoin = 'round';
     g.lineWidth = size * 0.085;
     g.strokeStyle = s.ink;

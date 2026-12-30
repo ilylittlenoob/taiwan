@@ -129,6 +129,17 @@ const SWAY = /* glsl */ `
     transformed.y -= extra.y * gust * gust * 0.12 * uAtmo[2].w;
   }`;
 
+/** 立體的投影繞著直軸慢慢轉、上下浮動：uv 是離軸的距離 */
+const SPIN = /* glsl */ `
+  if (extra.z > 11.5 && extra.z < 12.5) {
+    float g = uAtmo[0].w * 0.55 + extra.x;
+    vec2 cs = vec2(cos(g), sin(g));
+    mat2 turn = mat2(cs.x, cs.y, -cs.y, cs.x);
+    transformed.xz += turn * uv - uv;
+    transformed.y += 0.035 * sin(uAtmo[0].w * 1.3 + extra.x);
+    vWN = normalize(vec3(turn * vWN.xz, vWN.y).xzy);
+  }`;
+
 /** 外牆：依 extra.x 的材料畫紋路，全部由公式算，近看不糊、遠看不閃 */
 const SURFACE = /* glsl */ `
 {
@@ -233,6 +244,65 @@ const INTERIOR = /* glsl */ `
     float far = smoothstep(0.5, 1.6, px);
     glow = mix(hue * on * w * (0.35 + 0.65 * atmoHash(id + 9.0)) * (0.6 + 0.4 * g.y), hue * 0.16 * (0.5 + floorOn), far) * lit * 0.75;
     diffuseColor.rgb = mix(vec3(0.02, 0.024, 0.03), vec3(0.05, 0.055, 0.06), (1.0 - w) * (1.0 - far));
+  } else if (kind == 5) {
+    // 伺服器：一層層的機箱，指示燈各閃各的
+    float t = uAtmo[0].w;
+    vec2 u = vec2(vS.x / 0.055, vS.y / 0.13);
+    vec2 id = floor(u), g = fract(u);
+    float seen = 1.0 - smoothstep(0.012, 0.04, px);
+    float gap = step(0.12, g.y);
+    float r = atmoHash(id + seed);
+    float blink = step(0.35, atmoHash(vec2(floor(t * (1.0 + 5.0 * r) + r * 9.0), r * 91.0)));
+    float led = step(0.52, r) * step(0.3, g.x) * step(g.x, 0.75) * step(0.42, g.y) * step(g.y, 0.68) * blink;
+    float bar = step(0.8, atmoHash(vec2(id.y, seed + 3.0))) * smoothstep(0.2, 0.0, abs(g.y - 0.55)) * step(vS.x / size.x, 0.25 + 0.7 * atmoHash(vec2(id.y, floor(t * 0.8))));
+    vec3 hue = mix(lamp, mix(vec3(1.0, 0.45, 0.1), vec3(1.0, 0.15, 0.4), step(0.93, r)), step(0.86, r));
+    glow = mix(lamp * 0.2, lamp * 0.035 * gap + hue * led * 1.6 + lamp * bar * 0.7, seen);
+    diffuseColor.rgb = vec3(0.02, 0.023, 0.028) * (0.5 + 0.5 * gap);
+  } else if (kind == 6) {
+    // 蜂巢格：每一格亮度不同，慢慢呼吸
+    float t = uAtmo[0].w;
+    vec2 p = vS / 0.34;
+    const vec2 s = vec2(1.0, 1.7320508);
+    vec2 a = mod(p, s) - s * 0.5, b = mod(p + s * 0.5, s) - s * 0.5;
+    vec2 g = dot(a, a) < dot(b, b) ? a : b;
+    vec2 id = floor((p - g) * 2.0 + 0.5);
+    float edge = 0.5 - max(abs(g.x), dot(abs(g), vec2(0.5, 0.8660254)));
+    float w = px / 0.34;
+    float r = atmoHash(id + seed);
+    float cell = smoothstep(0.045, 0.06 + w, edge);
+    float pulse = 0.55 + 0.45 * sin(t * (0.5 + r) + r * 40.0);
+    float on = 0.05 + step(0.55, r) * (0.25 + 0.75 * pulse) * (0.45 + 1.3 * edge);
+    float rim = smoothstep(0.07 + w, 0.055, edge) * smoothstep(0.03 - w, 0.045, edge);
+    glow = mix(lamp * 0.3, lamp * (cell * on + rim * 0.5), 1.0 - smoothstep(0.3, 0.8, w));
+    diffuseColor.rgb = vec3(0.015);
+  } else if (kind == 7) {
+    // 液體槽：底下最亮，氣泡往上冒，邊緣有玻璃的亮線
+    float t = uAtmo[0].w;
+    float up = clamp(vS.y / size.y, 0.0, 1.0);
+    float face = abs(dot(v, n));
+    vec2 u = vec2(vS.x / 0.075, vS.y / 0.22 - t * 0.6);
+    u.y += atmoHash(vec2(floor(u.x), seed)) * 7.0;
+    vec2 id = floor(u);
+    vec2 g = (fract(u) - 0.5 - vec2(0.25, 0.3) * (vec2(atmoHash(id), atmoHash(id + 3.0)) - 0.5)) * vec2(0.075, 0.22);
+    float r = 0.008 + 0.018 * atmoHash(id + 7.0);
+    float bubble = smoothstep(r + px, r - px * 0.5, length(g)) * step(0.45, atmoHash(id + seed)) * (1.0 - smoothstep(0.02, 0.06, px));
+    float swirl = 0.7 + 0.3 * sin(vS.y * 9.0 + sin(vS.x * 6.0 + t * 0.5) * 1.6 - t * 0.7);
+    glow = lamp * ((1.15 - 0.75 * up) * swirl * (0.35 + 0.65 * face) + bubble * 0.9 + 0.8 * pow(1.0 - face, 4.0));
+    diffuseColor.rgb = vec3(0.02);
+  } else if (kind == 8) {
+    // 資料流：一欄欄的符號往下掉
+    float t = uAtmo[0].w;
+    float col = floor(vS.x / 0.09);
+    float speed = 0.5 + 1.6 * atmoHash(vec2(col, seed));
+    float y = vS.y / 0.11;
+    float head = fract(atmoHash(vec2(col, seed + 2.0)) - t * speed * 0.12 - y * 0.045);
+    vec2 g = vec2(fract(vS.x / 0.09), fract(y));
+    vec2 dot5 = floor(g * vec2(4.0, 5.0));
+    float glyph = step(0.5, atmoHash(dot5 + vec2(col * 7.0, floor(y) * 13.0 + floor(t * 2.0 * speed)) + seed)) * step(dot5.x, 2.5) * step(dot5.y, 3.5);
+    float seen = 1.0 - smoothstep(0.012, 0.04, px);
+    float trail = pow(1.0 - head, 5.0);
+    glow = lamp * (mix(0.4, glyph, seen) * trail * 1.5 + 0.05);
+    diffuseColor.rgb = vec3(0.012);
   } else {
     float depth = kind == 1 ? 4.2 : kind == 2 ? 5.0 : 3.2;
     vec3 p = vec3(vS, 0.0);
@@ -340,6 +410,27 @@ const HOLO = /* glsl */ `
     float tick = step(0.86, fract(a * 4.0)) * step(vS.y, 0.45) + step(0.9, fract(a)) * step(vS.y, 0.8);
     float rim = smoothstep(0.05, 0.0, abs(vS.y - 0.04)) + smoothstep(0.05, 0.0, abs(vS.y - 0.96));
     c = vec3(tick * 1.2 + rim * 1.6 + step(0.5, atmoHash(floor(vec2(a * 8.0, vS.y * 5.0)))) * step(0.55, vS.y) * step(vS.y, 0.85) * 0.5);
+  } else if (mode == 12) {
+    // 立體的投影：輪廓亮、中間透，加上細的水平掃描線
+    float face = abs(dot(normalize(vWN), normalize(cameraPosition - vWPos)));
+    float fine = 1.0 - smoothstep(0.2, 0.7, fwidth(vWPos.y) * 34.0);
+    float line = mix(0.6, step(0.45, fract(vWPos.y * 34.0 - t * 0.6)), fine);
+    c = vec3((0.1 + 0.95 * pow(1.0 - face, 1.8)) * (0.45 + 0.75 * line));
+  } else if (mode == 13) {
+    // 介面：外框、標題列、會動的長條與波形、一行行的字
+    vec2 q = vS, px = fwidth(vS) + 1e-4;
+    vec2 e = min(q, 1.0 - q) * vec2(vE.w, 1.0);
+    float frame = smoothstep(0.022, 0.012, min(e.x, e.y)) * step(0.72, max(abs(q.x - 0.5), abs(q.y - 0.5)) * 2.0 * step(0.5, max(step(0.7, abs(q.x - 0.5) * 2.0), 0.0)) + 0.4);
+    float bars = 0.0;
+    if (q.y < 0.46 && q.x > 0.08 && q.x < 0.92) {
+      float i = floor(q.x * 16.0);
+      float tall = 0.08 + 0.32 * atmoHash(vec2(i, floor(t * 1.5 + atmoHash(vec2(i, vE.x))) + vE.x));
+      bars = step(0.25, fract(q.x * 16.0)) * step(q.y, tall) * step(0.07, q.y) * 0.8;
+    }
+    float wave = q.y > 0.46 && q.y < 0.66 ? smoothstep(0.012 + px.y, 0.0, abs(q.y - 0.56 - 0.06 * sin(q.x * 26.0 - t * 3.0) * sin(q.x * 7.0 + vE.x))) : 0.0;
+    vec2 g = vec2(q.x * 22.0, (q.y - 0.68) * 26.0);
+    float words = q.y > 0.69 && q.y < 0.93 && q.x > 0.08 && q.x < 0.1 + 0.8 * atmoHash(vec2(floor(g.y), vE.x)) ? step(0.3, fract(g.y)) * step(0.22, atmoHash(floor(g) + vE.x)) * 0.75 : 0.0;
+    c = vec3(0.07 + frame + bars + wave * 1.4 + words);
   } else {
     // 柵欄：斜紋往兩側流動
     float s = fract((vS.x * vE.w * 2.0 + vS.y * 1.4) * 0.55 - t * 0.25);
@@ -550,10 +641,10 @@ export class NeonMaterials {
       const { roughness, metalness = 0, ...rest } = o;
       return q.cheapMaterials ? new THREE.MeshLambertMaterial(rest) : new THREE.MeshStandardMaterial({ roughness, metalness, ...rest });
     };
-    const vertex = (s: Shader) => {
+    const vertex = (s: Shader, move = SWAY) => {
       s.vertexShader = s.vertexShader
         .replace('#include <common>', `#include <common>\nattribute vec4 extra;\n${VARYINGS}`)
-        .replace('#include <begin_vertex>', `#include <begin_vertex>\nvE = extra;\nvS = uv;\nvWN = normalize(mat3(modelMatrix) * normal);\n${SWAY}`);
+        .replace('#include <begin_vertex>', `#include <begin_vertex>\nvE = extra;\nvS = uv;\nvWN = normalize(mat3(modelMatrix) * normal);\n${move}`);
     };
 
     this.wall = inject(weathered(Lit({ vertexColors: true, roughness: 0.8 }), 'object'), 'neon-wall', (s) => {
@@ -571,15 +662,16 @@ export class NeonMaterials {
           }`);
     });
     this.glass = inject(weathered(Lit({ vertexColors: true, roughness: 0.07, metalness: 0 }), 'object'), 'neon-glass', (s) => {
-      vertex(s);
+      // 玻璃的 extra.y 是房間的種類，不是擺動幅度
+      vertex(s, '');
       s.fragmentShader = s.fragmentShader
         .replace('#include <common>', `#include <common>\n${VARYINGS}\nvec3 glow;`)
         .replace('#include <color_fragment>', `#include <color_fragment>\n${INTERIOR}`)
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += glow;');
     });
-    const flat = (mat: THREE.Material, key: string, code: string, extra: Record<string, THREE.IUniform> = {}) =>
+    const flat = (mat: THREE.Material, key: string, code: string, extra: Record<string, THREE.IUniform> = {}, move = SWAY) =>
       inject(mat, key, (s) => {
-        vertex(s);
+        vertex(s, move);
         Object.assign(s.uniforms, extra, U);
         s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWPos;').replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
         s.fragmentShader = s.fragmentShader
@@ -588,7 +680,7 @@ export class NeonMaterials {
       });
     this.sign = flat(new THREE.MeshBasicMaterial({ vertexColors: true }), 'neon-sign', SIGN, { uSigns: { value: signs }, uAds: { value: ads }, uWords: { value: words } });
     this.glow = flat(new THREE.MeshBasicMaterial({ vertexColors: true }), 'neon-glow', '');
-    this.holo = flat(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, fog: false, ...ADD }), 'neon-holo', HOLO, { uAds: { value: ads }, uWords: { value: words } });
+    this.holo = flat(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, fog: false, ...ADD }), 'neon-holo', HOLO, { uAds: { value: ads }, uWords: { value: words } }, SPIN);
 
     const planar = q.neonMirror;
     this.ground = inject(weathered(Lit({ vertexColors: true, roughness: 0.92 }), 'paint'), `neon-ground${planar ? 1 : 0}`, (s) => {

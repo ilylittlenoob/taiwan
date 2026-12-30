@@ -5,6 +5,7 @@ import { bakeLights, GRID } from '../src/neon/lights';
 import { planNeon } from '../src/neon/plan';
 import { scanNeon } from '../src/neon/scan';
 import { loadNeon, NEON_MODES } from '../src/neon';
+import { SHOPFRONT } from '../src/neon/shops';
 import { SHOPS } from '../src/neon/signs';
 
 const plans = [0, 1, 2].map((d) => planNeon(d));
@@ -62,6 +63,25 @@ describe('新竹 2087', () => {
 
   it('時段有黃昏、深夜、黎明；天氣有小雨、暴雨、雨後、濃霧', () => {
     expect(NEON_MODES.map((m) => m.id).sort()).toEqual(['dawn', 'drizzle', 'dusk', 'storm']);
+  });
+
+  it('大條的路旁有超高大樓，附近的造型不重複，飛行車不會撞上', () => {
+    const mega = full.lots.filter((l) => l.mega);
+    expect(mega.length).toBeGreaterThanOrEqual(6);
+    for (const l of mega) expect(l.mega!.height).toBeGreaterThan(180);
+    for (const a of mega) for (const b of mega) if (a.id < b.id && Math.hypot(a.x - b.x, a.z - b.z) < 60) expect(a.mega!.kind).not.toBe(b.mega!.kind);
+    for (const path of full.flights.slice(1))
+      for (let i = 1; i < path.length; i++)
+        for (let t = 0; t <= 1; t += 0.02) {
+          const [x, z] = [0, 2].map((c) => path[i - 1][c] + (path[i][c] - path[i - 1][c]) * t);
+          expect(mega.some((l) => inside(l, x, z, 3)), `${x},${z}`).toBe(false);
+        }
+  });
+
+  it('每一種店面都有開', () => {
+    const shops = Object.keys(SHOPFRONT).slice(1);
+    expect(shops.length).toBeGreaterThanOrEqual(14);
+    for (const s of shops) expect(full.used.get(s), s).toBeGreaterThan(0);
   });
 
   it('招牌沒有重複的店名', () => {
