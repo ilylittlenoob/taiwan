@@ -171,7 +171,7 @@ describe('城市網格', () => {
       const edges = owned(city, t.i, t.j);
       const base = baseMeshes(city, edges, t);
       const detail = detailMeshes(city, edges, t);
-      for (const m of [base.ground, base.road, base.marks, base.walls, detail.detail, detail.signs]) expect(check(m!)).toBe(0);
+      for (const [k, m] of Object.entries({ ground: base.ground, road: base.road, walk: base.walk, marks: base.marks, walls: base.walls, detail: detail.detail, signs: detail.signs })) expect(check(m!), k).toBe(0);
       for (let k = 1; k < base.marks!.normal.length; k += 3) expect(base.marks!.normal[k]).toBeGreaterThan(110);
       let inside = 0;
       const w = base.walls!;

@@ -436,7 +436,7 @@ function streets(city: City, edges: Edge[], road: MeshBuilder, marks: MeshBuilde
         // 平的水溝蓋加斜坡：地面是 5 m 一格，只有斜坡的話露出來的寬度忽大忽小，路邊像鋸齒
         const far = width(t1, d1);
         const [w0, w1] = u === -0.6 ? [0, 0] : [near, far];
-        const [g0, g1] = [out(t0, w0 ? -0.02 : 0, w0), out(t1, w1 ? -0.02 : 0, w1)];
+        const [g0, g1] = [out(t0, w0 ? -0.02 : w1 ? -0.012 : 0, w0), out(t1, w1 ? -0.02 : w0 ? -0.012 : 0, w1)];
         // 比路口補的柏油低一點，不然會從縫裡露出一條白線
         if (w0 || w1) face(p(t0, -0.012), p(t1, -0.012), g1, g0, [150, 149, 143]);
         // 和路面差不多高的地面：路緣做成斜面，車輪壓出去再回來不會被彈起
@@ -823,7 +823,7 @@ function sidewalks(city: City, edges: Edge[], m: MeshBuilder, marks: MeshBuilder
       // 緣石的側面、鋪面、外側
       quad(on(p, 0, -0.06), on(q, 0, -0.06), on(q, 0.05, q.h), on(p, 0.05, p.h), [[p.u, 0], [q.u, 0], [q.u, 0.05], [p.u, 0.05]]);
       quad(on(p, 0.05, p.h), on(q, 0.05, q.h), on(q, q.w, q.h), on(p, p.w, p.h), [[p.u, 0.05], [q.u, 0.05], [q.u, q.w], [p.u, p.w]]);
-      quad(on(p, p.w, p.h), on(q, q.w, q.h), on(q, q.w + 0.02, -0.9), on(p, p.w + 0.02, -0.9), [[p.u, 0], [q.u, 0], [q.u, 0.1], [p.u, 0.1]]);
+      quad(on(p, p.w, p.h), on(q, q.w, q.h), on(q, q.w, -0.9), on(p, p.w, -0.9), [[p.u, 0], [q.u, 0], [q.u, 0.1], [p.u, 0.1]]);
     }
   };
   for (const e of edges)

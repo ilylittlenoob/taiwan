@@ -1,7 +1,7 @@
 import { type City, type CityRoads, type CityTileData, type Edge } from './CityData';
 import { clamp } from '../core/math';
 import { dropAt, railRuns, shapeOf } from './tile';
-import { elbow, elbowStart, rim, spoke } from './walks';
+import { bendShape, elbow, elbowStart, folded, rim, spoke } from './walks';
 
 /**
  * 決定哪些街道有人行道、多寬（只給 tools/build-walks.mjs 用）。
@@ -316,5 +316,10 @@ export function planWalks(city: City, tile: (i: number, j: number) => CityTileDa
   for (const [, , ...at] of runs) hist[Math.min(4, Math.floor(((at[1] + at[at.length - 1]) / 2 - 90) / 45))] += at[at.length - 2] - at[0];
   note(`寬度 0.9／1.35／1.8／2.25／2.7 m 以上：${hist.map((v) => (v / 1e5).toFixed(0)).join('／')} km`);
   note(`人行道 ${runs.length} 段 ${(total / 1000).toFixed(0)} km，轉角 ${count[0]}、相連 ${count[1]}、巷口 ${count[2]}`);
-  return { runs, bends };
+  city.pave({ runs, bends });
+  const good = [...city.bends.values()].flat();
+  const bad = new Set(good.filter((b) => b.kind < 2 && folded(bendShape(city, b))).map((b) => `${b.node},${runs.findIndex(([id, k, s]) => id === b.a.run.e.id && k === b.a.run.k && Math.abs(s / 100 - b.a.run.at[0]) < 0.01)},${b.a.end}`));
+  city.pave(undefined);
+  note(`折疊的轉角拿掉 ${bad.size} 個`);
+  return { runs, bends: bends.filter(([node, , u, i]) => !bad.has(`${node},${u},${i}`)) };
 }

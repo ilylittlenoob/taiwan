@@ -101,6 +101,13 @@ export function spoke(city: City, node: number, e: Edge, forward = e.a === node)
 /** 轉角人行道離兩條路緣交會處多遠開始轉 */
 export const elbowStart = (c: number, wp: number, wq: number, sin: number): number => Math.max(c, wp / sin, wq / sin) + 0.15;
 
+/** 這一片有沒有折疊（街道一離開路口就轉彎，兩端對不起來） */
+export function folded({ inner, outer }: { inner: number[][]; outer: number[][] }): boolean {
+  const area = (a: number[], b: number[], c: number[]) => (b[0] - a[0]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[0] - a[0]);
+  const all = inner.slice(1).flatMap((b, i) => [area(inner[i], b, outer[i + 1]), area(inner[i], outer[i + 1], outer[i])]);
+  return Math.min(...all) < -0.004 && Math.max(...all) > 0.004;
+}
+
 /** 接續兩段人行道的一小片：內緣（緣石）與外緣各一串點 [x, y, z]，y 是路面高度 */
 export function bendShape(city: City, b: Bend): { inner: number[][]; outer: number[][] } {
   const end = ({ run, end }: RunEnd) => {
@@ -120,11 +127,12 @@ export function bendShape(city: City, b: Bend): { inner: number[][]; outer: numb
       };
       const { c } = b;
       const [wp, wq] = [p.w / f.sin, q.w / f.sin];
-      const m = elbowStart(c, p.w, q.w, f.sin);
       const arc = [1, 2, 3].map((k) => (k * Math.PI) / 8).map((a) => pt(c - c * Math.sin(a), c - c * Math.cos(a)));
+      const corner = pt(wq, wp);
+      const half = (o: number[]) => o.map((v, k) => (v + corner[k]) / 2);
       return {
         inner: [p.inner, pt(c, 0), ...arc, pt(0, c), q.inner],
-        outer: [p.outer, pt((m + wq) / 2, wp), pt(wq, wp), pt(wq, wp), pt(wq, wp), pt(wq, (m + wp) / 2), q.outer],
+        outer: [p.outer, half(p.outer), corner, corner, corner, half(q.outer), q.outer],
       };
     }
   }

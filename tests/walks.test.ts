@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { City, type Edge } from '../src/city/CityData';
 import { rng } from '../src/core/math';
 import { board, locate, stroll } from '../src/city/stroll';
-import { bendShape, rim, widthOf } from '../src/city/walks';
+import { bendShape, folded, rim, widthOf } from '../src/city/walks';
 
 const open = (id: string) => {
   const dir = `public/levels/${id}/`;
@@ -35,6 +35,7 @@ describe.each(['hsinchu', 'taipei', 'taoyuan', 'taichung', 'tainan', 'kaohsiung'
     let gap = 0;
     for (const list of city.bends.values())
       for (const b of list) {
+        if (b.kind < 2) expect(folded(bendShape(city, b))).toBe(false);
         if (b.kind !== 0) continue;
         const { inner, outer } = bendShape(city, b);
         for (const [side, q] of [[inner, 0], [outer, 1]] as const) {
