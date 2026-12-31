@@ -38,6 +38,30 @@ export interface CityRoads {
   banks?: Record<number, number[]>;
   /** 寬度沿線有變化的路段：各頂點的半寬（公分） */
   widths?: Record<number, number[]>;
+  /** 人行道（tools/build-walks.mjs）。runs：[路段, 側, 里程, 寬度…]（公分）；bends：[節點, 種類, 甲段, 端, 乙段, 端, 轉角半徑（公分）] */
+  walks?: { runs: number[][]; bends: number[][] };
+}
+
+/** 一段人行道：街道 e 的某一側（1 是行進方向的右側），at 是里程與寬度交錯 */
+export interface Run {
+  e: Edge;
+  k: 1 | -1;
+  at: number[];
+  /** 起點端、終點端接到哪裡 */
+  ends: [Bend[], Bend[]];
+}
+export interface RunEnd {
+  run: Run;
+  end: 0 | 1;
+}
+/** 人行道在路口的接續：0 轉角、1 直接相連、2 走過巷口（路面上的斑馬線） */
+export interface Bend {
+  node: number;
+  kind: 0 | 1 | 2;
+  a: RunEnd;
+  b: RunEnd;
+  /** 轉角的半徑 */
+  c: number;
 }
 
 /** 一塊 500 m 的土地使用（RLE）、建築 [種類, 樓層, x, z…]（0.1 m）、店面 [種類, x, z] */
@@ -127,6 +151,9 @@ export class City {
   /** 節點上最寬的平面道路半寬 */
   readonly span: Float32Array;
   readonly pads: Pad[] = [];
+  /** 人行道：各路段的、各節點的接續 */
+  readonly walks = new Map<number, Run[]>();
+  readonly bends = new Map<number, Bend[]>();
   private readonly bins = new Map<number, number[]>();
 
   constructor(
@@ -171,6 +198,7 @@ export class City {
       this.span[b] = Math.max(this.span[b], half);
       this.edges.push({ id, a, b, cls, oneway: !!(flags & 1), bridge: !!(flags & 2), tunnel: !!(flags & 4), mouths: [false, false] as [boolean, boolean], name: roads.names[name] ?? '', half, p, s, bank, w, length: s[n - 1], gate: gate ? { route: gate[0], s: gate[1], name: gate[2] } : null });
     }
+    this.pave(roads.walks);
     const dark = (n: number) => this.links[n].some((id) => this.edges[id].tunnel);
     for (const e of this.edges) if (!e.tunnel && !e.bridge) e.mouths = [dark(e.a), dark(e.b)];
     yield;
@@ -178,6 +206,22 @@ export class City {
     for (const e of this.edges) {
       if (e.id % 200 === 199) yield;
       this.register(e);
+    }
+  }
+
+  /** 讀入人行道 */
+  pave(walks: CityRoads['walks']): void {
+    this.walks.clear();
+    this.bends.clear();
+    if (!walks) return;
+    const put = <T>(map: Map<number, T[]>, key: number, v: T) => void (map.get(key)?.push(v) ?? map.set(key, [v]));
+    const runs = walks.runs.map(([id, k, ...at]): Run => ({ e: this.edges[id], k: k as 1 | -1, at: at.map((v) => v / 100), ends: [[], []] }));
+    for (const r of runs) put(this.walks, r.e.id, r);
+    for (const [node, kind, a, i, b, j, c] of walks.bends) {
+      const bend: Bend = { node, kind: kind as Bend['kind'], a: { run: runs[a], end: i as 0 | 1 }, b: { run: runs[b], end: j as 0 | 1 }, c: c / 100 };
+      put(this.bends, node, bend);
+      runs[a].ends[i].push(bend);
+      runs[b].ends[j].push(bend);
     }
   }
 

@@ -35,8 +35,8 @@ export class CityLevel extends Level {
   goal: { name: string; to: RouteGoal } | null = null;
   /** 正在指引；抵達或按了結束導航之後是 false（路線還在，只是不顯示） */
   guiding = true;
-  /** 路人；未來的 2087 有自己的一套 */
-  private people: CityPeople | null = null;
+  /** 人行道上的路人 */
+  protected people: CityPeople | null = null;
   private air: Environment | null = null;
   private night = 0;
   private physicsWorld: RAPIER.World | null = null;
@@ -61,7 +61,7 @@ export class CityLevel extends Level {
     yield;
     this.sights = new LandmarkModels(w.city);
     this.root.add(this.stream.root, this.home.root, this.sights.root);
-    this.people = new CityPeople(w.city, q);
+    this.people = new CityPeople(w.city, q, q.crowd);
     this.root.add(this.people.root);
     this.root.updateMatrixWorld(true);
     yield;

@@ -257,7 +257,8 @@ function checkGlb(car: CarSpec, model: THREE.Object3D, lod: number): CarIssue[] 
       break;
     }
   });
-  const [min, max] = [[300_000, 500_000], [100_000, 200_000], [40_000, 100_000], [15_000, 35_000]][lod];
+  // 最低一級不能再少：減面誤差要小於 2 mm，貼在車身上的零件才不會穿出來
+  const [min, max] = [[300_000, 500_000], [100_000, 240_000], [40_000, 115_000], [15_000, 90_000]][lod];
   if (tris < min || tris > max) add('面數', `${Math.round(tris / 1000)}k，應該在 ${min / 1000}k～${max / 1000}k`);
   return issues;
 }

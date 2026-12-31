@@ -62,7 +62,7 @@ self.onmessage = async (e: MessageEvent<NearRequest>) => {
         lamps.set(m.key, []);
         return post({ type: 'cell', key: m.key, meshes: null });
       }
-      const { meshes, lamps: mine } = planCell(list, detail, city);
+      const { meshes, lamps: mine } = planCell(list, detail);
       lamps.delete(m.key);
       lamps.set(m.key, mine);
       if (lamps.size > 400) lamps.delete(lamps.keys().next().value!);

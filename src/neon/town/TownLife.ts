@@ -38,7 +38,7 @@ interface Flyer {
   yaw: number;
 }
 
-/** 車子附近會動的東西：騎樓與路邊的行人、沿著大路上空飛的車。數量固定，離遠了就搬到前面重用 */
+/** 車子附近會動的東西：騎樓裡的行人（人行道上的是 CityPeople）、沿著大路上空飛的車。數量固定，離遠了就搬到前面重用 */
 export class TownLife {
   readonly root = new THREE.Group();
   private readonly people: Crowd;
@@ -53,7 +53,7 @@ export class TownLife {
   private time = 0;
 
   constructor(private readonly city: City, private readonly near: NearStream, q: Quality) {
-    const count = Math.round(q.crowd * 1.2);
+    const count = Math.round(q.crowd * 0.6);
     const sky = Math.round(20 + 60 * Math.min(1, q.traffic));
     const inst = (g: THREE.BufferGeometry, m: THREE.Material, n: number) => {
       const o = new THREE.InstancedMesh(g, m, n);

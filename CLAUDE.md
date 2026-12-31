@@ -22,9 +22,10 @@
   5. `python3 tools/infill.py <城市>`：補上輪廓資料漏掉的房子（依門牌排成街屋、DSM 量高度；約佔四成五），只改街區 `t/*.json`、`skyline.bin`，不動路網。**重跑 3 之後一定要再跑**，不然街上會空一大片
   6. `python3 tools/build-address.py <城市>`：導航搜尋用的門牌與地點 `address.txt`、`places.txt`
   7. `python3 tools/build-nocar.py <城市>`：禁止汽車的路段 `nocar.json`（傳送時避開）。**重跑 4 之後一定要再跑**（測試會比對路段數）
-  8. `npm run scan -- --level <城市>`（很久，可用 `--no-drive --part k/n` 平行、`--drive-only`）紅色要是 0
+  8. `node tools/build-walks.mjs <城市> …`：人行道，寫進 `roads.json` 的 `walks`（1～3.5 分鐘，可以三個城市平行）。**重跑 4、5 之後一定要再跑**，不然整座城市沒有人行道、也沒有行人
+  9. `npm run scan -- --level <城市>`（很久，可用 `--no-drive --part k/n` 平行、`--drive-only`）紅色要是 0
   樓高＝DSM − DTM，量不到的小房子跟鄰屋，再不行才依地區推估
-- 「新竹 2087」有兩個關卡：`hsinchu-2087` 是整個新竹市＋竹北市（資料在 `public/levels/neon/`，和城市關卡同一套工具，代號 `neon`：`fetch-overture`、`crop-dtm` 用新竹的資料，接著 `build-city.py neon` → `bake-city.mjs neon` → `infill.py neon` → `build-nocar.py neon`；只改 `shift` 時從 `bake-city` 開始，後兩步一定要重跑），`hsinchu-2087-street` 是手工安排的東門街（`node tools/fetch-neon.mjs` 產生 `src/neon/roads.json`，已提交）。真實的只有街道與房屋輪廓，高度、外觀、招牌、光源都由 `src/neon/` 在執行時產生。掃描：`npm run scan -- --level hsinchu-2087`（靜態檢查分三份約 5 分鐘，另有五條自動駕駛）、`--level hsinchu-2087-street`
+- 「新竹 2087」有兩個關卡：`hsinchu-2087` 是整個新竹市＋竹北市（資料在 `public/levels/neon/`，和城市關卡同一套工具，代號 `neon`：`fetch-overture`、`crop-dtm` 用新竹的資料，接著 `build-city.py neon` → `bake-city.mjs neon` → `infill.py neon` → `build-nocar.py neon` → `build-walks.mjs neon`；只改 `shift` 時從 `bake-city` 開始，後三步一定要重跑），`hsinchu-2087-street` 是手工安排的東門街（`node tools/fetch-neon.mjs` 產生 `src/neon/roads.json`，已提交）。真實的只有街道與房屋輪廓，高度、外觀、招牌、光源都由 `src/neon/` 在執行時產生。掃描：`npm run scan -- --level hsinchu-2087`（靜態檢查分三份約 5 分鐘，另有五條自動駕駛）、`--level hsinchu-2087-street`
 - `node tools/fetch-region.mjs <緯度> <經度>`：下載還沒有地圖的地方（Overpass，半徑 2 km），`tools/region.py` 轉成 Overture 的欄位後沿用城市的建置工具，存到 `data/regions/region-…/`（不提交、不打包）。遊戲裡「下載此區域」經由 `vite.config.ts` 的 `/__regions` 執行它；缺 DTM 時用平地並標示「地形非真實」
 - `node tools/crop-dsm.mjs`：由 `data/dsm/`（全島一個 tif 或各縣市分幅）算出國道兩側建築的實測高度 `data/highway-dsm.bin.gz`（已提交）。可以分批：這次沒涵蓋的格子保留原有內容。全線 419／419 格都是實測；重跑後要再跑 `build-scenery.py`
 - `python3 tools/fetch-scenery.py` 下載國道兩側的建築與土地使用，`python3 tools/build-scenery.py` 產生 `public/levels/highway/scenery/`（4 km 一格，約 9 分鐘；輪廓資料漏掉的房子依門牌補上，規則和城市共用 `tools/infill_core.py`；`ONLY=格子,格子` 加上輸出資料夾可以只試幾格。景觀沒有碰撞體，掃描可用 `--no-drive`；重建後開發伺服器要重開）。檢視時可用 `/?level=highway&month=6` 指定水田的月份
@@ -33,7 +34,7 @@
 - 駕駛動作檢視：`/debug/driver.html?car=kaze86&view=cockpit|look|over|hands|rim|knob|feet|side|inner|front|outside&height=1.75`，按鈕可用 1、0.25、0.1 倍速播放每個換檔、打方向盤、手煞車；截圖用 `&act=2-3&at=0.18&clean=1`
 - **路上的車、機車、行人**：`BPY_PYTHON=<python> node tools/build-traffic.mjs [hatch,bus,…]` 建 AI 車與機車（小客車是 `traffic_cars.py`，沿用 `street.py`；貨車客運 `traffic_heavy.py`；機車與安全帽 `traffic_scooter.py`；`traffic_bake.py` 烤成一個網格），減成三級寫進 `public/models/traffic.bin.gz`；只改減面用 `--pack`。`node tools/build-crowd.mjs [--keep]` 建路人與騎士（`anime.py` 的五個角色、三級精細度）→ `public/models/crowd.bin.gz`、`crowd.webp`。看外觀：`/debug/cars.html?traffic=1&view=rear&lod=0|1|2`、`/debug/crowd.html`
 - `npm run scan-cars`（`node tools/scan-cars.mjs --car id,id` 只查幾台，可平行）：車輛模型穿模檢查（Node）：輪胎壓縮 3 cm（紅）／8 cm（黃）含前輪打滿、排氣管露出與噴火節點、內裝穿出車身、後照鏡貼合。改 `cars/` 的外型或 `buildCar.ts` 後要紅 0（`tests/carCheck.test.ts` 也會檢查）。AI 車款一起檢查（`src/traffic/modelCheck.ts`，三級都查）：法線朝外、破洞、車燈左右都有、尺寸與輪胎著地
-- `BPY_PYTHON=<python> node tools/build-car.mjs <yoruha|akarai|gale|genbu> [--lod 0,1]`：用 Blender 重建原創車款，寫出 `public/models/<車>-<0..3>.glb`（四級約 44、16、7、3 萬面；每台約兩分鐘）。Blender 兩種來源都可以：`pip install bpy` 的 Python 3.13（`BPY_PYTHON`），或安裝好的 Blender（`BLENDER=<blender 執行檔>`）。看外觀：`<python> tools/blender/<車>.py --lod 1 --shots <資料夾> --views front34,rear34,cabin [--draft] [--open]`；存成 Blender 檔：`--blend <檔.blend>`
+- `BPY_PYTHON=<python> node tools/build-car.mjs <yoruha|akarai|gale|genbu> [--lod 0,1]`：用 Blender 重建原創車款，寫出 `public/models/<車>-<0..3>.glb`（四級約 44、20、10、7 萬面；每台約兩分鐘）。Blender 兩種來源都可以：`pip install bpy` 的 Python 3.13（`BPY_PYTHON`），或安裝好的 Blender（`BLENDER=<blender 執行檔>`）。看外觀：`<python> tools/blender/<車>.py --lod 1 --shots <資料夾> --views front34,rear34,cabin [--draft] [--open]`；存成 Blender 檔：`--blend <檔.blend>`
 - 一般車款（Kaze 86、Kaiju R35 等十三台）也是 Blender 建的，共用 `tools/blender/street.py`（內裝 `street_cabin.py`），造型寫在 `street_cars.py` 的 `CARS[車輛 id]`，尺寸讀 `CarSpec`（`tools/car-specs.mjs` 匯出）。重建：`BPY_PYTHON=<python> node tools/build-car.mjs kaiju-r35`；看外觀：`<python> tools/blender/street.py --car kaiju-r35 --lod 2 --shots <資料夾> --views front34,cabin --draft`；`--meta` 印出 `eye`、`lamp`、`cabin.glow` 要填的位置。改了 `CarSpec.shape` 的尺寸也要重建
 - `npm run scan -- --level taipei --no-drive --spots 'x,z;x,z'`：城市只掃這些位置所在的格子（約半分鐘），修路網時快速確認；定案前仍要整座掃
 - 開發用車輛檢視：`/debug/cars.html?view=front|rear|side|top|nose|tail|inside|cabin|wheel&car=id,id`；`&traffic=1` 看 AI 車款（`&double=1` 兩面都畫，破圖因此消失就是面方向反了；`&lit=1` 亮燈）
@@ -85,6 +86,7 @@
 | 駕駛角色其餘階段：角色自訂頁、下車走動；後照鏡真實反射 | 未開始，每階段等使用者確認 |
 | 新地圖「新竹 2087」：東門城前 200 公尺的一條街與圓環（迎曦門、騎樓店面、空橋、高架、空中交通、行人撐傘、招牌光源、濕路面倒影；深夜小雨、黃昏雨後、深夜暴雨、黎明濃霧） | 第一段完成，待使用者看圖確認後再擴大（紅 0）。未在真機量過 fps |
 | 「新竹 2087」擴大到整個新竹市與竹北市（19.5 × 19.5 km）：真實街道、房屋輪廓全部改成未來風，車子附近才換成有騎樓與店面的精細版；行人、飛行車、四種時段；原本的東門街保留為另一個關卡 | 完成，待試玩（紅 0）。沒有做頭前溪、車站等地標的專屬造型 |
+| 城市與 2087 的正規人行道（緣石、地磚、導盲磚、轉角、巷口的行人穿越線），行人只走人行道；低畫質的車輛模型不再穿模 | 完成，待試玩 |
 | 改車與賺錢 | 未開始 |
 | 天氣與時間：十種天氣、Open-Meteo 即時同步（十四個固定觀測點）、台灣現在時間、自訂時刻、時間流速到 600 倍；真實的太陽、月亮（月相）、星空；路面逐漸濕、乾、積雪；雷雨 | 完成，待試玩 |
 | 玩法：限時、撞擊扣分、過彎加分；對向來車、機車、落石 | 未開始 |
@@ -158,6 +160,8 @@ src/
     rails.ts           高架鐵路的軌面高度（純計算）
     tile.ts cityWorker.ts CityStream.ts  500 m 一格的街道與建築網格（worker 產生）、依距離載入
     Breakables.ts      撞得斷的電線桿、路燈、號誌、樹、路邊停的車
+    walks.ts stroll.ts walkPlan.ts  人行道的形狀、行人怎麼走、哪裡有人行道（後者只給 tools/build-walks.mjs 用）
+    CityPeople.ts      人行道上的行人（2087 也用）
     CityLevel.ts CityTraffic.ts navMap.ts cityScan.ts  關卡、市區車流、導航地圖、掃描
     home.ts HomeModel.ts  家的配置與外觀參數（HOME_STYLE）
     kit.ts landmarks.ts LandmarkModels.ts  共用材質與模型、地標
@@ -196,6 +200,7 @@ tests/
 - **城市的坡度**：`settle.ts` 的 `FAST`、`curves` 依各等級常見車速限制路面往下彎的曲率（0.35 g），開快車才不會起飛。快速道路依 220 km/h 設計，台68 開 250 也貼著路面（`tests/bridges.test.ts`）；`cities.json` 有填 `expressway` 的城市才啟用（連同下面並排匝道的規則）；臺北匝道太密、已依舊規則逐點調好，沒有填。磨圓後高架疊得近的地方可能差幾十公分，用 `cities.json` 的 `lift` 逐點調。
 - **並排的高低路面**：由同高處分出去、一直並排的匝道不是上下層（`solve` 的 `beside`），當成上下層的話主線會被抬高幾公尺，匯入處留下台階，車子會卡住。剩下的落差由 `tile.ts` 的 `ramp` 補緩坡（靠近護欄、落差超過 1.2 m 時逐漸收窄，2 m 以上不補），不可留直的台階；掃描的 `gentle` 會檢查坡面有沒有高過路緣石的坎。
 - **城市的路寬**：`build-city.py` 的 `HALF` 是各等級下限、`WIDE` 是上限，依兩旁房子的距離決定（同一條街一致），房子跟著新的路寬切；改這兩個表要從 `build-city.py` 重跑。`settle.ts` 先用較窄的 `LEAN`、`squeeze` 解高低關係（用寬的路解會多出幾十處錯層），定案後 `widths` 才放寬到不碰高度不同的別條路為止，沿線漸變（`Edge.w` 各頂點半寬，`half` 是最寬處）。量「離路邊多遠」一律用當地的寬度：`city.at().half`、`city.nearest().half`，不要用 `edge.half`。
+- **人行道**：`walkPlan.ts`（只給工具用）量路緣到房子之間的空地決定哪裡有、多寬（各等級上限 `CAP`，最窄 0.9 m），不會為了人行道縮小路寬；橋、隧道、快速道路、巷弄、郊外、分隔島沒有。形狀一律由 `walks.ts` 算（`rim`、`widthOf`、`rise`、`bendShape`），網格（`tile.ts` 的 `sidewalks`）、行人、掃描共用。路口的接續是 `Bend`：轉角、直接相連、走過巷口的行人穿越線。行人（`CityPeople`、`stroll.ts`）只能走在 `Run` 與 `Bend` 上，不可自己加橫向偏移；電線桿、路燈立在緣石旁 0.36 m（`post`）。看 `tests/walks.test.ts`。
 - **城市的護欄**：`tile.ts` 的 `railRuns` 決定哪些里程有護欄。橋與引道、同一條路的前後段用 `through(city, node)` 配對，兩段在節點的寬度與邊緣方向（`offsets`）相同，護欄才接得起來；過了橋頭沿引道延伸，斷開的一端逐漸降低。鐵路的高度在 `rails.ts`（從橋下穿過或抬到橋上）。
 - **補上的房子**（`tools/infill.py`）：每格 `t/*.json` 的 `n` 是來源輪廓的棟數，之後的都是補的，可以重跑。離路面至少 1 m（橋 3 m），用整理後的路寬，所以要在 `bake-city.mjs` 之後；路寬改大後要重跑。
 - **公開版的起點**（`cities.json` 的 `start`）是公開地點，不可用任何人的住址。新竹是使用者指定的竹中車站正對面（車站模型是 `LandmarkModels.ts` 的 `railstation`，月台高度要配合 `CityStream.railway` 的高架軌面）；其他城市選平坦、不在學校裡、離大路近的路。只改 `start` 時，`public/levels/<城市>/city.json` 的 `home` 要一起改。
@@ -221,6 +226,7 @@ tests/
 - **物理步長**固定 1/120 秒。所有力先由同一時刻的狀態算完，再一起施加。
 - **路面抓地力**經由 `VehicleSim.gripScale` 調整（之後的雨、雪用這個）。
 - **Blender 車款**：腳本座標和遊戲相同（x 是駕駛側、y 向上、z 往車頭，公尺，y = 0 是地面）。車身是特徵線 → 控制網格 → Mirror + Subdivision，最後才用布林切出鈑件（縫 3.6 mm），不可用方塊拼。改了外型要用 `build-car.mjs` 重建四級，再跑 `scan-cars`。材質名稱不可帶 `.001`（遊戲靠名稱認材質）。座艙光算在材質裡（`glbCar.ts` 的 `glowLit`），不要加真的光源。螢幕版面、車門、座艙光、底盤燈寫在 `CarSpec.cabin`。
+- **減面的誤差以公尺計**（`tools/build-car.mjs` 的 `CAP`，各級 0.2、0.5、0.9、2 mm）：以前用相對誤差，最低一級的車殼會偏掉幾公分，貼在上面的飾條、車牌、輪拱全部穿出來。寧可超過目標面數，也不可放寬；法線權重（`PANEL_WEIGHT`）低於 0.2 會長出尖刺狀的破面。最低一級由第 2 級的模型減下來。
 - **減面要連法線一起算**（`tools/build-car.mjs` 的 `simplify`，車身鈑件權重較高）：只看位置的話，鈑件縫邊會出現破碎的反光。車頂、後飾板這種異色鈑件用 `Shell.take` 從車殼切出來，不可另外貼一片，減面後會互相穿出。
 - **駕駛**：人物只跟著物理做動作，不可反過來拖慢操作。車上會動的節點：`shift_lever`、`handbrake_lever`、`pedal_clutch/brake/throttle`、`seat_driver`（`Cabin.node` 產生）；掛載點的數字由 `<python> tools/blender/street.py --car <id> --lod 2 --driver` 印出。車內鏡頭在角色的眼睛，只藏頭部的材質（`DriverVisual` 的 `HEAD`）。改動後 `scan-cars` 用 1.50、1.75、1.95 m 各播一遍全部動作，`tests/driver.test.ts` 檢查時間軸。新的車一定要填 `CarSpec.driver`：座椅、踏板、排檔桿用 `Cabin.node` 做成會動的節點，數字由建車腳本加 `--driver` 印出（四台原創車也是）。膝蓋會碰到方向盤時 `Driver` 會自動調高轉向柱。
 - **角色模型**：來源是 VRoid 官方範例（AvatarSample_A、B、C），可修改、可再散布、可商用，但不可用於仇恨或反社會用途。`anime.py` 把骨架換成駕駛動作用的名稱（手臂與腿各分兩節），頭髮、裙子的骨頭併進身體；每個頂點都要有權重（沒有的會拉成長刺）。臉有眨眼的形狀（`blink`），不減面。衣服鞋子不可有品牌標誌；角色一律原創，不做現成動漫作品的人物。

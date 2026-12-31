@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CityPeople } from '../../city/CityPeople';
 import { CityLevel } from '../../city/CityLevel';
 import { CityStream, geometry, type CityLook } from '../../city/CityStream';
 import type { Edge, Gate } from '../../city/CityData';
@@ -60,7 +61,9 @@ export class NeonTown extends CityLevel {
     this.sights = sights;
     this.life = new TownLife(w.city, this.near, q);
     mats.adopt(this.life.root);
-    this.root.add(stream.root, sights.root, this.near.root, this.life.root);
+    this.people = new CityPeople(w.city, q, Math.round(q.crowd * 0.65), true);
+    mats.adopt(this.people.root);
+    this.root.add(this.people.root, stream.root, sights.root, this.near.root, this.life.root);
     this.root.updateMatrixWorld(true);
     if (q.neonMirror) this.mirror = new Mirror();
     yield;
@@ -130,6 +133,7 @@ export class NeonTown extends CityLevel {
   }
 
   override adorn(env: Environment, others: THREE.Object3D[]): void {
+    super.adorn(env, others);
     this.env = env;
     this.relit({ area: emptyArea() } as LightData);
     for (const o of others) this.welcome(o);
@@ -183,7 +187,7 @@ export class NeonTown extends CityLevel {
     const per = U.uNeonPer.value;
     U.uNeonPer.value = Math.min(4, per);
     // 路面與地面自己不畫：鏡頭在它們底下
-    const flat = [kit.road, kit.marks, kit.ground];
+    const flat = [kit.road, kit.walk, kit.marks, kit.ground];
     for (const m of flat) m.visible = false;
     mirror.render(gl, scene, camera, U.uMirrorAt.value, [], this.plane);
     for (const m of flat) m.visible = true;
@@ -212,7 +216,7 @@ export class NeonTown extends CityLevel {
   }
 
   override get movers(): THREE.Object3D[] {
-    return this.life ? [this.life.movers] : [];
+    return [...super.movers, ...(this.life ? [this.life.movers] : [])];
   }
 
   override clear(): void {

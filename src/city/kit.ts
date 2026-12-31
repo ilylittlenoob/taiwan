@@ -218,6 +218,33 @@ const ASPHALT: Patch = {
   }`,
 };
 
+/** 人行道：緣石、錯縫的地磚（uv 是沿路與離路緣幾公尺） */
+export const PAVING: Patch = {
+  key: 'paving',
+  vertex: 'varying vec2 vPave;',
+  vertexMain: 'vPave = uv;',
+  fragment: 'varying vec2 vPave;',
+  color: /* glsl */ `
+  {
+    vec2 fw = max(fwidth(vPave), vec2(0.0005));
+    float near = 1.0 - smoothstep(0.03, 0.12, max(fw.x, fw.y));
+    if (vPave.y < 0.18) {
+      // 緣石：1 m 一塊的混凝土
+      float gap = 1.0 - smoothstep(0.006, 0.012 + fw.x, abs(fract(vPave.x) - 0.5));
+      diffuseColor.rgb = vec3(0.42, 0.41, 0.39) * (0.9 + 0.2 * atmoNoise(vWPos.xz * 3.0)) * (1.0 - 0.45 * gap * near);
+    } else {
+      vec2 b = vec2(vPave.x / 0.4, (vPave.y - 0.18) / 0.2);
+      float row = floor(b.y);
+      b.x += 0.5 * mod(row, 2.0);
+      vec2 f = abs(fract(b) - 0.5) * vec2(0.4, 0.2);
+      float joint = max(smoothstep(0.192 - fw.x, 0.197, f.x), smoothstep(0.092 - fw.y, 0.097, f.y));
+      float h = atmoHash(vec2(floor(b.x), row) + 0.5);
+      float tone = 0.82 + 0.34 * h - 0.2 * step(0.86, h);
+      diffuseColor.rgb *= mix(0.97, tone, near) * (1.0 - 0.42 * joint * near) * (0.88 + 0.24 * atmoNoise(vWPos.xz * 0.35));
+    }
+  }`,
+};
+
 export interface PropMesh {
   geometry: THREE.BufferGeometry;
   material: THREE.Material;
@@ -229,6 +256,7 @@ export class CityKit {
   ground: THREE.Material;
   road: THREE.Material;
   marks: THREE.Material;
+  walk: THREE.Material;
   walls: THREE.Material;
   readonly detail: THREE.Material;
   /** 沒有加工過的外牆材質（遠方的方塊建築自己加 shader） */
@@ -255,6 +283,7 @@ export class CityKit {
     };
     this.ground = patch(make('ground', { vertexColors: true, roughness: 1 }), LAND);
     this.road = patch(make('road', { vertexColors: true, roughness: 0.92 }), ASPHALT);
+    this.walk = patch(make('road', { vertexColors: true, roughness: 0.9 }), PAVING);
     this.marks = make('paint', { vertexColors: true, roughness: 0.75, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
     this.walls = patch(make('object', { vertexColors: true, roughness: 0.85 }), FACADE);
     this.plain = () => make('object', { roughness: 0.85 });
@@ -285,7 +314,7 @@ export class CityKit {
   }
 
   dispose(): void {
-    for (const m of [this.ground, this.road, this.marks, this.walls, this.detail, this.signs, this.wires, this.plants, this.props, this.bulbs, this.lampGlow, this.pool, this.car]) m.dispose();
+    for (const m of [this.ground, this.road, this.walk, this.marks, this.walls, this.detail, this.signs, this.wires, this.plants, this.props, this.bulbs, this.lampGlow, this.pool, this.car]) m.dispose();
     this.atlas?.dispose();
     for (const g of Object.values(this.geo)) g.dispose();
     for (const g of Object.values(this.cars).flat()) g.dispose();

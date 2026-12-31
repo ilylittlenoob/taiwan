@@ -28,7 +28,7 @@ const KINDS: Record<number, string[]> = {
 };
 
 /** 光源另外收：招牌（遠近都有）和店面（只有近處）一起算進光照 */
-export function planCell(list: Future[], detail: number, city: City | null = null): { meshes: NearCell; lamps: Lamp[] } {
+export function planCell(list: Future[], detail: number): { meshes: NearCell; lamps: Lamp[] } {
   const lamps: Lamp[] = [];
   const recent: number[] = [];
   const shops: string[] = [];
@@ -44,12 +44,6 @@ export function planCell(list: Future[], detail: number, city: City | null = nul
       const g = facing(f);
       const line = (d: number, y: number, wet: number) => walks.push(...at(g, 0.8, y, d), ...at(g, f.length - 0.8, y, d), wet);
       if (f.arcade && f.length > 6) line(-1.6, 0, 0);
-      // 牆外的空地夠寬才走得過去
-      else if (city && f.length > 8 && [0.1, 0.5, 0.9].every((t) => {
-        const [x, , z] = at(g, f.length * t, 0, 1.3);
-        const s = city.ground(x, z);
-        return s.road > 0.9 && Math.abs(s.y - f.y) < 0.5;
-      })) line(1.3, -0.1, 1);
     }
   }
   const out: NearCell = {};

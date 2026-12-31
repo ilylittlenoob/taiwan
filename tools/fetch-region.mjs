@@ -64,6 +64,8 @@ try {
   await run(python, ['tools/build-city.py', id]);
   step('整理路面高度…');
   await run('node', ['tools/bake-city.mjs', id]);
+  step('鋪人行道…');
+  await run('node', ['tools/build-walks.mjs', id]);
   fs.writeFileSync(`${dir}ready`, '');
   step(setup.flat ? `${setup.name} 完成。缺少這一區的 DTM，先用平地代替（地形非真實）；把 DTM 放進 data/dtm/ 再下載一次就會換成真的地形` : `${setup.name} 完成`);
   process.exit(0);

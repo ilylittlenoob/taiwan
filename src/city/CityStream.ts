@@ -355,6 +355,7 @@ export class CityStream {
     yield true;
     if (gone()) return;
     add(m.road, kit.road, true, '道路');
+    add(m.walk, kit.walk, false, '道路');
     add(m.marks, kit.marks, false, '道路');
     yield true;
     if (gone()) return;

@@ -81,10 +81,10 @@ describe('新竹 2087：整個新竹市與竹北市', () => {
     expect(hits.slice(0, 5)).toEqual([]);
   });
 
-  it('行人只走在騎樓與路邊，不會走到車道上', () => {
+  it('騎樓裡的行人不會走到車道上', () => {
     let lines = 0;
     for (const { i, j } of TILES) {
-      const walks = planCell(futures(city, i, j, load(i, j)), 0, city).meshes.walks ?? [];
+      const walks = planCell(futures(city, i, j, load(i, j)), 0).meshes.walks ?? [];
       for (let k = 0; k < walks.length; k += 7, lines++)
         for (const t of [0, 0.25, 0.5, 0.75, 1]) {
           const [x, z] = [0, 2].map((c) => walks[k + c] + (walks[k + 3 + c] - walks[k + c]) * t);

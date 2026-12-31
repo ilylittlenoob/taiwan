@@ -13,6 +13,7 @@ import { VehicleSim } from '../vehicle/VehicleSim';
 import { cityTitle, type CityId } from './landmarks';
 import type { City, CityTileData, Edge } from './CityData';
 import { HOUSE } from './home';
+import { rim, walkUnder, widthOf } from './walks';
 import { CHUNK, lanesOf, owned, plants, type Chunk } from './tile';
 
 /** 車輪壓得過去的高低差（公尺） */
@@ -67,6 +68,7 @@ export async function scanCity(world: Pick<CityWorld, 'city' | 'build'>, load: T
         const { meshes, chunks } = world.build(city, i, j, data, owned(city, i, j), 'base');
         if (meshes.ground) index.addMesh(meshes.ground.position, meshes.ground.index, '地面');
         if (meshes.road) index.addMesh(meshes.road.position, meshes.road.index, '其他車道');
+        if (meshes.walk) index.addMesh(meshes.walk.position, meshes.walk.index, '人行道');
         walls.push(...chunks.filter((c) => c.kind === 'wall'));
         trees = plants(city, { i, j, data });
       }
@@ -141,6 +143,16 @@ export async function scanCity(world: Pick<CityWorld, 'city' | 'build'>, load: T
             if (bump > slack) add('terrain', Math.abs(k) < 0.8 && !ramp ? 'red' : 'yellow', e, s, at, bump, 'm', `${tag}高出路面 ${bump.toFixed(2)} m${ramp ? '（緩坡相接）' : ''}`);
           }
         }
+        // 人行道不可以伸進車道
+        for (const run of city.walks.get(e.id) ?? [])
+          for (let s = run.at[0]; s <= run.at[run.at.length - 2]; s += 4)
+            for (const t of [0.3, 0.95]) {
+              const [x, y, z] = rim(city, e, run.k, s, widthOf(run, s) * t);
+              samples++;
+              const q = city.nearest(x, z, y, 14, (o) => !o.tunnel, 1.5);
+              const into = q ? q.half - q.distance : 0;
+              if (into > 0.35) add('intrude', into > 0.8 ? 'red' : 'yellow', e, s, { x, y, z }, into, 'm', `人行道伸進車道 ${into.toFixed(1)} m`);
+            }
         for (let s = 0; s + 20 <= e.length; s += 10) {
           const g = (Math.abs(city.at(e, s + 20).y - city.at(e, s).y) / 20) * 100;
           if (g > STEEP[e.cls]) add('grade', g > STEEP[e.cls] * 1.6 ? 'red' : 'yellow', e, s + 10, city.at(e, s + 10), g, '%', `坡度 ${g.toFixed(0)}%`);
@@ -165,6 +177,8 @@ export async function scanCity(world: Pick<CityWorld, 'city' | 'build'>, load: T
         const hi = Math.max(v[0][1], v[1][1], v[2][1]);
         for (const [m, n] of [[0, 1], [1, 2], [2, 0]]) {
           const [x, z] = [(v[m][0] + v[n][0]) / 2, (v[m][2] + v[n][2]) / 2];
+          const walk = walkUnder(city, x, z);
+          if (walk && walk.w - walk.out > 0.3 && hi > walk.y + 0.4 && lo < walk.y + 1.9) add('intrude', 'red', walk.run.e, 0, { x, y: walk.y, z }, walk.w - walk.out, 'm', `牆擋住人行道 ${(walk.w - walk.out).toFixed(1)} m`);
           for (const q of [city.nearest(x, z, (lo + hi) / 2, 12)]) {
             samples++;
             if (!q || q.distance > q.half - 0.4 || hi < q.y + 0.25 || lo > q.y + 3) continue;

@@ -1,6 +1,7 @@
 import { replaced } from './landmarks';
 import { ShapeUtils, Vector2 } from 'three';
 import { clamp, noise2, rng, smoothstep } from '../core/math';
+import { bendShape, DROP, elbow, KERB_H, rim, rise, spoke, walkAt, walkUnder, widthOf } from './walks';
 import { classes, REACH, through, type City, type CityTileData, type Edge, type Near, type Pad } from './CityData';
 
 /**
@@ -27,6 +28,8 @@ export interface TileMeshes {
   ground?: Mesh;
   road?: Mesh;
   marks?: Mesh;
+  /** 人行道（uv 是沿路與離路緣幾公尺，鋪面的花紋在 shader 裡畫） */
+  walk?: Mesh;
   /** 橋的護欄（和街道分開，碰撞屬於護欄） */
   rails?: Mesh;
   /** 隧道的燈（不受光） */
@@ -155,9 +158,11 @@ export function baseMeshes(city: City, edges: Edge[], tile: TileInput): TileMesh
   const glow = new MeshBuilder();
   streets(city, edges, road, marks, rails);
   for (const e of edges) if (e.tunnel) tunnel(city, e, road, rails, glow);
+  const walk = new MeshBuilder('uv');
+  sidewalks(city, edges, walk, marks);
   const walls = new MeshBuilder('facade');
   for (const b of tile.data.b) building(city, b, x0, z0, walls);
-  return { ground: groundMesh(city, x0, z0, cls), road: road.build(), marks: marks.build(), rails: rails.build(), glow: glow.build(), walls: walls.build(), spots: { ...trees(city, x0, z0, cls, false), signal: signals(city, edges) } };
+  return { ground: groundMesh(city, x0, z0, cls), road: road.build(), walk: walk.build(), marks: marks.build(), rails: rails.build(), glow: glow.build(), walls: walls.build(), spots: { ...trees(city, x0, z0, cls, false), signal: signals(city, edges) } };
 }
 
 const PADDY = new Set<number>([C.Paddy, C.Flooded, C.Ridge, C.Stubble]);
@@ -263,7 +268,7 @@ function onward(city: City, e: Edge, node: number): [number, number] | null {
 }
 
 /** 折線每個頂點往左右偏移的方向（接角處取平均，並補償寬度）；兩端和接續的路段對齊，寬度沿線變化也算在內 */
-function offsets(city: City, e: Edge): Float32Array {
+export function offsets(city: City, e: Edge): Float32Array {
   const n = e.s.length;
   const out = new Float32Array(n * 2);
   const [before, after] = [onward(city, e, e.a), onward(city, e, e.b)];
@@ -432,7 +437,8 @@ function streets(city: City, edges: Edge[], road: MeshBuilder, marks: MeshBuilde
         const far = width(t1, d1);
         const [w0, w1] = u === -0.6 ? [0, 0] : [near, far];
         const [g0, g1] = [out(t0, w0 ? -0.02 : 0, w0), out(t1, w1 ? -0.02 : 0, w1)];
-        if (w0 || w1) face(p(t0, 0), p(t1, 0), g1, g0, [150, 149, 143]);
+        // 比路口補的柏油低一點，不然會從縫裡露出一條白線
+        if (w0 || w1) face(p(t0, -0.012), p(t1, -0.012), g1, g0, [150, 149, 143]);
         // 和路面差不多高的地面：路緣做成斜面，車輪壓出去再回來不會被彈起
         face(g0, g1, out(t1, v, w1 + (v > -1.7 && v !== -0.6 && (w1 || v === -0.5) ? 1.1 : 0)), out(t0, u, w0 + (u > -1.7 && u !== -0.6 && (w0 || u === -0.5) ? 1.1 : 0)), paint);
         d0 = d1;
@@ -583,7 +589,7 @@ const dropToLane = (city: City, e: Edge, x: number, y: number, z: number): numbe
 const middleOfLane = (city: City, e: Edge, x: number, y: number, z: number): number => lowerLane(city, e, x, y, z).middle;
 
 /** 路邊的落差（地下道的深溝、高擋土牆）：外側 0.8 與 2.2 m 處比路面低多少 */
-function dropAt(city: City, e: Edge, x: number, y: number, z: number, dx: number, dz: number): number {
+export function dropAt(city: City, e: Edge, x: number, y: number, z: number, dx: number, dz: number): number {
   const at = (d: number) => {
     const [px, pz] = [x + dx * d, z + dz * d];
     if (city.covered(px, pz, y, e, -0.35)) return 0;
@@ -769,6 +775,18 @@ function corners(city: City, node: number, links: Edge[], m: MeshBuilder): void 
     const s = (q.e.half + p.e.half * (p.dx * q.dx + p.dz * q.dz)) / sin;
     const t = (p.e.half + q.e.half * (p.dx * q.dx + p.dz * q.dz)) / sin;
     const cut = Math.min(4.5, p.e.half * 1.2, q.e.half * 1.2);
+    const walk = city.bends.get(node)?.find((b) => b.kind === 0 && b.a.run.e === p.e && b.b.run.e === q.e);
+    // 有人行道的轉角：圓弧由緣石決定，柏油墊在底下
+    const bend = walk && elbow(city, node, spoke(city, node, p.e, p.e.a === node), spoke(city, node, q.e, q.e.a === node));
+    if (walk && bend) {
+      const { c } = walk;
+      const [a, b, mid, d] = [[-0.15, -0.15], [c, -0.12], [c * 0.44, c * 0.44], [-0.12, c]].map(([u, v]) => {
+        const [px, pz] = bend.at(u, v);
+        return [px, height(px, pz, y) - 0.004, pz];
+      });
+      m.quad(a, d, mid, b, ASPHALT[Math.max(p.e.cls, q.e.cls)]);
+      continue;
+    }
     if (s + cut > p.e.length * 0.8 || t + cut > q.e.length * 0.8) continue;
     const at = (u: number, v: number) => {
       const [px, pz] = [x + p.dx * (s + u) - p.dz * p.e.half + q.dx * v, z + p.dz * (s + u) + p.dx * p.e.half + q.dz * v];
@@ -785,8 +803,91 @@ function corners(city: City, node: number, links: Edge[], m: MeshBuilder): void 
   }
 }
 
+/** 鋪面的顏色：同一條街用同一種磚 */
+const PAVING = [[158, 116, 98], [164, 158, 148], [150, 128, 112], [146, 148, 148], [170, 142, 118]] as const;
+/** 導盲磚 */
+const TACTILE = [214, 170, 52] as const;
+
+/** 人行道：緣石、鋪面、外側的側面；寬的地方有導盲磚；巷口畫行人穿越線 */
+function sidewalks(city: City, edges: Edge[], m: MeshBuilder, marks: MeshBuilder): void {
+  /** 一串橫斷面 → 網格。a 是路緣上的點、b 是外緣（y 都是路面高度），h 是高多少，u 是沿路幾公尺 */
+  interface Section { a: number[]; b: number[]; h: number; u: number; w: number }
+  const strip = (list: Section[], k: number, col: readonly [number, number, number]) => {
+    const on = (q: Section, x: number, h: number) => {
+      const t = x / q.w;
+      return [q.a[0] + (q.b[0] - q.a[0]) * t, q.a[1] + (q.b[1] - q.a[1]) * t + h, q.a[2] + (q.b[2] - q.a[2]) * t];
+    };
+    const quad = (a: number[], b: number[], c: number[], d: number[], uv: number[][]) => (k > 0 ? m.quad(b, a, d, c, col, [uv[1], uv[0], uv[3], uv[2]]) : m.quad(a, b, c, d, col, uv));
+    for (let i = 0; i < list.length - 1; i++) {
+      const [p, q] = [list[i], list[i + 1]];
+      // 緣石的側面、鋪面、外側
+      quad(on(p, 0, -0.06), on(q, 0, -0.06), on(q, 0.05, q.h), on(p, 0.05, p.h), [[p.u, 0], [q.u, 0], [q.u, 0.05], [p.u, 0.05]]);
+      quad(on(p, 0.05, p.h), on(q, 0.05, q.h), on(q, q.w, q.h), on(p, p.w, p.h), [[p.u, 0.05], [q.u, 0.05], [q.u, q.w], [p.u, p.w]]);
+      quad(on(p, p.w, p.h), on(q, q.w, q.h), on(q, q.w + 0.02, -0.9), on(p, p.w + 0.02, -0.9), [[p.u, 0], [q.u, 0], [q.u, 0.1], [p.u, 0.1]]);
+    }
+  };
+  for (const e of edges)
+    for (const run of city.walks.get(e.id) ?? []) {
+      const { k, at } = run;
+      const [from, to] = [at[0], at[at.length - 2]];
+      const col = PAVING[(e.name ? [...e.name].reduce((a, c) => a + c.charCodeAt(0), 0) : e.id) % PAVING.length];
+      const slope = [run.ends[0], run.ends[1]].map((l) => !l.some((b) => b.kind < 2));
+      const stops = [from, to, ...at.filter((_, i) => i % 2 === 0), ...Array.from(e.s)];
+      if (slope[0]) stops.push(from + DROP);
+      if (slope[1]) stops.push(to - DROP);
+      const s = stops.filter((v) => v >= from && v <= to).sort((a, b) => a - b).filter((v, i, l) => !i || v - l[i - 1] > 0.05);
+      const list = s.map((v): Section => {
+        const w = widthOf(run, v);
+        return { a: rim(city, e, k, v, 0), b: rim(city, e, k, v, w), h: rise(run, v), u: v, w };
+      });
+      strip(list, k, col);
+      // 導盲磚：夠寬的人行道，靠外側三分之一
+      for (let i = 0; i < list.length - 1; i++) {
+        const [p, q] = [list[i], list[i + 1]];
+        if (Math.min(p.w, q.w) < 1.95 || p.u < from + (slope[0] ? DROP : 0) - 0.01 || q.u > to - (slope[1] ? DROP : 0) + 0.01) continue;
+        const pt = (o: Section, x: number) => {
+          const [px, y, z] = rim(city, e, k, o.u, x);
+          return [px, y + o.h + 0.008, z];
+        };
+        const [a, b, c, d] = [pt(p, p.w * 0.6), pt(q, q.w * 0.6), pt(q, q.w * 0.6 + 0.3), pt(p, p.w * 0.6 + 0.3)];
+        k > 0 ? marks.quad(b, a, d, c, TACTILE) : marks.quad(a, b, c, d, TACTILE);
+      }
+      // 這一段起頭或結尾的轉角：由甲段負責畫
+      for (const end of [0, 1] as const)
+        for (const b of run.ends[end]) {
+          if (b.a.run !== run || b.a.end !== end) continue;
+          const { inner, outer } = bendShape(city, b);
+          if (b.kind === 2) {
+            // 巷口：和人行道一樣寬的行人穿越線
+            const [p, q, r, t] = [inner[0], inner[1], outer[1], outer[0]];
+            const l = Math.hypot(q[0] - p[0], q[2] - p[2]);
+            const n = Math.floor(l / 0.9);
+            const lift = drape(city, city.links[b.node].map((id) => city.edges[id]));
+            const mix = (u: number, v: number) => {
+              const [x, z] = [0, 2].map((o) => (p[o] + (q[o] - p[o]) * u) * (1 - v) + (t[o] + (r[o] - t[o]) * u) * v);
+              return [x, lift(x, z, p[1]) + LIFT, z];
+            };
+            for (let i = 0; i < n; i++) {
+              const [u0, u1] = [(i + 0.25) / n, (i + 0.75) / n];
+              const c = [mix(u0, 0.1), mix(u1, 0.1), mix(u1, 0.9), mix(u0, 0.9)];
+              const up = (c[1][2] - c[0][2]) * (c[3][0] - c[0][0]) - (c[1][0] - c[0][0]) * (c[3][2] - c[0][2]);
+              up > 0 ? marks.quad(c[0], c[1], c[2], c[3], WHITE) : marks.quad(c[1], c[0], c[3], c[2], WHITE);
+            }
+            continue;
+          }
+          let u = 0;
+          const list = inner.map((a, i): Section => {
+            if (i) u += Math.hypot(a[0] - inner[i - 1][0], a[2] - inner[i - 1][2]);
+            return { a, b: outer[i], h: KERB_H, u, w: Math.max(0.3, Math.hypot(outer[i][0] - a[0], outer[i][2] - a[2])) };
+          });
+          // 甲段的行進方向由節點往外（end 0）時，這一片是倒著走的
+          strip(list, end ? k : -k, col);
+        }
+    }
+}
+
 /** 某一點最近的路面高度：圓盤貼著路面，不會在斜坡上翹起來 */
-function drape(city: City, links: Edge[]): (x: number, z: number, y: number) => number {
+export function drape(city: City, links: Edge[]): (x: number, z: number, y: number) => number {
   const own = new Set(links);
   return (x, z, y) => {
     const q = city.nearest(x, z, y, 20, (e) => own.has(e));
@@ -1176,7 +1277,10 @@ function decorate(city: City, s: Shape, m: MeshBuilder, signs: MeshBuilder, scoo
         const k = 1 + Math.floor(r() * 3);
         for (let q = 0; q < k; q++) {
           const [sx, sz] = [px + ox * g + dx * (q - k / 2) * 0.8, pz + oz * g + dz * (q - k / 2) * 0.8];
-          scooters.push(sx, city.ground(sx, sz).y - 0.05, sz, Math.atan2(ox, oz) + 0.15, Math.floor(r() * 6));
+          // 窄的人行道不停車，行人才走得過去
+          const walk = walkUnder(city, sx, sz);
+          if (walk && walk.w < 2.2) continue;
+          scooters.push(sx, walk ? walk.y : city.ground(sx, sz).y - 0.05, sz, Math.atan2(ox, oz) + 0.15, Math.floor(r() * 6));
         }
       }
     }
@@ -1223,6 +1327,9 @@ function cellUv(cell: number, upright_: boolean): [number, number][] {
 
 /** 電線桿與電線（巷道一側）、路燈（幹道兩側）、路邊停的車 */
 /** 路燈的位置（「新竹 2087」算光照用） */
+/** 有人行道的地方，桿子立在緣石旁邊的設施帶（離路緣幾公尺），把路讓給行人 */
+const post = (city: City, e: Edge, k: number, s: number): number | null => (walkAt(city, e, k, s) ? 0.36 : null);
+
 export const streetLamps = (city: City, edges: Edge[]): { lamps: Spots; poles: Spots } => furniture(city, edges);
 
 function furniture(city: City, edges: Edge[]): { poles: Spots; lamps: Spots; wires: Float32Array; scooters: number[]; cars: Spots } {
@@ -1252,7 +1359,7 @@ function furniture(city: City, edges: Edge[]): { poles: Spots; lamps: Spots; wir
       for (let k = 0; k <= count; k++) {
         // 避開彎道內側與路口轉角：桿子會擋在車子前面
         const s0 = ca + 4 + (Math.max(0, e.length - ca - cb - 8) * k) / count;
-        const q = [0, 5, -5, 10, -10].map((d) => s0 + d).filter((s) => s >= ca && s <= e.length - cb && !inner(e, s, side)).map((s) => put(s, side, 0.85)).find((v) => v.clear);
+        const q = [0, 5, -5, 10, -10].map((d) => s0 + d).filter((s) => s >= ca && s <= e.length - cb && !inner(e, s, side)).map((s) => put(s, side, post(city, e, side, s) ?? 0.85)).find((v) => v.clear);
         if (!q) {
           last = null;
           continue;
@@ -1278,7 +1385,7 @@ function furniture(city: City, edges: Edge[]): { poles: Spots; lamps: Spots; wir
     } else if (e.cls <= 3 && e.length > 20) {
       for (let s = ca + 12; s < e.length - cb - 5; s += 34)
         for (const side of e.oneway ? [1] : [-1, 1]) {
-          const q = put(s, side, 0.6);
+          const q = put(s, side, post(city, e, side, s) ?? 0.6);
           if (q.clear) lamps.push(q.x, q.p.y - 0.2, q.z, Math.atan2(q.p.dz * side, -q.p.dx * side), 1);
         }
     }
@@ -1378,5 +1485,5 @@ export function buildTile(city: City, i: number, j: number, data: CityTileData, 
   const tile = { i, j, data };
   if (part === 'detail') return { meshes: detailMeshes(city, edges, tile), chunks: [] };
   const meshes = baseMeshes(city, edges, tile);
-  return { meshes, chunks: [...chunksOf('ground', [meshes.ground, meshes.road]), ...chunksOf('wall', [meshes.walls, meshes.rails])] };
+  return { meshes, chunks: [...chunksOf('ground', [meshes.ground, meshes.road, meshes.walk]), ...chunksOf('wall', [meshes.walls, meshes.rails])] };
 }

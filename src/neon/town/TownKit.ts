@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CityKit, patch, type Patch } from '../../city/kit';
+import { CityKit, patch, PAVING, type Patch } from '../../city/kit';
 import type { Quality } from '../../core/quality';
 import type { NeonMaterials } from '../materials';
 
@@ -142,9 +142,10 @@ const LAND: Patch = {
 export class TownKit extends CityKit {
   constructor(q: Quality, private readonly neon: NeonMaterials) {
     super(q);
-    for (const m of [this.road, this.marks, this.walls]) m.dispose();
+    for (const m of [this.road, this.walk, this.marks, this.walls]) m.dispose();
     patch(this.ground, LAND);
     this.road = neon.ground;
+    this.walk = patch(neon.street('road'), PAVING);
     this.marks = neon.street('marks');
     this.walls = patch(this.plain(), WALL);
     (this.walls as THREE.MeshStandardMaterial).vertexColors = true;

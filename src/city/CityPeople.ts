@@ -6,23 +6,17 @@ import type { Clip } from '../crowd/clips';
 import { Crowd, crowdLook, someone, type Extra } from '../crowd/Crowd';
 import { Umbrellas } from '../crowd/Umbrellas';
 import { groups, SOLID } from '../levels/RoadCollision';
-import type { City, Edge } from './CityData';
+import type { City } from './CityData';
+import { board, locate, stroll, type Stroll } from './stroll';
 
 /** 出現、消失的距離（公尺） */
 const NEAR = 34;
 const FAR = 135;
-/** 離路口多近就回頭 */
-const CORNER = 5;
-
 interface Person {
   who: Extra;
-  e: Edge | null;
-  s: number;
-  dir: 1 | -1;
-  /** 走路的哪一側（1 是道路右側） */
-  side: 1 | -1;
-  /** 離路緣多遠（外側為正）：現在、想走的 */
-  out: number;
+  /** 走在人行道的哪裡；null 是還沒安排 */
+  at: Stroll | null;
+  /** 想走的那一道（靠路緣 0 ～ 靠房子 1） */
   want: number;
   v: number;
   /** 站著不走：滑手機、等人 */
@@ -35,7 +29,7 @@ interface Person {
   seed: number;
 }
 
-/** 市區的路人：在車子附近的街道兩旁走，離遠了就搬到前面。沒有碰撞體；車子靠近時會讓開 */
+/** 市區的路人：只走人行道（stroll.ts）、轉過路口、走行人穿越線過巷口，離遠了就搬到前面。沒有碰撞體；車子靠近時會讓開 */
 export class CityPeople {
   readonly root = new THREE.Group();
   private readonly crowd: Crowd;
@@ -48,14 +42,14 @@ export class CityPeople {
   private first = true;
   private readonly last = new THREE.Vector3(1e9, 0, 0);
 
-  constructor(private readonly city: City, q: Quality) {
-    this.crowd = new Crowd(q.crowd, crowdLook(q));
-    this.umbrellas = new Umbrellas(q.crowd, q, false);
+  constructor(private readonly city: City, q: Quality, count: number, private readonly neon = false) {
+    this.crowd = new Crowd(count, crowdLook(q));
+    this.umbrellas = new Umbrellas(count, q, neon);
     this.root.add(this.crowd.root, this.umbrellas.root);
     for (const o of [...this.crowd.root.children, ...this.umbrellas.root.children]) o.userData.timer = '街景';
     const { r } = this;
-    this.people = Array.from({ length: q.crowd }, (_, seed) => ({
-      who: someone(r), e: null, s: 0, dir: 1, side: 1, out: 0.8, want: 0.8, v: 1 + r() * 0.5, idle: null, walked: r() * 9, halt: 0, yaw: 0, y: 0, wait: 0, seed,
+    this.people = Array.from({ length: count }, (_, seed) => ({
+      who: someone(r), at: null, want: 0.5, v: 1 + r() * 0.5, idle: null, walked: r() * 9, halt: 0, yaw: 0, y: 0, wait: 0, seed,
     }));
   }
 
@@ -76,22 +70,22 @@ export class CityPeople {
 
   private place(p: Person, at: THREE.Vector3): void {
     const { r, city } = this;
-    p.e = null;
+    p.at = null;
     const a = r() * Math.PI * 2;
     const d = this.first ? 8 + r() * (FAR - 30) : NEAR + 30 + r() * (FAR - NEAR - 45);
-    // 大樓多的街道人多；快速道路、匝道、橋上沒有人
-    const q = city.nearest(at.x + Math.sin(a) * d, at.z + Math.cos(a) * d, null, 40, (e) => e.cls >= 2 && e.cls <= 6 && !e.bridge && !e.tunnel && e.length > 24);
-    if (!q || (q.edge.cls <= 3 && r() < 0.3)) return;
-    const { edge: e } = q;
-    const s = clamp(q.s + (r() - 0.5) * 20, CORNER + 1, e.length - CORNER - 1);
-    const c = city.at(e, s);
+    const q = city.nearest(at.x + Math.sin(a) * d, at.z + Math.cos(a) * d, null, 45, (e) => city.walks.has(e.id));
+    const walk = q && board(city, q.edge, q.s + (r() - 0.5) * 20, r);
+    if (!walk) return;
+    const c = locate(city, walk);
     if (Math.hypot(c.x - at.x, c.z - at.z) < (this.first ? 6 : NEAR) || Math.abs(c.y - at.y) > 14) return;
-    Object.assign(p, { e, s, dir: r() < 0.5 ? 1 : -1, side: r() < 0.5 ? 1 : -1, y: c.y, wait: 0, halt: 0 });
-    // 大一點的路走路邊的人行道，巷子裡就走在路緣
-    p.want = p.out = e.cls <= 5 ? 0.7 + r() * 0.7 : -0.35 - r() * 0.3;
+    Object.assign(p, { at: walk, want: walk.lane, y: c.y, wait: 0, halt: 0 });
     p.idle = r() < 0.16 ? (r() < 0.6 ? 'phone' : 'stand') : null;
-    if (p.idle) p.halt = 1;
-    p.yaw = Math.atan2(c.dx * p.dir, c.dz * p.dir) + (p.idle ? (r() - 0.5) * 2.4 : 0);
+    if (p.idle) {
+      // 站著的人靠邊，不擋路
+      p.halt = 1;
+      p.want = walk.lane = 1;
+    }
+    p.yaw = Math.atan2(c.dx * walk.dir, c.dz * walk.dir) + (p.idle ? (r() - 0.5) * 2.4 : 0);
   }
 
   /** car：車子的位置；rain：雨勢；night：0～1，越晚人越少 */
@@ -103,59 +97,55 @@ export class CityPeople {
     const { city, crowd, umbrellas } = this;
     const m = new THREE.Matrix4();
     crowd.begin(eye);
-    const count = Math.round(this.people.length * (1 - 0.55 * night) * (1 - 0.4 * Math.min(1, rain)));
+    const count = Math.round(this.people.length * (this.neon ? 1 : (1 - 0.55 * night) * (1 - 0.4 * Math.min(1, rain))));
     let moved = 0;
     this.people.forEach((p, i) => {
       if (i >= count) return;
-      if (!p.e) {
+      if (!p.at) {
         if (this.first || moved++ < 2) this.place(p, car);
-        if (!p.e) return;
+        if (!p.at) return;
       }
-      const e = p.e;
-      const c = city.at(e, p.s);
-      const lateral = (c.half + p.out) * p.side;
-      let [x, z] = [c.x - c.dz * lateral, c.z + c.dx * lateral];
+      const w = p.at;
+      let c = locate(city, w);
+      let [x, z] = [c.x, c.z];
       const away = Math.hypot(x - car.x, z - car.z);
       if (away > FAR + 12) {
-        p.e = null;
+        p.at = null;
         return;
       }
-      // 前面有東西擋著：往路邊靠，靠不過去就回頭
+      // 前面有東西擋著（桿子、停著的機車）：換一道走，都不行就回頭；不會踩到車道上
       if ((p.wait -= dt) <= 0) {
         p.wait = 0.25 + (i % 7) * 0.02;
         if (away < 70) {
           p.y = this.floor(x, c.y, z);
-          const ahead = city.at(e, clamp(p.s + p.dir * (p.idle ? 0 : 1), 0, e.length));
-          const free = [p.e.cls <= 5 ? 1.1 : -0.3, 0.6, 0.15, -0.35, -0.75].find((o) => {
-            const l = (ahead.half + o) * p.side;
-            return !this.blocked(ahead.x - ahead.dz * l, p.y, ahead.z + ahead.dx * l);
+          const ahead = { ...w };
+          stroll(city, ahead, p.idle ? 0 : 1, () => 0);
+          const free = [p.want, 1, 0.5, 0].find((lane) => {
+            const q = locate(city, { ...ahead, lane });
+            return !this.blocked(q.x, q.y, q.z);
           });
-          if (free === undefined) p.dir = -p.dir as 1 | -1;
-          else p.want = free;
-          // 出現在牆裡面的：換個地方
-          if (this.blocked(x, p.y, z) && free === undefined && away > NEAR) {
-            p.e = null;
+          if (free !== undefined) p.want = free;
+          else if (this.blocked(x, p.y, z) && away > NEAR) {
+            p.at = null;
             return;
-          }
+          } else if (!w.bend) w.dir = -w.dir as 1 | -1;
         } else p.y = c.y;
       }
       // 車子靠近：停下來，太近就往旁邊跳開
       const close = away < 4.5;
       p.halt = clamp(p.halt + (close || p.idle ? dt : -dt) * 4, 0, 1);
       const go = p.v * dt * (1 - p.halt);
-      p.s += go * p.dir;
+      stroll(city, w, go, this.r);
       p.walked += go;
-      if (p.s < CORNER || p.s > e.length - CORNER) {
-        p.s = clamp(p.s, CORNER, e.length - CORNER);
-        p.dir = -p.dir as 1 | -1;
-      }
-      p.out = damp(p.out, p.want, 2.5, dt);
+      w.lane = damp(w.lane, p.want, 1.8, dt);
+      c = locate(city, w);
+      [x, z] = [c.x, c.z];
       if (away < 2.1) {
         const k = 2.1 / (away || 1);
         [x, z] = [car.x + (x - car.x) * k, car.z + (z - car.z) * k];
       }
       if (!p.idle) {
-        const yaw = Math.atan2(c.dx * p.dir, c.dz * p.dir);
+        const yaw = Math.atan2(c.dx * w.dir, c.dz * w.dir);
         p.yaw += Math.atan2(Math.sin(yaw - p.yaw), Math.cos(yaw - p.yaw)) * (1 - Math.exp(-6 * dt));
       }
       m.makeRotationY(p.yaw).setPosition(x, p.y, z);
@@ -172,7 +162,7 @@ export class CityPeople {
   }
 
   private reset(): void {
-    for (const p of this.people) p.e = null;
+    for (const p of this.people) p.at = null;
     this.first = true;
   }
 
