@@ -22,7 +22,7 @@ interface Joint { node: number; kind: 0 | 1 | 2; a: [Line, 0 | 1]; b: [Line, 0 |
 
 /**
  * 由路緣 (x, z) 往外 max 公尺內，第一次碰到別條路是多遠；沒有是 Infinity。
- * 接在同一個節點的路只算它自己的範圍，不算端點外面的圓弧（不然直直接過去的地方會斷掉）
+ * 接在同一個節點的路，端點外面的圓弧少算 0.3 m（不然直直接過去的地方會斷掉）
  */
 function lane(city: City, e: Edge, x: number, y: number, z: number, ux: number, uz: number, max: number): number {
   const list = city.around(x, z);
@@ -46,9 +46,8 @@ function lane(city: City, e: Edge, x: number, y: number, z: number, ux: number, 
       for (const [px, pz, py, dx, dz, dy, l2, w, dw, more, first, last] of near) {
         const [ax, az] = [x + ux * d - px, z + uz * d - pz];
         const raw = (ax * dx + az * dz) / l2;
-        if ((raw < 0 && first) || (raw > 1 && last)) continue;
         const t = raw < 0 ? 0 : raw > 1 ? 1 : raw;
-        const r = w + dw * t + more;
+        const r = w + dw * t + ((raw < 0 && first) || (raw > 1 && last) ? -0.3 : more);
         if ((ax - dx * t) ** 2 + (az - dz * t) ** 2 < r * r && Math.abs(py + dy * t - y) < 1.5) return d;
       }
   return Infinity;
@@ -58,6 +57,7 @@ export function planWalks(city: City, tile: (i: number, j: number) => CityTileDa
   // 房子的牆：20 m 一格
   const BIN = 20;
   const walls = new Map<number, number[]>();
+  const spikes: number[] = [];
   const key = (x: number, z: number) => (Math.floor(x / BIN) + 4000) * 8192 + Math.floor(z / BIN) + 4000;
   const T = city.info.tile;
   const [bx, bz, cx, cz] = city.info.bounds;
@@ -71,17 +71,36 @@ export function planWalks(city: City, tile: (i: number, j: number) => CityTileDa
         if (!s) continue;
         houses++;
         for (const [q, a] of s.ring.entries()) {
+          spikes.push(a[0], a[1]);
           const c = s.ring[(q + 1) % s.ring.length];
           const seen = new Set<number>();
           const n = Math.ceil(Math.hypot(c[0] - a[0], c[1] - a[1]) / 5) + 1;
           for (let r = 0; r <= n; r++) seen.add(key(a[0] + ((c[0] - a[0]) * r) / n, a[1] + ((c[1] - a[1]) * r) / n));
-          for (const id of seen) walls.get(id)?.push(a[0], a[1], c[0], c[1]) ?? walls.set(id, [a[0], a[1], c[0], c[1]]);
+          for (const id of seen) walls.get(id)?.push(a[0], a[1], c[0], c[1], NaN) ?? walls.set(id, [a[0], a[1], c[0], c[1], NaN]);
         }
       }
     }
   note(`房子 ${houses} 棟`);
+  // 橋、引道、擋土牆的護欄也是牆
+  for (const e of city.edges) {
+    if (e.tunnel) continue;
+    for (const k of [1, -1])
+      for (const [a, b] of railRuns(city, e, k)) {
+        const n = Math.max(1, Math.ceil((b - a) / 6));
+        let last = rim(city, e, k, a, 0);
+        for (let q = 1; q <= n; q++) {
+          const now = rim(city, e, k, a + ((b - a) * q) / n, 0);
+          for (const id of new Set([0, 0.5, 1].map((t) => key(last[0] + (now[0] - last[0]) * t, last[2] + (now[2] - last[2]) * t)))) {
+            const v = [last[0], last[2], now[0], now[2], (last[1] + now[1]) / 2];
+            walls.get(id)?.push(...v) ?? walls.set(id, v);
+          }
+          last = now;
+        }
+      }
+  }
+  note('護欄');
   /** 從 (x, z) 往 (ux, uz) 走多遠會碰到牆 */
-  const wall = (x: number, z: number, ux: number, uz: number, max: number): number => {
+  const wall = (x: number, z: number, ux: number, uz: number, max: number, y = NaN): number => {
     let best = max;
     const done = new Set<number>();
     for (let d = 0; d <= max + 2; d += 2) {
@@ -91,7 +110,9 @@ export function planWalks(city: City, tile: (i: number, j: number) => CityTileDa
         done.add(id);
         const w = walls.get(id);
         if (!w) continue;
-        for (let q = 0; q < w.length; q += 4) {
+        for (let q = 0; q < w.length; q += 5) {
+          // 護欄：高低差太多的是上下層
+          if (Math.abs(w[q + 4] - y) > 2.6) continue;
           // 牆角也要算：前後各留 0.3 m
           const [ax, az, dx, dz] = [w[q] - x, w[q + 1] - z, w[q + 2] - w[q], w[q + 3] - w[q + 1]];
           const l = Math.hypot(dx, dz) || 1;
@@ -123,8 +144,8 @@ export function planWalks(city: City, tile: (i: number, j: number) => CityTileDa
         if (m > 1.35) return 0;
         const [ux, uz] = [(x1 - x) / m, (z1 - z) / m];
         // 前後半步也看：突出的牆角很窄，只看取樣點會漏掉
-        let house = wall(x, z, ux, uz, LOOK);
-        for (const d of [-1, -0.5, 0.5, 1]) house = Math.min(house, wall(x - uz * d, z + ux * d, ux, uz, house));
+        let house = wall(x, z, ux, uz, LOOK, y);
+        for (const d of [-1, -0.5, 0.5, 1]) house = Math.min(house, wall(x - uz * d, z + ux * d, ux, uz, house, y));
         let free = Math.min(CAP[e.cls], house - 0.04);
         if (house < LOOK) near++;
         // 房子之前先碰到別的車道：中間是分隔島，不是人行道
@@ -136,6 +157,9 @@ export function planWalks(city: City, tile: (i: number, j: number) => CityTileDa
         if (rails.some(([a, b]) => at > a - 3 && at < b + 3)) return 0;
         for (let d = 0.4; free >= MIN && d <= free + 0.2; d += 0.6) {
           const [px, pz] = [x + ux * d, z + uz * d];
+          // 急彎的內側：同一條路折回來
+          const own = city.nearest(px, pz, y, 14, (o) => o === e, 1.5);
+          if (own && own.distance < own.half - 0.1) free = d - 0.6;
           const over = city.nearest(px, pz, null, 14, (o) => o !== e && (o.bridge || o.tunnel));
           if ((over && over.distance < over.half + 0.6 && over.y - y < 4.2 && over.y - y > -4) || city.pads.some((p) => Math.hypot((p.x0 + p.x1) / 2 - px, (p.z0 + p.z1) / 2 - pz) < Math.hypot(p.x1 - p.x0, p.z1 - p.z0) / 2 + p.half + 1)) free = d - 0.6;
         }
@@ -145,6 +169,16 @@ export function planWalks(city: City, tile: (i: number, j: number) => CityTileDa
       if (near < s.length * 0.25) continue;
       if (raw.some((v) => v >= MIN)) lines.set(`${e.id},${k}`, { e, k, s, raw, from: 0, to: e.length, lo: 9, hi: 9 });
     }
+  }
+  // 又尖又細的牆角會從取樣點中間漏掉：每個牆角再對一次
+  for (let q = 0; q < spikes.length; q += 2) {
+    const [x, z] = [spikes[q], spikes[q + 1]];
+    const n = city.nearest(x, z, null, 14, (e) => lines.has(`${e.id},1`) || lines.has(`${e.id},-1`));
+    if (!n || n.distance > n.half + 3.2) continue;
+    const l = lines.get(`${n.edge.id},${(x - n.x) * -n.dz + (z - n.z) * n.dx > 0 ? 1 : -1}`);
+    l?.s.forEach((s, i) => {
+      if (Math.abs(s - n.s) < STEP * 1.05) l.raw[i] = Math.min(l.raw[i], Math.max(0, n.distance - n.half - 0.05));
+    });
   }
   note(`量完 ${lines.size} 側`);
   // ── 路口 ──
@@ -178,8 +212,10 @@ export function planWalks(city: City, tile: (i: number, j: number) => CityTileDa
       const flat = gap > 2.5 && gap < 3.8;
       const f = flat ? null : elbow(city, node, p, q);
       if (a && b && flat) {
-        const w = Math.min(narrow(a, p.end, 0, 5), narrow(b, q.end, 0, 5));
-        const skew = Math.abs(p.w - q.w) > 0.3 ? Math.min(5, Math.abs(p.w - q.w) * 1.6) : 0;
+        // 一寬一窄：窄的那邊要讓開寬的路端點的圓弧，斜斜接過去
+        const [big, small] = [Math.max(p.w, q.w), Math.min(p.w, q.w)];
+        const skew = big - small > 0.25 ? Math.min(9, Math.sqrt(big * big - small * small) + 0.3) : 0;
+        const w = Math.min(narrow(a, p.end, skew + STEP, skew + 6), narrow(b, q.end, skew + STEP, skew + 6));
         if (w >= MIN) {
           trim(a, p.end, skew, w);
           trim(b, q.end, skew, w);

@@ -357,6 +357,16 @@ kbd {
 .specs dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
 .specs dd:first-of-type { grid-column: 2 / -1; }
 
+/* 矮的視窗：圖縮小、選項至少留兩行，放不下就整頁捲動，文字不互相重疊 */
+@media (max-height: 760px) {
+  .menu:not(.compact) { overflow-y: auto; scrollbar-width: thin; padding-top: 24px; }
+  .menu:not(.compact) > * { flex-shrink: 0; }
+  .menu:not(.compact) > ul { flex: 0 1 auto; min-height: min(96px, 30vh); }
+  .menu header { margin-bottom: 12px; }
+  .radar { width: 180px; }
+  .specs { margin: 4px 14px 10px; line-height: 1.45; font-size: 14px; }
+}
+
 /* 照片模式：小面板靠左下，畫面大部分留給構圖 */
 .menu.compact {
   inset: auto auto 20px 20px;
