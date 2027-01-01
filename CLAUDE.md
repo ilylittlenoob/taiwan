@@ -33,6 +33,7 @@
 - `python3 tools/fetch-scenery.py` 下載國道兩側的建築與土地使用，`python3 tools/build-scenery.py` 產生 `public/levels/highway/scenery/`（4 km 一格，約 9 分鐘；輪廓資料漏掉的房子依門牌補上，規則和城市共用 `tools/infill_core.py`；`ONLY=格子,格子` 加上輸出資料夾可以只試幾格。景觀沒有碰撞體，掃描可用 `--no-drive`；重建後開發伺服器要重開）。檢視時可用 `/?level=highway&month=6` 指定水田的月份
 
 - **駕駛角色**（動漫風，使用者決定不做寫實真人）：`bash tools/fetch-anime.sh` 下載 VRoid 官方範例模型到 `data/anime/`（不提交）；`BPY_PYTHON=<python> node tools/build-human.mjs [a-face,a-hair-bob,c-fit-pilot,…] [--lod 0,1,2]` 產生可以混搭的零件 `public/models/human/<零件>-<0..2>.glb`（全部約 4 分鐘）：臉 `a`、`b`（女）、`c`（男），髮型 `hair-long|short|bob|tails|crop`、衣服 `fit-own|street|pilot` 各有女（a）、男（c）兩種身體。零件的內容寫在 `tools/blender/anime.py`（`BASES`、`--piece`）、`locks.py`（`STYLES`、`gather`）、`outfit.py`（`MAKE`）。`node tools/build-helmet.mjs` 由 Apex F 取出安全帽。路人仍用 `anime.py --who`（`PEOPLE`）。看坐在車裡的樣子用下面的動作檢視頁（`&who=sora-pilot` 或角色碼，`view=face|bust|side`）
+- **服裝庫**：`node tools/build-wardrobe.mjs <圖庫的 data 資料夾>`（需要 `opencc-js`，`OPENCC=<套件資料夾>`）把「AI 姿勢圖庫中文版」的文字標籤換成「自由搭配」的款式代碼，寫出 `src/driver/wardrobe/library.json`（不含圖片；內衣睡衣、泳裝、性感穿搭與標示敏感的不收）。看衣服：`/debug/wear.html?sets=[{"ok":"coat"},{"bk":"kimono"}]&cols=7&who=mio&yaw=0.3&view=all|top|head|feet|low&pose=walk&lod=0|1|2`（寫代號，沒寫的用預設）
 - 駕駛動作檢視：`/debug/driver.html?car=kaze86&view=cockpit|look|over|hands|rim|knob|feet|side|inner|front|outside&height=1.75`，按鈕可用 1、0.25、0.1 倍速播放每個換檔、打方向盤、手煞車；截圖用 `&act=2-3&at=0.18&clean=1`
 - **路上的車、機車、行人**：`BPY_PYTHON=<python> node tools/build-traffic.mjs [hatch,bus,…]` 建 AI 車與機車（小客車是 `traffic_cars.py`，沿用 `street.py`；貨車客運 `traffic_heavy.py`；機車與安全帽 `traffic_scooter.py`；`traffic_bake.py` 烤成一個網格），減成三級寫進 `public/models/traffic.bin.gz`；只改減面用 `--pack`。`node tools/build-crowd.mjs [--keep]` 建路人與騎士（`anime.py` 的五個角色、三級精細度）→ `public/models/crowd.bin.gz`、`crowd.webp`。看外觀：`/debug/cars.html?traffic=1&view=rear&lod=0|1|2`、`/debug/crowd.html`
 - `npm run scan-cars`（`node tools/scan-cars.mjs --car id,id` 只查幾台，可平行）：車輛模型穿模檢查（Node）：輪胎壓縮 3 cm（紅）／8 cm（黃）含前輪打滿、排氣管露出與噴火節點、內裝穿出車身、後照鏡貼合。改 `cars/` 的外型或 `buildCar.ts` 後要紅 0（`tests/carCheck.test.ts` 也會檢查）。AI 車款一起檢查（`src/traffic/modelCheck.ts`，三級都查）：法線朝外、破洞、車燈左右都有、尺寸與輪胎著地
@@ -86,6 +87,7 @@
 | 動漫風駕駛：長直髮女生三套衣服（黑背心寬褲、酒紅賽車服、針織外套）、原創角色澪（藍色短髮、深藍駕駛服）、男生一套；車庫可以換駕駛 | 完成，待使用者看圖確認 |
 | 路上的車、機車、行人重做：AI 車十一款與機車改用 Blender 建模，路人與騎士是和駕駛同一套的動漫人物，有走路、等紅燈、撐傘、騎車、摔倒的動作；山路的遊客與單車騎士一起換掉 | 完成，待使用者看圖確認 |
 | 「角色」頁：性別與臉型、身材（身材範本、身高、體重、肌肉、肩寬、胸腰臀圍、四肢粗細與長度…）、五官、膚色、髮型髮色、眼睛、服裝配色、手套、安全帽；即時預覽、存多組、角色碼、匯入自己的 .glb／.vrm | 完成，待使用者看圖確認 |
+| 服裝庫與「自由搭配」：上衣、外套、下身、鞋襪、帽子與配件 32 項各自挑（二十多種花樣、四十種顏色），一千四百多套現成搭配可以分類瀏覽與搜尋；男女、各種身材都能穿，坐車、走路都跟著動 | 完成，待使用者看圖確認 |
 | 下車走動（F，走、跑、回到車旁上車）、暫停選單直接換車 | 完成，待試玩 |
 | 自動駕駛（G：照導航開，紅綠燈、讓路、變換車道、閃障礙、急彎倒車調整、自己開出車庫；國道與山路也可以）、定速跟車（H）、自動緊急煞車、保守／一般／積極三種開法 | 完成，待試玩（只用模擬與瀏覽器測過） |
 | 駕駛角色其餘階段：後照鏡與車窗反射看得到駕駛 | 未開始，每階段等使用者確認 |
@@ -190,6 +192,7 @@ src/
     Driver.ts          全部動作：換手、換檔、手煞車、踏板、座椅調整、身體（純計算）；measure.ts 由網格量手指粗細
     DriverVisual.ts    載入模型、套到骨頭、轉動檔桿與踏板；check.ts 穿模檢查（scan-cars 會跑）
     look.ts            角色的全部項目 `FIELDS`、現成的角色 `PRESETS`、身材範本、角色碼（純計算）；store.ts 存起來的角色
+    wardrobe/          自由搭配的衣服與服裝庫
     figure.ts          體型與五官：整個空間連續變形（純計算）；assemble.ts 把零件組成一個人並套上變形
     toon.ts wear.ts    著色、換顏色、描邊、安全帽；Studio.ts 「角色」頁站著的預覽；adopt.ts 匯入自己的模型
   nav/                 跨城市導航：journey.ts（規劃）、links.json（接點）、Finder.ts（全島搜尋）、scoutWorker.ts（下哪個交流道）
@@ -252,6 +255,7 @@ tests/
 - **駕駛**：人物只跟著物理做動作，不可反過來拖慢操作。車上會動的節點：`shift_lever`、`handbrake_lever`、`pedal_clutch/brake/throttle`、`seat_driver`（`Cabin.node` 產生）；掛載點的數字由 `<python> tools/blender/street.py --car <id> --lod 2 --driver` 印出。車內鏡頭在角色的眼睛，只藏頭部的材質（`DriverVisual` 的 `HEAD`）。改動後 `scan-cars` 用 1.50、1.75、1.95 m 與最極端的兩種身材各播一遍全部動作，`tests/driver.test.ts` 檢查時間軸。新的車一定要填 `CarSpec.driver`：座椅、踏板、排檔桿用 `Cabin.node` 做成會動的節點，數字由建車腳本加 `--driver` 印出（四台原創車也是）。膝蓋會碰到方向盤時 `Driver` 會自動調高轉向柱。
 - **角色模型**：來源是 VRoid 官方範例（AvatarSample_A、B、C），可修改、可再散布、可商用，但不可用於仇恨或反社會用途。`anime.py` 把骨架換成駕駛動作用的名稱（手臂與腿各分兩節），頭髮、裙子的骨頭併進身體；每個頂點都要有權重（沒有的會拉成長刺）。臉有眨眼的形狀（`blink`），不減面。衣服鞋子不可有品牌標誌；角色一律原創，不做現成動漫作品的人物。
 - **角色的衣服與著色**：自己做的衣服在 `tools/blender/outfit.py`（由身體網格長出來，`MAKE` 加一個函式就是一套新衣服；胸前用 `span` 撐平、`soften` 抹平權重，坐下來才不會擠出摺痕）。著色與描邊在 `src/driver/toon.ts`：用場景原本的燈光與陰影，只把明暗交界收俐落。現成的駕駛列在 `look.ts` 的 `PRESETS`，新增後 `scan-cars` 會一起檢查。
+- **自由搭配**（`src/driver/wardrobe/`，純計算）：衣服不是模型檔，載入角色時由身體網格（零件 `a-fit-base`、`c-fit-base`）長出來。`options.ts` 全部選項（接在 `FIELDS` 後面，只能往後加），`mannequin.ts` 量身體、`sew.ts` 剪裁、`trimmings.ts` 帽子與配件、`shoes.ts` 鞋子、`clothe.ts` 合成網格並經過體型變形，`weave.ts` 的花樣在 shader 裡以公尺計算，`library.ts` 讀服裝庫。剪裁一律用布片的 `q`（皮膚上的位置）；貼在衣服表面的東西用 `front`、`strip`、`patch`，不可自己讀高度圖（查不到時會飛到身體後面）。被外層蓋住的裡層要 `trimUnder`。大袖與披帛掛在 `drapeL/R` 骨頭上（`rig.ts` 的 `hang`，永遠往下垂）；後背包、燕尾這種坐下會卡到椅子的放 `stow`，坐車時不畫。改了要跑 `tests/wardrobe.test.ts` 與 `scan-cars`。
 - **自訂角色**：`settings.driver` 存現成角色的代號或角色碼（`look.ts` 的 `encodeLook`）；`FIELDS` 已發布，項目與選項只能往後加。體型與五官不是 shape key：`figure.ts` 的 `warpOf` 是一個連續、不翻面的空間變形，身體、衣服、頭髮、關節全部經過它，所以衣服自動跟著變；改了要看 `tests/people.test.ts`（行列式要大於 0.25），再跑 `scan-cars`（最矮瘦、最高壯各坐一次每台車）。換顏色在 `toon.ts` 的 `dyeing`：頭髮貼圖只有深淺、皮膚貼圖的透明度標出頭皮上的頭髮、駕駛服貼圖是四個分區；用 `userData.patch` 讓低畫質的材質也有效。匯入的模型由 `adopt.ts` 依 VRM 對照表或骨頭名稱換成駕駛的骨架，只存在 IndexedDB，不可上傳
 - **路上的車與人**：`src/traffic/baked.ts` 讀 `traffic.bin.gz`，每款一個網格、一種材質（顏色、車燈種類寫在頂點），`src/crowd/Crowd.ts` 讀 `crowd.bin.gz`；`main.ts` 要先載入才能建關卡（測試由 `tests/setup.ts` 載入）。會動的人與車要加進 `sun.movers`。改動作後看 `tests/crowd.test.ts`（腳不可滑、不可離地、手要握到把手）；減面、烘焙後看 `tests/modelCheck.test.ts` 並三級都截圖看過。
 - **每輪一具馬達**（Volt X，`drive.awd.quad`）：`VehicleSim.quadSplit` 依各輪負重、側向力用剩的抓地力分配扭力，過彎外側多推（`awd.yaw`），沒有差速器，循跡控制由各輪自己收力。儀表是 `screen: 'volt'`，造型額外零件在 `tools/blender/street_extra.py`（Dirt Hunter 的燈架、進氣斗也在這裡）。看 `tests/newCars.test.ts`。

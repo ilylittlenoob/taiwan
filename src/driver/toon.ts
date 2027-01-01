@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { glowLit, type CabinGlow } from '../vehicle/glbCar';
+import { WEAVE, WEAVE_GLOW, WEAVE_HEAD, WEAVE_VERTEX } from './wardrobe/weave';
 import { CLOTHS, EYES, FACES, GLOVES, HAIRS, OUTFITS, SKINS, SUITS, type Look } from './look';
 
 /** 換顏色用的資料：角色設定，加上建模姿勢的手腕位置與下巴高度 */
@@ -7,6 +8,7 @@ export interface Dye {
   look: Look;
   wrist: number;
   chin: number;
+  bare?: [number, number, number] | null;
 }
 
 /** 貼圖原本的膚色（sRGB）：臉三張、身體兩副 */
@@ -15,7 +17,9 @@ const linear = (hex: number) => new THREE.Color(hex);
 const ratio = (to: THREE.Color, from: THREE.Color) => new THREE.Color(to.r / from.r, to.g / from.g, to.b / from.b);
 
 /** 各材質要加的 shader：在 map 之後改 diffuseColor */
-function dyeing(name: string, d: Dye): { uniforms: Record<string, THREE.IUniform>; code: string; key: string } | null {
+interface Patch { uniforms: Record<string, THREE.IUniform>; code: string; key: string; vertex?: { head: string; body: string }; head?: string }
+function dyeing(name: string, d: Dye, ink: boolean): Patch | null {
+  if (name.startsWith('weave')) return { uniforms: {}, code: WEAVE + (ink ? '' : WEAVE_GLOW), key: `weave${+ink}`, vertex: WEAVE_VERTEX, head: WEAVE_HEAD };
   const { look } = d;
   const hair = linear(HAIRS[look.hair].color!);
   const tips = look.tips ? linear(HAIRS[look.tips - 1].color!) : hair;
@@ -24,15 +28,17 @@ function dyeing(name: string, d: Dye): { uniforms: Record<string, THREE.IUniform
   if (name === 'skin' || name === 'skin_head') {
     const was = SKIN_WAS[name === 'skin' ? `body_${face === 'c' ? 'c' : 'a'}` : face];
     const glove = name === 'skin' && look.glove ? linear(GLOVES[look.glove].color!) : null;
+    const bare = name === 'skin' ? d.bare : null;
     return {
-      uniforms: { uTone: { value: ratio(linear(SKINS[look.skin].color!), linear(was)) }, uHair: { value: hair }, uGlove: { value: glove ?? new THREE.Color() }, uWrist: { value: d.wrist - 0.012 } },
+      uniforms: { ...(bare ? { uBare: { value: new THREE.Vector3(...bare) }, uFlesh: { value: linear(was) } } : {}), uTone: { value: ratio(linear(SKINS[look.skin].color!), linear(was)) }, uHair: { value: hair }, uGlove: { value: glove ?? new THREE.Color() }, uWrist: { value: d.wrist - 0.012 } },
       // 畫在皮膚上的深色衣物不跟著膚色變；透明度記著哪裡是頭髮
-      code: `float l = dot(diffuseColor.rgb, ${LUM});
+      code: `${bare ? 'float limb = max(smoothstep(uBare.x - 0.01, uBare.x - 0.03, vBind.y), max(smoothstep(uBare.y + 0.02, uBare.y + 0.04, vBind.y), smoothstep(0.13, 0.15, abs(vBind.x)))) * smoothstep(uBare.z + 0.0, uBare.z - 0.03, vBind.y) * smoothstep(uWrist - 0.02, uWrist - 0.06, abs(vBind.x));\n diffuseColor.rgb = mix(diffuseColor.rgb, uFlesh * (INKED), limb);'.replace('INKED', ink ? 'vec3(0.3, 0.2, 0.2)' : 'vec3(0.86, 0.73, 0.66)') : ''}
+        float l = dot(diffuseColor.rgb, ${LUM});
         vec3 flesh = diffuseColor.rgb * mix(vec3(1.0), uTone, smoothstep(0.07, 0.2, l));
         float scalp = clamp((1.0 - diffuseColor.a) / 0.5, 0.0, 1.0);
         diffuseColor = vec4(mix(flesh, strand(uHair, 0.16), scalp), 1.0);
         ${glove ? 'float g = abs(vBind.x) - uWrist; if (g > 0.0) diffuseColor.rgb = uGlove * (0.72 + 0.28 * smoothstep(0.0, 0.5, l)) * (g < 0.011 ? 1.35 : 1.0) * (g > 0.011 && g < 0.0135 ? 0.5 : 1.0);' : ''}`,
-      key: `skin${+!!glove}`,
+      key: `skin${+!!glove}${+!!bare}${+ink}`,
     };
   }
   if (name === 'hair')
@@ -78,7 +84,7 @@ const STRAND = `vec3 strand(vec3 c, float l) { float k = pow(l / 0.214, 0.8); re
 
 /** 換顏色：在貼圖之後改。低畫質換成 Lambert 材質時由 cheapen 再套一次（userData.patch） */
 export function dye(mat: THREE.Material, d: Dye): void {
-  const x = dyeing(mat.name.replace(/_ink$/, ''), d);
+  const x = dyeing(mat.name.replace(/_ink$/, ''), d, mat.name.endsWith('_ink'));
   if (mat.name.startsWith('suit') && (mat as THREE.MeshStandardMaterial).map) {
     // 分區的比例不是顏色
     const m = mat as THREE.MeshStandardMaterial;
@@ -93,10 +99,10 @@ export function dye(mat: THREE.Material, d: Dye): void {
     to.onBeforeCompile = (s, r) => {
       base.call(to, s, r);
       Object.assign(s.uniforms, x.uniforms);
-      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 bind;\nvarying vec3 vBind;').replace('#include <begin_vertex>', '#include <begin_vertex>\n vBind = bind;');
+      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 bind;\nvarying vec3 vBind;\n' + (x.vertex?.head ?? '')).replace('#include <begin_vertex>', `#include <begin_vertex>\n vBind = bind; ${x.vertex?.body ?? ''}`);
       const types = Object.entries(x.uniforms).map(([k, u]) => `uniform ${typeof u.value === 'number' ? 'float' : 'vec3'} ${k};`).join('\n');
       s.fragmentShader = s.fragmentShader
-        .replace('#include <common>', `#include <common>\nvarying vec3 vBind;\n${types}\n${STRAND}`)
+        .replace('#include <common>', `#include <common>\nvarying vec3 vBind;\n${types}\n${STRAND}\n${x.head ?? ''}`)
         .replace('#include <map_fragment>', `#include <map_fragment>\n { ${x.code} }`);
     };
     const was = key();

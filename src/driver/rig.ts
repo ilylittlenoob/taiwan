@@ -20,6 +20,8 @@ export class Rig {
   private readonly turns: Quat[] = [];
   private readonly given: boolean[] = [];
   private readonly at: V3[] = [];
+  /** 大袖子垂下來的布：左邊 1、右邊 -1、其他 0 */
+  private readonly drape: number[] = [];
   /** 根骨頭的父節點（骨架外層）相對於角色座標 */
   private readonly frame = new THREE.Matrix4();
   private readonly frameRot = new Q();
@@ -49,6 +51,7 @@ export class Rig {
       this.restRot.push(q);
       this.turns.push(new Q());
       this.given.push(false);
+      this.drape.push(b.name === 'drapeL' ? 1 : b.name === 'drapeR' ? -1 : 0);
       this.at.push(p.clone());
     });
     bones.forEach((b, i) => {
@@ -93,6 +96,14 @@ export class Rig {
     return this.turns[this.i(name)];
   }
 
+  /** 大袖子不跟著手臂轉，永遠往下垂；手臂放下時布面轉到身體側面 */
+  private hang(i: number, p: number): void {
+    const side = this.drape[i];
+    const d = new V(side, 0, 0).applyQuaternion(this.turns[p]);
+    d.set(d.x, 0, d.z + 0.5).normalize();
+    this.turns[i].setFromAxisAngle(d.set(0, 1, 0), Math.atan2(-d.z * side, d.x * side));
+  }
+
   /** 由根往下算出全部關節。upto 給名字時只算到那裡為止的祖先鏈 */
   solve(): void {
     const v = new V();
@@ -100,7 +111,8 @@ export class Rig {
       const p = this.parent[i];
       if (p < 0) this.at[i].copy(this.origin);
       else {
-        if (!this.given[i]) this.turns[i].copy(this.turns[p]);
+        if (this.drape[i]) this.hang(i, p);
+        else if (!this.given[i]) this.turns[i].copy(this.turns[p]);
         this.at[i].copy(this.at[p]).add(v.copy(this.rest[i]).sub(this.rest[p]).applyQuaternion(this.turns[p]));
       }
     }

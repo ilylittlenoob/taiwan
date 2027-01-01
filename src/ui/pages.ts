@@ -561,6 +561,7 @@ function aboutPage(): MenuPage {
       <h3>資料來源</h3>
       <p>道路與地標位置：© OpenStreetMap contributors（ODbL）</p>
       <p>駕駛的人物模型：改自 VRoid Project（pixiv）的範例模型 AvatarSample_A、B、C</p>
+      <p>服裝庫的服裝名稱與搭配：<a href="https://github.com/anhao/ai-pose-gallery-zh" target="_blank" rel="noreferrer">AI 姿勢圖庫中文版</a>（Anhao，MIT），原始資料來自 ギア（@giaaibusi）、たき AI（@taki_auto）CharaDB、shisei（CC0）。遊戲只用文字標籤，衣服由程式產生，不含圖庫的圖片。</p>
       <p>出發地點的地址查詢：<a href="https://nominatim.openstreetmap.org/" target="_blank" rel="noreferrer">Nominatim</a>，© OpenStreetMap contributors（ODbL）。只有按下「搜尋」、而且遊戲內建的門牌找不到時才會連線。</p>
       <p>地形高程：內政部地政司 20m DTM（政府資料開放授權條款第1版）</p>
       <p>各城市與國道兩旁的道路、建築與土地使用：Overture Maps Foundation、© OpenStreetMap contributors（ODbL）；部分建築輪廓與樓高來自 Zenodo 8174931（CC BY 4.0）；地表覆蓋來自 ESA WorldCover（CC BY 4.0）</p>

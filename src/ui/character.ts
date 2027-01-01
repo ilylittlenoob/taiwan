@@ -1,8 +1,9 @@
 import { clamp } from '../core/math';
 import { borrowed, importFile } from '../driver/adopt';
-import { decodeLook, encodeLook, FACES, FIELDS, LOOK_PAGES, lookOf, MID, PRESETS, randomLook, sameLook, shaped, SHAPES, shapeOf, showLook, sizeOf, type Look, type LookField, type LookPage } from '../driver/look';
+import { decodeLook, encodeLook, FACES, FIELDS, LOOK_PAGES, lookOf, MID, MIX, PRESETS, randomLook, sameLook, shaped, SHAPES, shapeOf, showLook, sizeOf, type Look, type LookField, WARDROBE_PAGES } from '../driver/look';
 import { change, drop, keep, MOST, nameOf, saved } from '../driver/store';
 import { SHOTS, type Shot } from '../driver/Studio';
+import { findOutfits, library, loadLibrary, wear, wearing, type Outfit } from '../driver/wardrobe/library';
 import type { MenuItem, MenuPage } from './Menu';
 import type { GameActions } from './pages';
 
@@ -49,13 +50,77 @@ const shotItem = (a: GameActions): MenuItem => ({
 
 const CLOSE: Record<keyof typeof LOOK_PAGES, Shot> = { body: 0, face: 2, hair: 1, wear: 0 };
 
-function groupPage(a: GameActions, id: LookPage & keyof typeof LOOK_PAGES): () => MenuPage {
+// ── 服裝庫 ──
+/** 一頁幾套 */
+const PAGE = 12;
+const mixed = (l: Look): Look => (l.outfit === MIX ? l : { ...l, outfit: MIX });
+function readLibrary(a: GameActions): void {
+  if (!library()) loadLibrary().then(() => a.menu.refresh(), () => { note = '服裝庫下載失敗，請再試一次'; a.menu.refresh(); });
+}
+
+/** 一批衣服，分頁列出；at 記住翻到第幾頁 */
+function rackPage(a: GameActions, title: string, outfits: readonly Outfit[], at: { page: number }): MenuPage {
+  const pages = Math.max(1, Math.ceil(outfits.length / PAGE));
+  const l = now(a);
+  return {
+    title,
+    items: [
+      ...(pages > 1 ? [{ label: '頁', value: () => `${at.page + 1}／${pages}`, hint: `共 ${outfits.length} 套`, change: (d: 1 | -1) => { at.page = (at.page + d + pages) % pages; a.menu.refresh(); } }] : []),
+      ...outfits.slice(at.page * PAGE, (at.page + 1) * PAGE).map((o): MenuItem => ({
+        label: o.name, hint: `圖庫編號 ${o.id}。穿上後可以在上衣、外套、下身…各頁繼續改`, value: () => (wearing(l, o, MIX) ? '穿著' : ''), confirm: () => { put(a, wear(now(a), o, MIX)); a.menu.refresh(); },
+      })),
+      shotItem(a),
+    ],
+  };
+}
+
+function libraryPage(a: GameActions): MenuPage {
+  const racks = library();
+  readLibrary(a);
+  const open = (title: string, outfits: readonly Outfit[]) => { const at = { page: 0 }; a.menu.push(() => rackPage(a, title, outfits, at)); };
+  return {
+    title: '服裝庫',
+    body: `<p>依「AI 姿勢圖庫中文版」每套衣服的文字標籤，用遊戲裡的款式與顏色配出來的，和圖片不會完全一樣。</p>${note ? `<p class="share">${note}</p>` : racks ? '' : '<p>讀取中…</p>'}`,
+    leave: () => { note = ''; },
+    items: racks ? [
+      { label: '搜尋', hint: '例如：百褶裙、旗袍、紅色 大衣', confirm: () => {
+        const text = prompt('要找什麼衣服？');
+        if (!text?.trim()) return;
+        const found = findOutfits(racks, text);
+        note = found.length ? '' : '找不到，換個說法試試';
+        if (found.length) open(`搜尋（${found.length} 套）`, found);
+        else a.menu.refresh();
+      } },
+      { label: '隨便挑一套', confirm: () => { put(a, anyOutfit(now(a))); a.menu.refresh(); } },
+      ...racks.map((r): MenuItem => ({ label: r.label, value: () => `${r.outfits.length} 套`, confirm: () => open(r.label, r.outfits) })),
+      shotItem(a),
+    ] : [{ label: '返回', confirm: () => a.menu.back() }],
+  };
+}
+
+function anyOutfit(l: Look): Look {
+  const all = library()?.flatMap((r) => r.outfits);
+  return all ? wear(l, all[Math.floor(Math.random() * all.length)], MIX) : l;
+}
+
+const NEAR: Record<keyof typeof WARDROBE_PAGES, Shot> = { top: 1, outer: 1, bottom: 0, feet: 0, extra: 1 };
+/** 「服裝」頁最上面：服裝庫與自由搭配的各頁 */
+const wardrobeItems = (a: GameActions): MenuItem[] => [
+  { label: '服裝庫', hint: '一千四百多套現成的搭配，可以搜尋', confirm: () => a.menu.push(() => libraryPage(a)) },
+  ...(Object.keys(WARDROBE_PAGES) as (keyof typeof WARDROBE_PAGES)[]).map((id): MenuItem => ({
+    label: `自由搭配：${WARDROBE_PAGES[id]}`,
+    hint: now(a).outfit === MIX ? undefined : '進去後會換成自由搭配',
+    confirm: () => { put(a, mixed(now(a))); a.studio.shot(NEAR[id]); a.menu.push(groupPage(a, id)); },
+  })),
+];
+
+function groupPage(a: GameActions, id: keyof typeof LOOK_PAGES | keyof typeof WARDROBE_PAGES): () => MenuPage {
   return () => {
     const fields = FIELDS.filter((f) => f.page === id);
     const sliders = fields.filter((f) => !f.options);
     const shape = shapeOf(now(a));
     return {
-      title: LOOK_PAGES[id],
+      title: { ...LOOK_PAGES, ...WARDROBE_PAGES }[id],
       leave: () => a.studio.shot(0),
       items: [
         ...(id === 'body' && FACES[now(a).base].id !== 'own' ? [{
@@ -64,6 +129,7 @@ function groupPage(a: GameActions, id: LookPage & keyof typeof LOOK_PAGES): () =
           value: () => (shape < 0 ? '自訂' : SHAPES[shape].label),
           change: (d: 1 | -1) => put(a, shaped(now(a), shape < 0 ? 0 : (shape + d + SHAPES.length) % SHAPES.length)),
         }] : []),
+        ...(id === 'wear' && FACES[now(a).base].id !== 'own' ? wardrobeItems(a) : []),
         ...fields.map((f) => fieldItem(a, f)),
         shotItem(a),
         ...(sliders.length ? [{ label: '這一頁還原', hint: '滑桿全部回到中間', confirm: () => { put(a, { ...now(a), ...Object.fromEntries(sliders.map((f) => [f.key, MID])) }); a.menu.refresh(); } }] : []),
@@ -168,7 +234,7 @@ export function characterPage(a: GameActions): MenuPage {
       ...(Object.keys(LOOK_PAGES) as (keyof typeof LOOK_PAGES)[]).map((id): MenuItem => ({ label: LOOK_PAGES[id], confirm: () => { a.studio.shot(CLOSE[id]); a.menu.push(groupPage(a, id)); } })),
       shotItem(a),
       { label: '我的角色', hint: '存檔、命名、切換、分享', confirm: () => a.menu.push(() => savedPage(a)) },
-      { label: '隨機', hint: '隨便變一個看看', confirm: () => { put(a, randomLook(Math.floor(Math.random() * 2 ** 31))); a.menu.refresh(); } },
+      { label: '隨機', hint: '隨便變一個看看', confirm: () => { readLibrary(a); const l = randomLook(Math.floor(Math.random() * 2 ** 31)); put(a, l.outfit === MIX ? anyOutfit(l) : l); a.menu.refresh(); } },
       { label: '放棄修改', hint: '回到剛進來時的樣子', confirm: () => { put(a, lookOf(before)); a.menu.refresh(); } },
       { label: '匯入自己的模型', hint: '.glb 或 .vrm', confirm: () => a.menu.push(() => importPage(a)) },
       { label: '完成', confirm: () => a.menu.back() },

@@ -7,17 +7,20 @@ import type { Rig } from './rig';
 import { inkOf, toon, type Dye } from './toon';
 
 /** 頭部的材質：車內視角不畫自己的頭，戴上全罩安全帽時也收起來 */
-const HEAD = /^(skin_head|eye|lash|hair|deco|own_head)(_ink)?$/;
+const HEAD = /^(skin_head|eye|lash|hair|deco|own_head|weave_head)(_ink)?$/;
+/** 坐進車裡時收起來的配件：包包、披風、高帽子 */
+const STOW = /^weave_stow/;
 
 export interface Dressed {
   heads: THREE.Mesh[];
   lids: THREE.Mesh[];
+  stow: THREE.Mesh[];
 }
 
 /** 著色、換顏色、描邊、陰影 */
 export function dress(body: Body, look: Look, glow: CabinGlow | null, lines: boolean): Dressed {
-  const out: Dressed = { heads: [], lids: [] };
-  const dye: Dye | null = body.foreign ? null : { look, wrist: body.wrist, chin: body.chin };
+  const out: Dressed = { heads: [], lids: [], stow: [] };
+  const dye: Dye | null = body.foreign ? null : { look, wrist: body.wrist, chin: body.chin, bare: body.bare };
   for (const m of skinned(body.root)) {
     m.frustumCulled = false; // 骨頭動了以後外框不準
     m.castShadow = m.receiveShadow = true;
@@ -30,7 +33,8 @@ export function dress(body: Body, look: Look, glow: CabinGlow | null, lines: boo
     }
     const ink = lines ? inkOf(m, glow, dye) : null;
     if (ink) m.parent!.add(ink);
-    for (const o of [m, ink]) if (o && HEAD.test((o.material as THREE.Material).name)) out.heads.push(o);
+    for (const o of [m, ink]) if (o && STOW.test((o.material as THREE.Material).name)) out.stow.push(o);
+      else if (o && HEAD.test((o.material as THREE.Material).name)) out.heads.push(o);
     if (ink?.morphTargetInfluences?.length) out.lids.push(ink);
   }
   return out;

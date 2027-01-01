@@ -44,7 +44,9 @@ export class DriverVisual {
     this.driver = new Driver(this.rig, mounts, measure(model, this.rig));
     model.scale.setScalar(k);
     this.root.add(model);
-    ({ heads: this.heads, lids: this.lids } = dress(person, look, glow, lines));
+    const dressed = dress(person, look, glow, lines);
+    ({ heads: this.heads, lids: this.lids } = dressed);
+    for (const m of dressed.stow) m.removeFromParent();
     body.add(this.root);
     const fitted = (mounts.helmet && body.getObjectByName('helmet')) || null;
     if (!fitted && helmet) {

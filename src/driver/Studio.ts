@@ -44,7 +44,9 @@ export class Standing {
     let wide = 0;
     for (const m of skinned(body.root)) {
       const p = m.geometry.attributes.position;
-      if (!/^(hair|deco)$/.test((m.material as THREE.Material).name)) for (let i = 0; i < p.count; i++) if (p.getY(i) * k > (knee + hip) / 2 && p.getY(i) * k < hip + 0.08) wide = Math.max(wide, Math.abs(p.getX(i)) * k);
+      // 大袖子、背後的配件不算
+      const limit = /^weave/.test((m.material as THREE.Material).name) ? 0.3 : 9;
+      if (!/^(hair|deco|weave_stow|weave_head)$/.test((m.material as THREE.Material).name)) for (let i = 0; i < p.count; i++) if (Math.abs(p.getX(i)) < limit && p.getY(i) * k > (knee + hip) / 2 && p.getY(i) * k < hip + 0.08) wide = Math.max(wide, Math.abs(p.getX(i)) * k);
     }
     this.mover.spread = Math.max(0, wide + 0.045 * k - this.rig.restAt('upperarm01L').x - 0.06);
     this.update(0);

@@ -1,4 +1,5 @@
 import { rng } from '../core/math';
+import { PLAIN, WARDROBE_PAGES, wardrobeFields, type WardrobePage } from './wardrobe/options';
 
 /**
  * 角色自訂的全部項目（純計算）。值都是整數編號，照 FIELDS 的順序編成一串文字，存檔與切換都用它。
@@ -28,7 +29,8 @@ export interface LookField {
 }
 
 export const LOOK_PAGES = { body: '體型', face: '五官', hair: '髮型與膚色', wear: '服裝' } as const;
-export type LookPage = keyof typeof LOOK_PAGES | 'base';
+export type LookPage = keyof typeof LOOK_PAGES | 'base' | WardrobePage;
+export { WARDROBE_PAGES };
 
 /** 滑桿：0～10，中間（5）是原本的樣子 */
 export const MID = 5;
@@ -61,6 +63,7 @@ export const STYLES: readonly Choice[] = [
 ];
 export const OUTFITS: readonly Choice[] = [
   { id: 'own', label: '便服', hint: '女：針織外套與短褲。男：機能外套與工作褲' }, { id: 'street', label: '背心寬褲', hint: '細肩背心、寬褲' }, { id: 'pilot', label: '駕駛服', hint: '連身賽車服，可以換配色' },
+  { id: 'mix', label: '自由搭配', hint: '服裝庫：上衣、外套、下身、鞋襪、帽子與配件各自挑，還有一千四百多套現成的' },
 ];
 export const CLOTHS: readonly Choice[] = [
   { label: '原本的顏色' }, { label: '黑', color: 0x2c2d33 }, { label: '白', color: 0xf0efec }, { label: '灰', color: 0x8b9098 }, { label: '丹寧藍', color: 0x5b7ba6 }, { label: '深藍', color: 0x2a3b66 },
@@ -121,6 +124,7 @@ export const FIELDS: readonly LookField[] = [
   { key: 'bottom', page: 'wear', label: '下身顏色', options: CLOTHS, when: wears('own', 'street') },
   { key: 'glove', page: 'wear', label: '手套', options: GLOVES, when: made },
   { key: 'helmet', page: 'wear', label: '安全帽', hint: '全罩式；Apex F 一律戴車子附的那頂', options: HELMETS },
+  ...wardrobeFields(wears('mix')),
 ];
 
 /** 身材範本：一次設定好幾個滑桿（−5～5），套用後還能各別微調。身高、頭、手腳長度不動 */
@@ -137,6 +141,7 @@ const SHAPED = ['weight', 'muscle', 'shoulder', 'leg', 'chest', 'waist', 'hips',
 export const shapeOf = (l: Look): number => SHAPES.findIndex((s) => SHAPED.every((k) => l[k] === MID + (s.set[k] ?? 0)));
 export const shaped = (l: Look, i: number): Look => ({ ...l, ...Object.fromEntries(SHAPED.map((k) => [k, MID + (SHAPES[i].set[k] ?? 0)])) });
 
+export const MIX = OUTFITS.findIndex((o) => o.id === 'mix');
 export const fieldOf = (key: string): LookField => FIELDS.find((f) => f.key === key)!;
 export const sizeOf = (f: LookField): number => f.options?.length ?? STEPS;
 /** 滑桿的值換成 −1～1 */
@@ -144,7 +149,7 @@ export const amount = (l: Look, key: string): number => (l[key] - MID) / MID;
 export const heightOf = (l: Look): number => (HEIGHT.from + l.height) / 100;
 
 const at = (list: readonly Choice[], name: string) => Math.max(0, list.findIndex((o) => o.id === name || o.label === name));
-const make = (over: Look): Look => ({ ...Object.fromEntries(FIELDS.map((f) => [f.key, f.options ? 0 : MID])), ...over });
+const make = (over: Look): Look => ({ ...Object.fromEntries(FIELDS.map((f) => [f.key, f.options ? 0 : MID])), ...PLAIN, ...over });
 const look = (base: string, cm: number, skin: string, style: string, hair: string, iris: string, outfit: string, more: Look = {}): Look =>
   make({ base: at(FACES, base), height: cm - HEIGHT.from, skin: at(SKINS, skin), style: at(STYLES, style), hair: at(HAIRS, hair), iris: at(EYES, iris), outfit: at(OUTFITS, outfit), ...more });
 
@@ -209,6 +214,7 @@ export function randomLook(seed: number): Look {
   const r = rng(seed);
   const out: Look = {};
   for (const f of FIELDS) out[f.key] = f.options ? Math.floor(r() * f.options.length) : Math.round(MID + (r() + r() - 1) * 4);
+  Object.assign(out, PLAIN); // 衣服各項隨機會很亂，由服裝庫挑一整套（角色頁）
   out.base = Math.floor(r() * 3);
   out.height = Math.round((out.base === 2 ? 172 : 162) + (r() + r() - 1) * 12) - HEIGHT.from;
   out.skin = Math.floor(r() * r() * SKINS.length);
@@ -223,5 +229,5 @@ export function randomLook(seed: number): Look {
 export function partsOf(l: Look): { fit: string; face: string; hair: string } {
   const face = FACES[l.base].id!;
   const body = face === 'c' ? 'c' : 'a';
-  return { fit: `${body}-fit-${OUTFITS[l.outfit].id}`, face: `${face}-face`, hair: `${body}-hair-${STYLES[l.style].id}` };
+  return { fit: `${body}-fit-${OUTFITS[l.outfit].id === 'mix' ? 'base' : OUTFITS[l.outfit].id}`, face: `${face}-face`, hair: `${body}-hair-${STYLES[l.style].id}` };
 }

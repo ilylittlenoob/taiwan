@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import type { DriverInput, Hold } from './Driver';
 import { assemble, bareParts } from './assemble';
 import { DriverVisual } from './DriverVisual';
-import { FIELDS, heightOf, lookOf, MID, PRESETS, type Look } from './look';
+import { FIELDS, heightOf, lookOf, MID, MIX, PRESETS, type Look } from './look';
+import { dressed } from './wardrobe/options';
 import type { DriverMounts } from './types';
 
 /** 最矮、一般、最高的角色各檢查一次 */
@@ -13,6 +14,9 @@ const extreme = (id: string, v: number): Look => ({ ...lookOf(id), ...Object.fro
 /** 誰、多高：男性試三種身高，每個現成的角色用自己的身高，再加上最矮最小與最高最大的體型 */
 export const SITTERS: [string, Look, number][] = [
   ...PRESETS.flatMap((p) => (p.id === 'ren' ? HEIGHTS : [heightOf(p.look)]).map((h): [string, Look, number] => [p.id, p.look, h])),
+  // 自由搭配：大袖長袍與厚外套最容易碰到車內
+  ['大袖長袍', { ...lookOf('sora'), outfit: MIX, ...dressed({ tn: 'cross', ts: 'kimono', tl: 'whole', bk: 'robe', wk: 'obi', fk: 'cloth' }) }, 1.66],
+  ['大衣長靴', { ...lookOf('ren'), outfit: MIX, ...dressed({ tn: 'turtle', ts: 'long', ok: 'coat', bk: 'cargo', fk: 'boots', hk: 'beret' }) }, 1.78],
   ['最小', extreme('sora-pilot', 0), 1.45],
   ['最大', extreme('ren', MID * 2), 1.95],
 ];
