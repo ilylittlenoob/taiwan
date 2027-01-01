@@ -15,7 +15,7 @@ export interface CarScreens {
   dispose(): void;
 }
 
-export const carScreens = (kind: GlbCabin['screen']): CarScreens => (kind === 'jet' ? new PanoScreen() : kind === 'street' || kind === 'analog' ? new StreetScreen(kind) : kind === 'crt' ? new CrtScreen() : kind === 'formula' ? new FormulaScreen() : new MilScreen());
+export const carScreens = (kind: GlbCabin['screen']): CarScreens => (kind === 'jet' ? new PanoScreen() : kind === 'street' || kind === 'analog' ? new StreetScreen(kind) : kind === 'crt' ? new CrtScreen() : kind === 'formula' ? new FormulaScreen() : kind === 'volt' ? new VoltScreen() : new MilScreen());
 
 const FONT = "'Noto Sans TC', 'Microsoft JhengHei UI', sans-serif";
 const RATE = 20;
@@ -187,6 +187,70 @@ class FormulaScreen extends Panel {
       this.text('油量', 340, 352, 26, DIM);
       this.text(`${Math.round(f.status.level * 100)}%`, 500, 356, 44, f.status.level < 0.15 ? '#ff3140' : INK, 'right', 700);
       this.text(clock(f.hour), 624, 354, 32, DIM, 'right');
+    }
+  }
+}
+
+/** Volt X：整塊數位儀表。中間車速，左邊輸出與電量，右邊是四個輪子各自的扭力 */
+class VoltScreen extends Panel {
+  readonly kind = 'volt';
+  constructor() {
+    super(1152, 384);
+  }
+
+  protected draw(f: UnitFrame, _gps: Gps, song: string | null): void {
+    const g = this.main.g;
+    const { sim, spec } = f;
+    const [INK, DIM, LINE, BLUE, GREEN] = ['#f3f7fc', '#7f8da0', '#1e2733', '#3d86ff', '#35e0a0'];
+    this.clear('#04060a');
+    // 車速與輸出弧
+    const top = (spec.engine.curve[2][1] * spec.engine.curve[2][0]) / 9549;
+    const arc = (a: number, b: number, color: string) => {
+      g.strokeStyle = color;
+      g.lineWidth = 16;
+      g.beginPath();
+      g.arc(576, 226, 178, a, b);
+      g.stroke();
+    };
+    const [A, Z] = [Math.PI * 0.84, Math.PI * 2.16];
+    const zero = A + (Z - A) * 0.18;
+    arc(A, Z, LINE);
+    const p = clamp(this.kw / top, -0.25, 1);
+    if (p >= 0) arc(zero, zero + (Z - zero) * p, BLUE);
+    else arc(zero + (zero - A) * (p / 0.25), zero, GREEN);
+    this.text(speedOf(f), 576, 262, 150, INK, 'center', 700);
+    this.text('km/h', 576, 306, 30, DIM, 'center');
+    this.text(gearOf(f), 576, 116, 44, DIM, 'center', 700);
+    // 左：輸出、電量
+    this.text('輸出', 40, 70, 28, DIM);
+    this.text(`${Math.round(this.kw)} kW`, 340, 72, 46, this.kw < 0 ? GREEN : INK, 'right', 700);
+    this.text('電量', 40, 140, 28, DIM);
+    this.text(`${Math.round(f.status.level * 100)}%`, 340, 142, 46, f.status.level < 0.15 ? '#ff4040' : INK, 'right', 700);
+    g.fillStyle = LINE;
+    g.fillRect(40, 166, 300, 14);
+    g.fillStyle = f.status.level < 0.15 ? '#ff4040' : GREEN;
+    g.fillRect(40, 166, 300 * clamp(f.status.level, 0, 1), 14);
+    if (f.guide) {
+      this.turn(f, 40, 220, 3, BLUE);
+      this.text(metres(f.guide.distance), 130, 262, 46, INK, 'left', 700);
+      this.text(f.guide.text, 40, 336, 28, DIM, 'left', 500, 320);
+    } else {
+      this.text(diffLabel(spec, sim.diffMode), 40, 256, 40, INK, 'left', 700);
+      this.text(song ?? clock(f.hour), 40, 320, 28, DIM, 'left', 500, 320);
+    }
+    // 右：四輪扭力。往上是驅動，往下是回充
+    this.text('四輪扭力', 1112, 70, 28, DIM, 'right');
+    const most = (spec.engine.curve[0][1] * spec.finalDrive) / 4 * 1.5;
+    for (let i = 0; i < 4; i++) {
+      const [x, y] = [840 + (i % 2) * 190, 96 + (i >> 1) * 138];
+      const k = clamp(sim.wheels[i].torque / most, -0.3, 1);
+      g.fillStyle = LINE;
+      g.fillRect(x, y, 26, 110);
+      g.fillStyle = k >= 0 ? BLUE : GREEN;
+      const zeroY = y + 84;
+      g.fillRect(x, k >= 0 ? zeroY - 84 * k : zeroY, 26, k >= 0 ? 84 * k : 26 * (-k / 0.3));
+      this.text(String(Math.round(sim.wheels[i].torque / 10) * 10), x + 40, y + 62, 34, INK, 'left', 700);
+      this.text('Nm', x + 40, y + 94, 24, DIM);
     }
   }
 }

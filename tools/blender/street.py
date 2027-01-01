@@ -28,7 +28,7 @@ OPEN = bool(S.get('open'))
 belt_, roof_ = curve(S['belt']), curve(S['roof'])
 ROOF = max(p[1] for p in S['roof']); LOWG = belt_(COWL)
 BOW0, BOW1 = T.get('bow', (.10, .02)); BOWB = T.get('bowb', .06)
-SILL = S['sill']; DECK = HE - B
+SILL = S['sill']; DECK = HE - B; HINGE = T.get('hinge')
 soft = 0 if not S['smooth'] else 1
 
 
@@ -87,7 +87,7 @@ def derive():
         L['shoulder'].append((z, max(W - .010 * (1 - soft) - .004 - ws * .35, W - tw - .004), ed - q[0] * h))
         L['mid'].append((z, W - ws, ed - q[1] * h)); L['low'].append((z, W - tk[0] * .30 - ws * .9, ed - q[2] * h))
         L['rocker'].append((z, W - tk[0] - .02, base + .035)); L['under'].append((z, W * .55, base)); L['keel'].append((z, 0, base - .005))
-    sp = dict(axle=A, r=R, tx=TX, tw=TW, half=HALF, low=SILL - .01, gap=.050, arrow=tuple(S['bow'][i] * T.get('arrow', 1) for i in (0, 1)), end=T.get('end', .75), z=Z, lines=L,
+    sp = dict(axle=A, r=R, tx=TX, tw=TW, half=HALF, low=SILL - .01, gap=T.get('gap', .050), arrow=tuple(S['bow'][i] * T.get('arrow', 1) for i in (0, 1)), end=T.get('end', .75), z=Z, lines=L,
               chin=T.get('chin', {}), cut=T.get('cut', {}), crease={**({'crest': .5, 'shoulder': .35, 'mid': 0, 'low': .35, 'rocker': .7, 'rail': .5, 'belt': .5} if soft else {'crest': .75, 'shoulder': .6, 'mid': .2, 'low': .5, 'rocker': .8, 'rail': .65, 'belt': .6}), **T.get('crease', {})}, ring={})
     for name, f in T.get('shape', {}).items(): L[name] = [(z, *f(z, x, y)) for z, x, y in L[name]]
     return sp
@@ -95,7 +95,7 @@ def derive():
 
 SPEC = derive()
 RAIL_Y, RAIL_X, BELT_Y = feature(SPEC, 'rail'), feature(SPEC, 'rail', 'x'), feature(SPEC, 'belt')
-WELL = R + .050
+WELL = R + T.get('gap', .050)
 
 # ── 側面的切割線 ──
 D0, D1 = T.get('door', (min(COWL + .06, A - WELL - .10), S['doors'][1]))
@@ -439,9 +439,16 @@ def wheel(m, rear):
     side = [(r1 + .004, -w * .80), (r1 + k * .10, -w * .95), (r1 + k * .32, -w * 1.0), (r1 + k * .64, -w * 1.01), (r1 + k * .84, -w * .97), (r1 + k * .95, -w * .90), (R - .0012, -w * .80)]
     g = [] if LOD == 3 else [p for c in (-.50, 0, .50) for p in ((R, (c - .05) * w), (R - .008, (c - .04) * w), (R - .008, (c + .04) * w), (R, (c + .05) * w))]
     lm = getattr(m, q['lip']); sm = getattr(m, q['mat']); face = q.get('face', .72)
+    if q.get('knobs'): side = [(r if r < R - .004 else R - .009, h) for r, h in side]; g = []
     out = [lathe('tyre', side + g + [(r, -h) for r, h in reversed(side)], SEG, m.rubber),
            lathe('rim_barrel', [(r1 + .002, -w * .80), (r1 - .008, -w * .78), (r1 - .024, -w * .6), (r1 - .028, 0), (r1 - .024, w * .30), (r1 - .012, w * .42), (r1 - .011, w * .80)], SEG, sm if q.get('solid') else m.dark),
            lathe('rim_lip', [(r1 - .012, w * .40), (r1 - .0105, w * .82), (r1 - .002, w * .875), (r1 + .004, w * .83)], SEG, lm)]
+    if q.get('knobs') and LOD < 3:   # 砂石胎：一塊一塊的胎紋
+        kb = []; nk = by_lod(44, 36, 24, 24)
+        for i in range(nk):
+            for c, off, l in ((-.72, .5, .46), (0, 0, .40), (.72, .5, .46)):
+                a = 2 * math.pi * (i + off) / nk; o = box('k', (w * l, .016, 2 * math.pi * R / nk * .58), (c * w, 0, 0), m.rubber, r=.0015 if LOD == 0 else 0); o.data.transform(Matrix.Translation(G((0, R - .0082, 0)))); o.data.transform(Matrix.Rotation(a, 4, 'X')); apply_transform(o); kb.append(o)
+        out.append(join('tyre_knobs', kb))
     sp = []; st = by_lod(8, 6, 4, 2); n = q['spokes']; hub = q.get('hub', .046); end = r1 - .010
     for i in range(n):
         for e in ((-1, 1) if q['twin'] else (0,)):
@@ -483,11 +490,11 @@ def theme():
     I = S['interior']; c, seat, tr = lin(I['color'], .8), lin(I['seat'], .8), lin(I['trim'], .8)
     st = T.get('stitch', tuple(min(1, q * 1.6 + .02) for q in tr)); rim = lin(T.get('rimcolor', S['rim']['color']))
     mk = lambda n, **k: dict(name=n, **k)
-    return dict(neon=T.get('drlcolor', (1, .97, .92)), drl='drl_white', ambient=T.get('ambient', (1, .75, .5)), second=((.012, .012, .013), .45, 0, .4, .1), plaid=T.get('plaid', (tuple(q * .7 for q in seat), tuple(q * 1.35 for q in seat), tuple(q * .4 for q in seat))), set=dict(
+    return dict(neon=T.get('drlcolor', (1, .97, .92)), drl='drl_white', ambient=T.get('ambient', (1, .75, .5)), second=((.012, .012, .013), .45, 0, .4, .1) if ID != 'dirt-hunter' else (lin(CAR['paints'][0]['lower']), .28, .1, 1, .03), plaid=T.get('plaid', (tuple(q * .7 for q in seat), tuple(q * 1.35 for q in seat), tuple(q * .4 for q in seat))), set=dict(
         paint=mk('paint_upper', color=lin(CAR['paints'][0]['upper']), rough=.28, metal=.1, coat=1, coat_rough=.03), black=mk('trim_black', color=(.014, .014, .015), rough=.55), plate=mk('plate_white', color=(.62, .62, .60), rough=.5), chrome=mk('chrome', color=(.75, .76, .78), rough=.08, metal=1), silver=mk('reflector', color=(.70, .71, .73), rough=.14, metal=1),
         rim=mk('rim_paint', color=rim, rough=.30, metal=.75, coat=.6, coat_rough=.08), rimlip=mk('rim_lip', color=T.get('lipcolor', (.62, .63, .65)), rough=.16, metal=1), label=mk('label', color=(.80, .80, .78), rough=.5, emit=(1, .92, .80), power=.55), hot=mk('label_red', color=(.6, .02, .01), rough=.5, emit=(1, .06, .03), power=.6),
         amber=mk('indicator', color=(.55, .16, .01), rough=.25, emit=(1, .35, .02), power=.25), smoke=mk('lamp_smoke', color=(.03, .008, .008), rough=.03, alpha=.35), caliper=mk('caliper', color=T.get('calipercolor', (.10, .10, .11)), rough=.4, metal=.2, coat=.6), stitch=mk('stitch', color=st, rough=.7), strap=mk('strap', color=T.get('strapcolor', (.35, .01, .012)), rough=.8),
-        accent2=mk('accent', color=tr, rough=.35, metal=T.get('trimmetal', .3), coat=.5), cloth2=mk('soft_top_cloth', color=(.012, .012, .013), rough=.95), bronze=mk('bronze', color=(.28, .17, .07), rough=.32, metal=.8, coat=.5), white=mk('rim_white', color=(.68, .68, .66), rough=.3, coat=.6), red=mk('badge_red', color=(.55, .012, .012), rough=.3, coat=.8), cage=mk('cage', color=T.get('cagecolor', (.55, .55, .53)), rough=.35, coat=.5))), c, seat
+        accent2=mk('accent', color=tr, rough=.35, metal=T.get('trimmetal', .3), coat=.5), cloth2=mk('soft_top_cloth', color=(.012, .012, .013), rough=.95), bronze=mk('bronze', color=(.28, .17, .07), rough=.32, metal=.8, coat=.5), white=mk('rim_white', color=(.68, .68, .66), rough=.3, coat=.6), red=mk('badge_red', color=(.55, .012, .012), rough=.3, coat=.8), decal=mk('decal', color=T.get('decalcolor', (.82, .83, .84)), rough=.4), decal2=mk('decal_dark', color=(.014, .015, .017), rough=.4), heat=mk('heat', color=(.20, .15, .12), rough=.35, metal=1), cage=mk('cage', color=T.get('cagecolor', (.55, .55, .53)), rough=.35, coat=.5))), c, seat
 
 
 def build():
@@ -503,7 +510,7 @@ def build():
     put_calipers(m, SPEC, T.get('calname', ''), min(.150, S['rim']['radius'] - .062)); put_wheels(m, SPEC, lambda r: wheel(m, r)); say('外觀零件')
     if '--no-cabin' not in ARGV: cabin(sys.modules['__main__'], m, b, doors); say('內裝')
     if T.get('two'): split_lower(m, b, doors)
-    assemble(m, b, loose, doors, (feature(SPEC, 'mid', 'x')(D0) - .05, .60, D0 - .02)); return m, b
+    assemble(m, b, loose, doors, HINGE or (feature(SPEC, 'mid', 'x')(D0) - .05, .60, D0 - .02)); return m, b
 
 
 def wiper_ends(m, b):

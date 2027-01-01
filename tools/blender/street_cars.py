@@ -1,5 +1,6 @@
 """每台一般車款的造型。座標是正面投影（公尺）：x 正為駕駛側、y 離地高度；側面用 (z, y)、俯視用 (x, z)。欄位說明見 street.py"""
 from kit import round_poly
+import street_extra
 
 RP = round_poly
 box_ = lambda x0, y0, x1, y1, r=.012: RP([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], r, 4)
@@ -175,3 +176,31 @@ CARS['stuttgart-gt4'] = dict(
     sidevents=[dict(at=RP([(-.825, .735), (-1.010, .775), (-1.000, .865), (-.835, .880)], .025, 5), n=2, mat='gloss', depth=.09)],
     wing=dict(kind='high', w=1.56, y=1.225, z=-2.04, chord=.24, bend=.03, leg=.50, mat='paint', plate='gloss', standmat='gloss'), diffuser=(.60, .300), diffmat='black', skirt='black', splitter=(.76, .165, .050, 'black'), fins=(-.42, -.28, .28, .42),
     wheel=dict(spokes=5, twin=.15, fork=.0, w0=.014, w1=.012, dish=.17, face=.80, cap='gun', lip='rim'), tyre='SHANLU CUP   255/35 R19   ·   ', piper=.052, pipey=.370, pipemat='gun', mirror=dict(w=.086, h=.050, round=1, out=.110), knobaccent=False)
+
+# 拉力車：四眼遠光燈、車頂進氣口、擋泥板、雙層尾翼、砂石胎、防滾籠
+CARS['dirt-hunter'] = dict(
+    pano=True, two=True, gap=.076, round=.50, end=.70, frontplate=False, hatchlow=.70, handlemat='paint', handlekind='flap', plate='DRT·27', quarter=(-1.22, -1.16), pillar=.046, rear='shelf', carboncabin=True, antenna=True, antz=-.86, knobaccent=True,
+    stitch=(.65, .18, .03), strapcolor=(.60, .14, .01), calipercolor=(.62, .16, .01), calname='DIRT', cagecolor=(.60, .60, .58), side=(.15, .44, .74),
+    crease={'crest': .62, 'shoulder': .45, 'mid': .1, 'low': .5, 'rocker': .8, 'rail': .6, 'belt': .55}, chin={'mid': -.04, 'low': -.055, 'rocker': -.0}, cut={'mid': -.035, 'low': -.045, 'rocker': .03},
+    lamps=[dict(at=RP([(.445, .650), (.700, .655), (.792, .715), (.800, .815), (.560, .800), (.455, .760)], [.025, .03, .03, .02, .03, .03], 5), depth=.080, frame='black', parts=[('lens', .540, .722, .036), ('bulb', .665, .735, .042), ('line', 'drl', [(.460, .664), (.60, .670), (.690, .674), (.772, .728)], .010, .35), ('line', 'amber', [(.60, .784), (.70, .792), (.785, .800)], .008, .5)])],
+    mouths=[dict(at=RP([(-.34, .600), (.34, .600), (.440, .500), (.380, .315), (-.380, .315), (-.440, .500)], .028, 5), fill='honey', cell=.014, depth=.15, sink=.05, cooler=True, frame='black', framew=.008), dict(at=RP([(.520, .330), (.715, .350), (.735, .520), (.560, .545)], .025, 5), fill='bars', n=3, depth=.10, mat='carbon', pair=True), dict(at=box_(-.26, .700, .26, .742, .014), fill='honey', cell=.010, depth=.06)],
+    tails=[dict(at=RP([(.575, .760), (.765, .760), (.790, .960), (.625, .965)], [.02, .02, .03, .03], 5), depth=.045, back='gloss', parts=[('round', .672, .912, .034, 'tail', 'gloss'), ('round', .666, .836, .034, 'tail', 'gloss'), ('fill', 'amber', box_(.598, .772, .672, .796, .005), .6), ('fill', 'reverse', box_(.684, .772, .752, .796, .005), .6)])],
+    texts=[('rear', 'DIRT HUNTER', .046, .700, 'decal2', 0)],
+    hoodvents=[dict(at=RP([(.250, 1.06), (.470, 1.03), (.450, 1.24), (.270, 1.27)], .025, 5), n=4, pair=True, mat='carbon')],
+    wing=dict(kind='high', w=1.34, y=1.545, z=-1.60, chord=.27, bend=.03, leg=.62, crown=.0, mat='paint', plate='carbon', standmat='carbon'),
+    arch=(.070, .030, 'paint'), archa=(-4, 184), skirt='black', splitter=(.72, .230, .040, 'carbon'), diffuser=(.50, .36), diffmat='carbon', fins=(-.30, -.10, .10, .30),
+    wheel=dict(spokes=8, w0=.026, w1=.022, waist=-.004, dish=.10, face=.70, thick=.034, mat='white', lip='white', cap='gun', knobs=True, nuts=5), tyre='SHANLU GRAVEL   205/65 R15   ·   ', pipey=.315, piper=.050, pipemat='heat', mirror=dict(w=.088, h=.060, mat='carbon'), extra=street_extra.dirt_hunter)
+
+# 四馬達電動超跑：前移的座艙、細長燈組、X 形尾燈、主動尾翼、渦輪葉片輪圈
+CARS['volt-x'] = dict(
+    cluster=True, cabz=-.07, gap=.052, round=.70, end=.40, bow=(.20, .04), bowb=.05, rear='shelf', roof='gloss', no_handbrake=True, frontplate=False, plate='VLT·X1', platey=.545, handlekind='flap', carboncabin=True, antenna=False, backend=.20, hinge=(.84, .62, .74),
+    drlcolor=(.55, .80, 1), ambient=(.15, .45, 1), stitch=(.05, .20, .8), strapcolor=(.03, .12, .5), calipercolor=(.02, .16, .75), calname='VOLT', trimmetal=.6,
+    crease={'crest': .30, 'shoulder': .15, 'low': .45, 'rocker': .75, 'rail': .35, 'belt': .35}, chin={'shoulder': .0, 'mid': -.05, 'low': -.04, 'rocker': .03}, cut={'shoulder': -.03, 'mid': -.07, 'low': -.03, 'rocker': .04},
+    lamps=[dict(at=RP([(.400, .500), (.620, .512), (.800, .556), (.826, .590), (.640, .566), (.410, .532)], [.008, .03, .02, .01, .04, .008], 5), depth=.060, back='black', wall='black', parts=[('line', 'drl', [(.420, .516), (.630, .538), (.800, .574)], .007, .25), ('lens', .560, .533, .012), ('lens', .610, .540, .012), ('lens', .660, .548, .012)])],
+    mouths=[dict(at=RP([(-.50, .170), (.50, .170), (.36, .345), (-.36, .345)], [.03, .03, .05, .05], 5), fill='honey', cell=.012, stretch=1.9, depth=.14, sink=.05, frame='gloss', framew=.006, cross=[(.262, .026, 'carbon')]), dict(at=RP([(.580, .180), (.790, .215), (.820, .420), (.740, .400), (.630, .270)], [.03, .03, .03, .03, .05], 5), fill='vbars', n=2, depth=.12, mat='carbon', pair=True)],
+    marks=[('front', 'drl', box_(-.380, .508, .380, .514, .002), .001)],
+    tails=[dict(at=RP([(-.800, .675), (.800, .675), (.815, .790), (-.815, .790)], .03, 6), pair=False, depth=.05, back='gloss', glass='smoke', cover=False, parts=[])],
+    sidevents=[dict(at=RP([(-.680, .560), (-.900, .700), (-.900, .800), (-.760, .775)], .025, 5), n=2, depth=.10, mat='carbon')],
+    hoodvents=[dict(at=RP([(.100, 1.42), (.330, 1.36), (.380, 1.58), (.150, 1.66)], .04, 5), n=3, pair=True, mat='carbon')],
+    diffuser=(.66, .36), fins=(-.50, -.30, -.10, .10, .30, .50), skirt='carbon', splitter=(.72, .140, -.012, 'carbon'),
+    wheel=dict(spokes=9, w0=.022, w1=.062, curve=.34, dish=.05, face=.80, thick=.016, mat='rim', lip='gloss', cap='gun', nuts=1, nut='accent2'), tyre='SHANLU VOLT   285/30 R21   ·   ', mirror=dict(w=.088, h=.034, round=1, out=.120, mat='gloss'), extra=street_extra.volt_x)

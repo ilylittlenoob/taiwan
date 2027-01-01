@@ -110,8 +110,8 @@ export interface CarSpec {
 
 /** Blender 車款的座艙（glbCar.ts、ui/headunit/carScreens.ts） */
 export interface GlbCabin {
-  /** 儀表螢幕的版面：弧形全景、類比儀表中間的小方塊、映像管、軍規多螢幕；analog 是一般車的指針儀表（有些車中間有小螢幕）；formula 只有方向盤上的螢幕 */
-  screen: 'jet' | 'street' | 'crt' | 'mil' | 'analog' | 'formula';
+  /** 儀表螢幕的版面：弧形全景、類比儀表中間的小方塊、映像管、軍規多螢幕；analog 是一般車的指針儀表（有些車中間有小螢幕）；formula 只有方向盤上的螢幕；volt 整塊數位儀表（顯示四個輪子的扭力） */
+  screen: 'jet' | 'street' | 'crt' | 'mil' | 'analog' | 'formula' | 'volt';
   /** 車門：剪刀門往上掀，或一般往外開；單座賽車沒有車門、玻璃與雨刷 */
   doors: 'scissor' | 'swing' | 'none';
   /** 儀表與氣氛燈照亮車內：線性顏色、三個發光點（y 是離地高度）、車室範圍 [半寬, 後, 前] */
@@ -153,6 +153,8 @@ export interface DriveSpec {
     /** 電子分配：後輪比前輪打滑時，前輪扭力往 max 增加；rate 是每秒能改變的比例（分配速度） */
     active?: { max: number; rate: number };
     /** 選用：各模式的名稱與前輪基本分配；rwd 為 true 時前輪完全脫開（兩驅模式） */
+    /** 選用：每輪一具馬達，各自依抓地力分配扭力；沒有差速器，打滑的那一輪自己收力 */
+    quad?: boolean;
     modes?: Partial<Record<DiffMode, { label: string; front?: number; rwd?: boolean }>>;
   };
 }

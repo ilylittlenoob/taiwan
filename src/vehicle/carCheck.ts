@@ -245,7 +245,7 @@ export async function checkFull(car: CarSpec, read: (file: string) => Promise<Ui
 function checkGlb(car: CarSpec, model: THREE.Object3D, lod: number): CarIssue[] {
   const issues: CarIssue[] = [];
   const add = (part: string, detail: string, level: CarIssue['level'] = 'red') => issues.push({ car: car.id, level, kind: 'model', part, detail: `第 ${lod} 級：${detail}` });
-  const extra = { jet: ['wing', 'yoke_screen'], street: ['needle_rpm', 'needle_speed', 'needle_boost', 'needle_oil', 'needle_volt', 'ground_glow'], crt: [], mil: ['holo_screen'], analog: ['needle_rpm', 'needle_speed'], formula: ['yoke_screen', 'helmet', 'arms_FL', 'arms_FR', 'arms_RL', 'arms_RR'] }[car.cabin!.screen];
+  const extra = { jet: ['wing', 'yoke_screen'], street: ['needle_rpm', 'needle_speed', 'needle_boost', 'needle_oil', 'needle_volt', 'ground_glow'], volt: ['wing', 'ground_glow'], crt: [], mil: ['holo_screen'], analog: ['needle_rpm', 'needle_speed'], formula: ['yoke_screen', 'helmet', 'arms_FL', 'arms_FR', 'arms_RL', 'arms_RR'] }[car.cabin!.screen];
   // 單座賽車沒有車門、玻璃、雨刷與中控台
   const closed = car.cabin!.doors === 'none' ? [] : ['door_L_hinge', 'door_R_hinge', 'wiper_0', 'wiper_1', 'unit_screen', ...(car.cabin!.screen === 'analog' ? [] : ['pano_screen']), 'windshield'];
   for (const n of ['steering_wheel', ...closed, ...(car.shape.popup ? ['headlight_L', 'headlight_R'] : []), ...(car.shape.wing && car.cabin!.screen === 'analog' ? ['spoiler'] : []), ...extra]) if (!model.getObjectByName(n)) add(n, '缺少節點');

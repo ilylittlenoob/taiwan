@@ -141,6 +141,27 @@ def text(name, s, size, mat, depth=.0004, align='CENTER'):
     return q
 
 
+def decal(b, s, size, at, axis, mat, side=1, turn=0, out=.0009, step=.012):
+    """貼合車身的文字：每個頂點投影到曲面上"""
+    o = text('decal', s, size, mat, 0); bm = bmesh.new(); bm.from_mesh(o.data)
+    bmesh.ops.triangulate(bm, faces=bm.faces)
+    for _ in range(6):
+        long = [e for e in bm.edges if e.calc_length() > step]
+        if not long: break
+        bmesh.ops.subdivide_edges(bm, edges=long, cuts=1); bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 3])
+    c, q = math.cos(turn), math.sin(turn)
+    for v in bm.verts:
+        x, y = v.co.x * c - v.co.y * q, v.co.x * q + v.co.y * c
+        if axis == 'x': h = b.skin.cast((3 * side, at[1] + y, at[0] - side * x), (-side, 0, 0))
+        else: h = b.skin.cast((at[0] - x, 3, at[1] + y), (0, -1, 0)) if axis == 'y' else None
+        if h: v.co = G(tuple(np.array(h[0]) + np.array(h[1]) * out))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    for f in bm.faces:
+        h = b.skin.tree.find_nearest(f.calc_center_median())
+        if f.normal.dot(b.skin.normal(h[2], h[0])) < 0: f.normal_flip()
+    bm.to_mesh(o.data); bm.free(); return shade(o)
+
+
 def offset_poly_line(p, w):
     """折線加寬成細長的多邊形"""
     q = [np.array(a, float) for a in p]; L, Rr = [], []

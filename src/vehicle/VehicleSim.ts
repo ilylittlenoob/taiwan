@@ -28,6 +28,8 @@ export interface Wheel {
   /** 地面給輪胎的縱向、側向力（N），診斷與畫面用 */
   fx: number;
   fy: number;
+  /** 這一輪的驅動扭力（N·m） */
+  torque: number;
   readonly contact: Vector3;
   readonly normal: Vector3;
 }
@@ -186,6 +188,7 @@ export class VehicleSim {
       slideSpeed: 0,
       fx: 0,
       fy: 0,
+      torque: 0,
       contact: new Vector3(),
       normal: new Vector3(0, 1, 0),
     }));
@@ -408,7 +411,8 @@ export class VehicleSim {
     p.manualClutch = this.options.clutch === 'manual';
     const driven = this.drivenSpeed();
     let traction = 1;
-    if (this.options.esc !== 'off') {
+    // 每輪一具馬達的車由 quadSplit 各輪自己收力，不用把總動力切掉
+    if (this.options.esc !== 'off' && !this.car.drive.awd?.quad) {
       // 循跡控制：驅動輪空轉時收掉部分動力；運動模式容許明顯打滑
       const sport = this.options.esc === 'sport';
       // 和驅動輪「自己的」行進速度比：打滿方向盤時前輪走的圈比車身大，拿車速比會誤判成空轉
@@ -624,6 +628,32 @@ export class VehicleSim {
     return this.frontShare;
   }
 
+  /**
+   * 四具馬達：總扭力先依前後分配與各輪負重分下去，過彎時外側多、內側少（轉向力矩），
+   * 每一輪再各自限制在「側向力用剩的抓地力」以內。輔助關閉時不限制，可以燒胎。
+   */
+  private quadSplit(contacts: Contact[], torque: number, front: number): number[] {
+    const r = this.car.wheelRadius;
+    const load = this.wheels.map((w) => Math.max(w.load, 1));
+    // 起步時重量往後壓，扭力跟著往後移；拉手煞車時馬達不出力
+    front = lerp(front, (load[0] + load[1]) / (load[0] + load[1] + load[2] + load[3]), 0.85);
+    if (this.handbrake > 0.3) torque = 0;
+    const turn = clamp(this.steerAngle * 4, -1, 1) * this.car.drive.awd!.yaw;
+    const free = this.options.esc === 'off' ? 3 : this.options.esc === 'sport' ? 1.35 : 1;
+    return this.wheels.map((w, i) => {
+      const mate = load[i ^ 1];
+      const axleShare = w.front ? front : 1 - front;
+      const outer = (i % 2 === 0 ? 1 : -1) * turn; // 左輪（0、2）在右轉時是外側
+      const want = torque * axleShare * clamp(load[i] / (load[i] + mate) + outer * 0.5, 0, 1);
+      const limit = this.grip(w);
+      const side = clamp(Math.abs(w.fy) / Math.max(limit, 1), 0, 0.95);
+      const most = limit * Math.sqrt(1 - side * side) * r * free * (w.grounded ? 1.04 : 0.1);
+      // 已經空轉的那一輪自己收力
+      const slip = Math.max(0, (Math.abs(w.angularVelocity) * r - Math.abs(contacts[i].vLong)) / slipBase(contacts[i].vLong) - 0.1);
+      return clamp(want, -most, most) / (1 + slip * (free > 2 ? 0 : 6 / free));
+    });
+  }
+
   /** 更新四輪轉速。輪胎很「硬」，用半隱式積分才穩定。 */
   private spinWheels(contacts: Contact[], axle: { torque: number; inertia: number; brake: number }, dt: number): void {
     const { car, handbrake } = this;
@@ -631,6 +661,7 @@ export class VehicleSim {
     const { type, awd, lsdPreload, lsdRatio } = car.drive;
     const front = type === 'FWD' ? 1 : type === 'RWD' ? 0 : this.awdSplit(axle.torque, dt);
     // 主動後差速器：過彎時把扭力移到外側後輪
+    const quad = awd?.quad ? this.quadSplit(contacts, axle.torque, front) : null;
     const vector = awd ? clamp(this.steerAngle * 4, -1, 1) * awd.yaw * (Math.abs(axle.torque) * (1 - front) + 250 * smoothstep(3, 10, this.speed)) : 0;
 
     this.wheels.forEach((w, i) => {
@@ -640,7 +671,8 @@ export class VehicleSim {
       const share = (w.front ? front : 1 - front) / 2;
       const inertia = WHEEL_INERTIA + axle.inertia * share;
       // 索引 2 為左後輪，右轉（steer > 0）時在外側
-      const torque = axle.torque * share + (w.front ? 0 : i === 2 ? vector : -vector) / 2;
+      const torque = quad ? quad[i] : axle.torque * share + (w.front ? 0 : i === 2 ? vector : -vector) / 2;
+      w.torque = torque;
       const denom = inertia + dt * r * r * k;
       let omega = (inertia * w.angularVelocity + dt * (torque + r * k * c.vLong)) / denom;
 
@@ -669,6 +701,7 @@ export class VehicleSim {
       for (const w of a) w.angularVelocity -= move;
       for (const w of b) w.angularVelocity += move;
     };
+    if (quad) return; // 每輪一具馬達，輪子之間沒有機械連結
     if (awd && handbrake < 0.1 && front > 0) couple([fl, fr], [rl, rr], awd.center[this.diffMode] * (awd.active ? front / Math.max(awd.active.max, 0.01) + 0.25 : 1)); // 拉手煞車時中央差速器分離
     if (this.options.lsd) {
       const lock = lsdPreload + lsdRatio * Math.abs(axle.torque);

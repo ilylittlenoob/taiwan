@@ -40,7 +40,8 @@ def cabin(X, m, b, doors):
     recalc(p); p.matrix_basis = Matrix.Translation(G((ex, gy + .004, gz + .012))) @ facing(ga); add(shade(p, False))
     rmax = math.ceil((X.CAR['engine']['redline'] + 900) / 1000) * 1000; kw = dict(needle=m.warn, tick=m.label, ring=m.chrome if T.get('chromering') else m.gun)
     center = T.get('center_tach')     # 中間一顆大轉速表
-    if center:
+    if T.get('cluster'): c.screen('pano_screen', m.pano, .345, .115, (ex, gy + .006, gz), ga, bezel=.005, frame=m.gun)   # 整塊數位儀表
+    elif center:
         c.gauge('needle_rpm', (ex, gy + .004, gz - .004), .066, rmax, 1000, ga, 0, 'x1000 rpm', 1000, X.CAR['engine']['redline'], **kw); c.gauge('needle_speed', (ex + .122, gy + .000, gz), .046, 240, 40, ga, 0, 'km/h', **kw)
         if T.get('pano'): c.screen('pano_screen', m.pano, .084, .084, (ex - .122, gy + .002, gz), ga, bezel=.004, frame=m.gun)
         else: c.gauge('needle_oil', (ex - .122, gy + .000, gz), .046, 160, 40, ga, 0, 'OIL °C', **kw)
