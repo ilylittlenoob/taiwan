@@ -128,7 +128,7 @@ def scalp(im, face):
     """皮膚貼圖的透明度記下畫在頭皮上的頭髮（1 是皮膚，0.4 是頭髮），遊戲裡換成髮色；順便把那裡塗成中間的深淺"""
     from PIL import Image, ImageFilter
     a = np.asarray(im.convert('RGB'), np.float32) / 255; l = a.mean(2); h, w = l.shape; y, x = np.mgrid[0:h, 0:w] / h
-    r = np.abs(x - .5); on = (l < (.36 if face else .57)) & (((y < .56) & ((y < .36) | (r > .3)) | (y < .66) & (r > .38)) if face else (y > .775) & (r < .22)); on = np.asarray(Image.fromarray((on * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(w / 700)), np.float32) / 255
+    r = np.abs(x - .5); on = (l < (.36 if face else .57)) & (((y < .56) & ((y < .36) | (r > .3)) | (y < .66) & (r > .38)) if face else ((y > .775) & (r < .22)) | ((y < .11) & (np.abs(r - .235) < .045))); on = np.asarray(Image.fromarray((on * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(w / 700)), np.float32) / 255
     return Image.fromarray((np.dstack([a, 1 - .6 * on]) * 255 + .5).astype(np.uint8))
 
 
