@@ -3,7 +3,7 @@ import { overlaps, type Box } from '../traffic/drive';
 import type { City } from './CityData';
 import { CityTraffic, type CityVehicle, type PlayerCar } from './CityTraffic';
 import { lightOf } from './junctions';
-import { exits, halfAt, laneOffset, onLeg, type Leg } from './lanePath';
+import { exits, laneAt, onLeg, type Leg } from './lanePath';
 
 /** 不用畫面的市區車流模擬：給測試與 npm run sim-traffic 統計碰撞、闖紅燈、卡死、逆向 */
 export interface SimOptions {
@@ -78,7 +78,7 @@ export function simulate(city: City, o: SimOptions): SimResult {
         void node;
       }
     }
-    const spot = onLeg(city, leg, s, laneOffset(leg.edge, halfAt(city, leg, s), lane, false));
+    const spot = onLeg(city, leg, s, laneAt(city, leg, s, lane, false));
     if (o.player !== 'none') {
       const yaw = spot.yaw;
       const spin = i ? Math.atan2(Math.sin(yaw - player.yaw!), Math.cos(yaw - player.yaw!)) / DT : 0;

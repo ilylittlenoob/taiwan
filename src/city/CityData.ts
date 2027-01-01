@@ -113,6 +113,10 @@ export interface Edge {
   w: Float32Array;
   /** 每個方向幾個車道（單行道就是全部） */
   lanes: number;
+  /** 單行道：最左邊的車道從這裡開始（中心線左側是負的）。對向的路畫得太近、路面重疊時往右縮，兩邊的車才不會對撞 */
+  left: number;
+  /** 各頂點的 left；兩個方向接成一條路的地方，到節點時各走一半 */
+  lefts: Float32Array;
   /** 速限（km/h） */
   limit: number;
   /** 轉向車道 [反向, 正向]：由內到外各車道可以怎麼走（1 左、2 直、4 右） */
@@ -242,7 +246,7 @@ export class City {
       this.node.set(p.subarray(n * 3 - 3), b * 3);
       this.span[a] = Math.max(this.span[a], half);
       this.span[b] = Math.max(this.span[b], half);
-      this.edges.push({ id, a, b, cls, oneway: !!(flags & 1), bridge: !!(flags & 2), tunnel: !!(flags & 4), mouths: [false, false] as [boolean, boolean], name: roads.names[name] ?? '', half, p, s, bank, w, lanes: lanesFor(half, !!(flags & 1)), limit: LIMIT[cls], turns: null, length: s[n - 1], gate: gate ? { route: gate[0], s: gate[1], name: gate[2] } : null });
+      this.edges.push({ id, a, b, cls, oneway: !!(flags & 1), bridge: !!(flags & 2), tunnel: !!(flags & 4), mouths: [false, false] as [boolean, boolean], name: roads.names[name] ?? '', half, p, s, bank, w, lanes: lanesFor(half, !!(flags & 1)), left: 0.5 - half, lefts: w.map((v) => 0.5 - v), limit: LIMIT[cls], turns: null, length: s[n - 1], gate: gate ? { route: gate[0], s: gate[1], name: gate[2] } : null });
     }
     this.pave(roads.walks);
     for (const [id, n] of roads.traffic?.lanes ?? []) this.edges[id].lanes = n;
@@ -258,8 +262,38 @@ export class City {
       this.register(e);
     }
     yield;
+    for (const e of this.edges) {
+      if (e.id % 200 === 199) yield;
+      this.part(e);
+    }
+    yield;
     // 路口的時相先算好，開車途中才不會停一下
     void this.junctions;
+  }
+
+  /** 對向的單行道畫得太近、或在前面接成一條路：內側的車道讓到兩條路的中線右邊 */
+  private part(e: Edge): void {
+    if (!e.oneway || e.cls > 4) return;
+    const end = (o: Edge) => [o.p[o.p.length - 3] - o.p[0], o.p[o.p.length - 2] - o.p[1]] as const;
+    const left = (s: number) => {
+      const p = this.at(e, s);
+      const hit = this.nearest(p.x, p.z, p.y, p.half + 9, (o) => {
+        if (o === e || !o.oneway || o.cls > 4) return false;
+        const [x, z] = end(o);
+        return x * p.dx + z * p.dz < -0.8 * Math.hypot(x, z);
+      }, 2);
+      if (!hit) return 0.5 - p.half;
+      const q = this.at(hit.edge, hit.s);
+      const gap = Math.hypot(q.x - p.x, q.z - p.z);
+      // 只看在左邊的；兩條路的路寬不同時照比例分
+      if (gap > 0.5 && (q.x - p.x) * p.dz - (q.z - p.z) * p.dx < 0) return 0.5 - p.half;
+      return clamp(0.35 - (gap * p.half) / (p.half + q.half), 0.5 - p.half, 0.35);
+    };
+    e.s.forEach((s, i) => (e.lefts[i] = left(s)));
+    if (e.length < 20) return;
+    e.left = [0.3, 0.5, 0.7].map((t) => left(e.length * t)).sort((a, b) => a - b)[1];
+    const lanes = Math.max(1, Math.min(e.lanes, Math.floor((e.half - 0.5 - e.left) / 2.6)));
+    if (lanes !== e.lanes && e.left > 0.55 - e.half) [e.lanes, e.turns] = [lanes, null];
   }
 
   /** 讀入人行道 */
@@ -466,14 +500,14 @@ export class City {
   }
 
   /** 路段上里程 s 的位置與方向 */
-  at(e: Edge, s: number): { x: number; z: number; y: number; dx: number; dz: number; bank: number; half: number } {
+  at(e: Edge, s: number): { x: number; z: number; y: number; dx: number; dz: number; bank: number; half: number; left: number } {
     let i = 0;
     while (i < e.s.length - 2 && e.s[i + 1] < s) i++;
     const k = i * 3;
     const l = e.s[i + 1] - e.s[i] || 1;
     const t = clamp((s - e.s[i]) / l, 0, 1);
     const p = e.p;
-    return { x: p[k] + (p[k + 3] - p[k]) * t, z: p[k + 1] + (p[k + 4] - p[k + 1]) * t, y: p[k + 2] + (p[k + 5] - p[k + 2]) * t, dx: (p[k + 3] - p[k]) / l, dz: (p[k + 4] - p[k + 1]) / l, bank: e.bank[i] + (e.bank[i + 1] - e.bank[i]) * t, half: e.w[i] + (e.w[i + 1] - e.w[i]) * t };
+    return { x: p[k] + (p[k + 3] - p[k]) * t, z: p[k + 1] + (p[k + 4] - p[k + 1]) * t, y: p[k + 2] + (p[k + 5] - p[k + 2]) * t, dx: (p[k + 3] - p[k]) / l, dz: (p[k + 4] - p[k + 1]) / l, bank: e.bank[i] + (e.bank[i + 1] - e.bank[i]) * t, half: e.w[i] + (e.w[i + 1] - e.w[i]) * t, left: e.lefts[i] + (e.lefts[i + 1] - e.lefts[i]) * t };
   }
 
   /** 從某個位置開到第一個符合 goal 的路段，回傳依序的路段與方向（依時間最短；遵守單行道） */

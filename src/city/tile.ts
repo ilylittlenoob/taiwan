@@ -999,15 +999,15 @@ function markings(city: City, e: Edge, off: Float32Array, m: MeshBuilder): void 
   };
   const lanes = lanesOf(e);
   if (e.oneway) {
-    const w = (e.half * 2 - 1) / lanes;
-    for (let k = 1; k < lanes; k++) dashes(-e.half + 0.5 + k * w, WHITE);
+    const w = (e.half - 0.5 - e.left) / lanes;
+    for (let k = 1; k < lanes; k++) dashes(e.left + k * w, WHITE);
   } else {
     if (e.cls <= 4) for (const d of [-0.11, 0.11]) strip(from, to, d, 0.1, YELLOW);
     else if (e.half >= 3.2) dashes(0, YELLOW);
     const w = (e.half - 0.4) / lanes;
     for (const k of [-1, 1]) for (let q = 1; q < lanes; q++) dashes(k * q * w, WHITE);
   }
-  if (e.cls <= 4 || e.cls === 7) for (const k of [-1, 1]) strip(from, to, k * (e.half - 0.35), 0.13, WHITE);
+  if (e.cls <= 4 || e.cls === 7) for (const k of [-1, 1]) strip(from, to, k < 0 && e.oneway ? e.left - 0.15 : k * (e.half - 0.35), 0.13, WHITE);
   // 號誌路口：斑馬線、停止線、機車待轉／停等區
   for (const [node, end] of [[e.a, false], [e.b, true]] as const) {
     if (!city.signals.has(node) || city.links[node].length < 3 || e.bridge || to - from < 24 || e.half < 3) continue;
@@ -1019,7 +1019,7 @@ function markings(city: City, e: Edge, off: Float32Array, m: MeshBuilder): void 
     for (let d = -e.half + 0.5; d < e.half - 0.6; d += 0.9) across(0.3, 3, d, d + 0.45, WHITE);
     // 往路口開的那一半：單行道只有終點端，雙向是右側
     if (e.oneway && !end) continue;
-    const [a, b] = e.oneway ? [-e.half + 0.4, e.half - 0.4] : end ? [0.25, e.half - 0.4] : [-e.half + 0.4, -0.25];
+    const [a, b] = e.oneway ? [e.left - 0.1, e.half - 0.4] : end ? [0.25, e.half - 0.4] : [-e.half + 0.4, -0.25];
     across(4, 4.35, a, b, WHITE);
     if (e.cls <= 4 && e.half > 4) {
       // 機車停等區：紅底白框

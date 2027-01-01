@@ -173,9 +173,20 @@ function phasesOf(city: City, id: number, nodes: number[]): Junction | null {
   const approaches: Approach[] = [];
   const legs: Leg[] = [];
   const out: { edge: Edge; dx: number; dz: number }[] = [];
+  // 路口裡面的一小段路（中間可能有幾個只是轉折的節點）：進來時已經看過燈號，不再停第二次
+  const inner = (e: Edge, node: number) => {
+    let at = e.a === node ? e.b : e.a;
+    let d = e.length;
+    for (let k = 0; k < 6 && links[at].length === 2 && !own.has(at) && d < 40; k++) {
+      e = edges[links[at][0] === e.id ? links[at][1] : links[at][0]];
+      at = e.a === at ? e.b : e.a;
+      d += e.length;
+    }
+    return own.has(at) && d < 48;
+  };
   for (const node of nodes)
     for (const e of new Set(links[node].map((i) => edges[i]))) {
-      if ((own.has(e.a) && own.has(e.b)) || e.cls === 0) continue;
+      if (inner(e, node) || e.cls === 0) continue;
       const forward = e.b === node;
       const [dx, dz] = heading(city, e, forward);
       legs.push({ edge: e, node, walk: -1 });

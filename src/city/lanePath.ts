@@ -49,11 +49,12 @@ export const marked = (city: City, e: Edge, node: number) =>
 export const boxed = (city: City, e: Edge, node: number) => marked(city, e, node) && e.cls <= 4 && e.half > 4;
 
 /** 車道中央離中心線多遠；half 是這裡的半寬。lane 可以是小數（換車道途中） */
-export function laneOffset(e: Edge, half: number, lane: number, scooter: boolean): number {
+export function laneOffset(e: Edge, half: number, lane: number, scooter: boolean, edge = e.left): number {
   const lanes = lanesOf(e);
   if (e.oneway) {
-    const w = (half * 2 - 1) / lanes;
-    return scooter ? half - 1.1 - lane * 0.8 : -half + 0.5 + (Math.min(lane, lanes - 1) + 0.5) * w;
+    const left = Math.max(0.5 - half, edge);
+    const w = (half - 0.5 - left) / lanes;
+    return scooter ? half - 1.1 - lane * 0.8 : left + (Math.min(lane, lanes - 1) + 0.5) * w;
   }
   // 有停車格的路，靠中間一點
   const parked = parkable(e);
@@ -76,6 +77,11 @@ export function onLeg(city: City, { edge: e, forward }: Leg, s: number, off: num
   const k = forward ? 1 : -1;
   const d = off * k;
   return { x: p.x - dz * d, y: p.y + p.bank * d + 0.01, z: p.z + dx * d, yaw: Math.atan2(dx * k, dz * k) };
+}
+/** 沿行進方向里程 s 處，車道中央離中心線多遠 */
+export function laneAt(city: City, leg: Leg, s: number, lane: number, scooter: boolean): number {
+  const p = city.at(leg.edge, leg.forward ? s : leg.edge.length - s);
+  return laneOffset(leg.edge, p.half, lane, scooter, p.left);
 }
 export const halfAt = (city: City, { edge: e, forward }: Leg, s: number) => city.at(e, forward ? s : e.length - s).half;
 
@@ -192,8 +198,8 @@ export function planCurve(city: City, from: Leg, pick: { to: Leg; kind: Turn; zo
   const laneOut = scooter ? Math.min(lane, 1) : kind === 'left' ? 0 : kind === 'right' ? n - 1 : clamp(Math.round(lane), 0, n - 1);
   const junction = zone?.junction ?? null;
   const approach = junction?.approaches.find((a) => a.edge === from.edge && a.forward === from.forward) ?? null;
-  const p = onLeg(city, from, a0, laneOffset(from.edge, halfAt(city, from, a0), lane, scooter));
-  const q = onLeg(city, to, b0, laneOffset(to.edge, halfAt(city, to, b0), laneOut, scooter));
+  const p = onLeg(city, from, a0, laneAt(city, from, a0, lane, scooter));
+  const q = onLeg(city, to, b0, laneAt(city, to, b0, laneOut, scooter));
   const c = clearance(city, from.edge, na);
   const room = from.edge.length - c;
   const line = !zone ? Infinity : marked(city, from.edge, na) ? room - (!scooter && boxed(city, from.edge, na) ? 8.7 : 4.6) : room - 1.2; // 路口前的路段很短時是負的：停止線其實在更前面那一段
@@ -208,7 +214,7 @@ export function planCurve(city: City, from: Leg, pick: { to: Leg; kind: Turn; zo
     if (wait && back > 1.5 && boxed(city, wait.edge, wait.node)) {
       const leg = { edge: wait.edge, forward: wait.forward };
       const s = Math.max(1, back - slot * 1.9);
-      const hold = onLeg(city, leg, s, laneOffset(wait.edge, halfAt(city, leg, s), lane * 0.9, true));
+      const hold = onLeg(city, leg, s, laneAt(city, leg, s, lane * 0.9, true));
       // 待轉區要在前方
       if ((hold.x - p.x) * Math.sin(p.yaw) + (hold.z - p.z) * Math.cos(p.yaw) > 4) {
         const second = swept(city, { ...bend({ ...whole, approach: wait, kind: 'straight' }, hold, q), a0: 0, line: 0 }, hold, scooter);
@@ -226,7 +232,7 @@ function swept(city: City, c: Curve, p: Spot, scooter: boolean): Curve {
   for (let d = n * 1.5; d > 0; d -= 1.5) out.push(p.x - Math.sin(p.yaw) * d, p.y, p.z - Math.cos(p.yaw) * d, -d);
   out.push(...c.pts);
   if (!c.after) for (let d = 1.5; d <= 6 && c.b0 + d < c.to.edge.length; d += 1.5) {
-    const q = onLeg(city, c.to, c.b0 + d, laneOffset(c.to.edge, halfAt(city, c.to, c.b0 + d), c.laneOut, scooter));
+    const q = onLeg(city, c.to, c.b0 + d, laneAt(city, c.to, c.b0 + d, c.laneOut, scooter));
     out.push(q.x, q.y, q.z, c.length + d);
   }
   return { ...c, sweep: new Float32Array(out) };
