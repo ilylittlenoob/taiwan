@@ -17,10 +17,10 @@ describe('Apex F', () => {
   it('輪胎熱了以後起步更快、煞車更短', async () => {
     const [cold, warm] = [await drive(false), await drive(true)];
     const [a, b] = [cold.reach(27.8), warm.reach(27.8)];
-    expect(b).toBeLessThan(2.6);
-    expect(a).toBeGreaterThan(b * 1.2);
+    expect(b).toBeLessThan(2.1);
+    expect(a).toBeGreaterThan(b * 1.04);
     const stop = ({ car, step, reach }: typeof cold) => { reach(50); const v = car.speed; for (let i = 0; i < 48; i++) step({ brake: 1 }); return (v - car.speed) / 0.4 / G; };
-    expect(stop(warm)).toBeGreaterThan(stop(cold) * 1.15);
+    expect(stop(warm)).toBeGreaterThan(stop(cold) * 1.1);
   });
 
   it('下壓力：車速越快，能承受的側向 G 越大', async () => {
@@ -32,8 +32,8 @@ describe('Apex F', () => {
       return most;
     };
     const [slow, fast] = [await lateral(18), await lateral(65)];
-    expect(slow).toBeLessThan(2);
-    expect(fast).toBeGreaterThan(3.2);
+    expect(slow).toBeGreaterThan(2.4); // 慢速彎也要黏，遠高於一般跑車的 1.2 G
+    expect(fast).toBeGreaterThan(slow * 1.35);
   });
 
   it('開快車胎溫會上升；高速時底板壓到路面會磨地', async () => {

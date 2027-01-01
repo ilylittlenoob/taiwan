@@ -572,7 +572,7 @@ export class VehicleSim {
   /** 煞車溫度造成的煞車力比例：碳纖維碟盤冷的時候咬不住，過熱會衰退 */
   private brakeGrip(): number {
     const [lo, hi] = this.car.warmup!.brake;
-    const one = (heat: number) => lerp(0.6, 1, smoothstep(AIR, lo, heat)) * lerp(1, 0.7, smoothstep(hi, hi + 280, heat));
+    const one = (heat: number) => lerp(0.75, 1, smoothstep(AIR, lo, heat)) * lerp(1, 0.7, smoothstep(hi, hi + 280, heat));
     const f = this.car.brake.front;
     return one(this.brakeHeat[0]) * f + one(this.brakeHeat[1]) * (1 - f);
   }
