@@ -49,6 +49,8 @@ export class Crash {
   still = 0;
   private readonly collider: RAPIER.Collider;
   private last: V3 | null = null;
+  /** 剛啟用：直接放到現在的位置 */
+  private fresh = false;
   private from: Pose | null = null;
   private span = 1;
   private t = 0;
@@ -73,9 +75,19 @@ export class Crash {
     return this.mode === 'loose';
   }
 
+  /** 離玩家很遠的車不需要剛體 */
+  enable(on: boolean): void {
+    this.last = null;
+    this.fresh = on;
+    if (this.mode === 'armed') this.arm(false);
+    this.body.setEnabled(on);
+  }
+
   /** 放到路線上的位置，回傳實際的位置（開回車道途中還沒到）。teleport：瞬間移動，不產生速度 */
   follow(p: Pose, dt: number, movers: readonly Mover[], teleport = false): Pose {
     if (this.mode === 'loose') return p;
+    teleport ||= this.fresh;
+    this.fresh = false;
     if (this.mode === 'back') p = this.blend(p, dt);
     const { body } = this;
     const rot = rotation(p);

@@ -17,3 +17,4 @@ __pycache__
 data/models/
 data/human/
 data/anime/
+data/osm/lanes-*.json

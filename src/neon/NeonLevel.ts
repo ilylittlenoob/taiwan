@@ -2,7 +2,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import { clamp } from '../core/math';
 import type { Quality } from '../core/quality';
-import { signal, type City } from '../city/CityData';
+import type { City } from '../city/CityData';
 import { CityKit } from '../city/kit';
 import type { Environment } from '../env/Environment';
 import { Level, type StreetNet } from '../levels/Level';
@@ -10,7 +10,7 @@ import { BARRIER_GROUP, groups, ROAD_GROUP, SOLID } from '../levels/RoadCollisio
 import type { RoadQuery } from '../levels/RoadPath';
 import { clearSight } from '../levels/sight';
 import type { LevelDefinition } from '../levels/types';
-import { EAST_END, junction } from './layout';
+import { EAST_END } from './layout';
 import { bakeLights, VOLUME } from './lights';
 import { geometryOf, NeonLife } from './life';
 import { MAX_SPOTS, NeonMaterials, type Streets } from './materials';
@@ -18,6 +18,7 @@ import { LAYER, type V3 } from './mesh';
 import { BIKES } from '../traffic/baked';
 import { Parked } from '../city/Parked';
 import type { PropTag } from '../city/Breakables';
+import { lightOf } from '../city/junctions';
 import { planNeon, signalLamps, type NeonPlan } from './plan';
 
 /** 預烘焙倒影的範圍 */
@@ -351,10 +352,11 @@ export class NeonLevel extends Level {
   }
 
   private signals(): void {
-    const j = junction();
+    const j = this.plan.city.junctions[0];
     const c = new THREE.Color();
     this.plan.signals.forEach((s, i) => {
-      const now = signal(j.x, j.z, s.dx, s.dz, this.time);
+      const way = j.approaches.reduce((a, b) => (b.dx * s.dx + b.dz * s.dz > a.dx * s.dx + a.dz * s.dz ? b : a));
+      const now = lightOf(j, way, 'straight', this.time, 12);
       (['red', 'yellow', 'green'] as const).forEach((k, n) => this.bulbs!.setColorAt(i * 3 + n, c.setHex(k === now ? BRIGHT[k] : DARK[k]).multiplyScalar(k === now ? 3.4 : 1)));
     });
     this.bulbs!.instanceColor!.needsUpdate = true;

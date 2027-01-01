@@ -2,7 +2,7 @@ import CITIES from '../src/city/cities.json';
 import fs from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { City, guide, signal, through, type CityInfo, type CityRoads, type CityTileData, type Near } from '../src/city/CityData';
+import { City, guide, through, type CityInfo, type CityRoads, type CityTileData, type Near } from '../src/city/CityData';
 import { loadCityForTest } from './cityData';
 import { railHeights } from '../src/city/rails';
 import { layoutHome, tm2 } from '../src/city/home';
@@ -75,9 +75,6 @@ describe('新竹城市資料', () => {
     }
   });
 
-  it('同一路口垂直的兩個方向不會同時綠燈', () => {
-    for (let t = 0; t < 60; t++) expect(signal(100, 200, 1, 1, t) === 'green' && signal(100, 200, 1, -1, t) === 'green').toBe(false);
-  });
 });
 
 describe('導航到指定的地點', () => {

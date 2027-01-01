@@ -7,14 +7,15 @@ import { BARRIER_GROUP, groups, ROAD_GROUP, SOLID } from '../levels/RoadCollisio
 import { BIKES, type Parkable } from '../traffic/baked';
 import { paintOf, type ModelId } from '../traffic/models';
 import { Parked } from './Parked';
-import { signal, type City, type CityTileData } from './CityData';
+import { type City, type CityTileData } from './CityData';
 import type { CityReply, CityRequest } from './cityWorker';
 import { prepareMesh } from './meshPrep';
 import { Skyline } from './boxes';
 import { Breakables, propKey, type BreakKind, type PropTag } from './Breakables';
-import { boxAt, CityKit, mergeParts, SIGNAL_LAMPS } from './kit';
+import { SignalKit, SignalLights } from './SignalLights';
+import { boxAt, CityKit, mergeParts } from './kit';
 import type { CityFar } from './load';
-import { buildTile, CHUNK, LAND, owned, type Chunk, type Mesh, type SpotKind, type Spots, type TileMeshes } from './tile';
+import { buildTile, CHUNK, LAND, owned, signalPosts, type Chunk, type Mesh, type SpotKind, type Spots, type TileMeshes } from './tile';
 
 /** 碰撞體只建在車子附近（公尺） */
 /** 車身伸出去的長度 */
@@ -38,7 +39,7 @@ interface Tile {
   /** 上次失敗後，到這個時間才再要一次（performance.now） */
   retry: number;
   chunks: Chunk[];
-  signals: { data: Spots; bulbs: THREE.InstancedMesh; state: string } | null;
+  signals: SignalLights | null;
 }
 
 /** 換掉街區的外觀（「新竹 2087」）：材質、街區的建法，以及多出來的網格 */
@@ -172,8 +173,12 @@ export class CityStream {
     }
     this.parked.update(camera, () => this.cars(), this.props?.broken);
     this.work.run();
-    for (const t of this.tiles.values()) if (t.signals && this.distance(t, at.x, at.z) < 500) this.lights(t.signals);
+    for (const t of this.tiles.values()) if (t.signals && this.distance(t, at.x, at.z) < 500) t.signals.update(this.time, this.hour, camera);
   }
+
+  /** 現在幾點：半夜小路口改閃光號誌 */
+  hour = 12;
+  private signalKit: SignalKit | null = null;
 
   /** 號誌的時間；車流也讀這個 */
   get clock(): number {
@@ -194,6 +199,8 @@ export class CityStream {
     this.skyline.dispose();
     this.root.clear();
     this.parked.dispose();
+    this.signalKit?.dispose();
+    this.signalKit = null;
     this.kit.dispose();
   }
 
@@ -380,12 +387,8 @@ export class CityStream {
     const s = m.spots.signal;
     if (s?.length) {
       g.add(this.spots(s, kit.geo.signal, kit.props, undefined, 'signal')!);
-      const bulbs = new THREE.InstancedMesh(kit.geo.bulb, kit.bulbs, s.length / 5);
-      bulbs.setColorAt(0, new THREE.Color());
-      g.add(bulbs);
-      t.signals = { data: s, bulbs, state: '' };
-      this.lights(t.signals);
-      bulbs.computeBoundingSphere();
+      const { posts } = signalPosts(this.city, owned(this.city, t.i, t.j));
+      t.signals = new SignalLights(g, kit, (this.signalKit ??= new SignalKit()), s, posts, (i) => !!this.props?.broken.has(propKey('signal', s[i * 5], s[i * 5 + 2])));
     }
     g.updateMatrixWorld(true);
   }
@@ -560,30 +563,6 @@ export class CityStream {
         }
       }
     }
-  }
-
-  /** 號誌燈號：狀態改變才重寫 */
-  private lights(s: NonNullable<Tile['signals']>): void {
-    const n = s.data.length / 5;
-    const states = Array.from({ length: n }, (_, i) => signal(s.data[i * 5], s.data[i * 5 + 2], -Math.sin(s.data[i * 5 + 3]), -Math.cos(s.data[i * 5 + 3]), this.time));
-    const gone = states.map((_, i) => !!this.props?.broken.has(propKey('signal', s.data[i * 5], s.data[i * 5 + 2])));
-    const key = states.map((v, i) => (gone[i] ? '-' : v[0])).join('');
-    if (key === s.state) return;
-    s.state = key;
-    const m = new THREE.Matrix4();
-    const c = new THREE.Color();
-    states.forEach((v, i) => {
-      const [x, y, z, yaw] = s.data.subarray(i * 5, i * 5 + 4);
-      const [lx, ly, lz] = SIGNAL_LAMPS[v];
-      m.makeRotationY(yaw);
-      if (gone[i]) m.makeScale(0, 0, 0);
-      else m.scale(new THREE.Vector3(1, 1, 0.35));
-      m.setPosition(x + lx * Math.cos(yaw) + lz * Math.sin(yaw), y + ly, z - lx * Math.sin(yaw) + lz * Math.cos(yaw));
-      s.bulbs.setMatrixAt(i, m);
-      s.bulbs.setColorAt(i, c.set(v === 'red' ? 0xff2414 : v === 'yellow' ? 0xffb010 : 0x18f070).multiplyScalar(2.2));
-    });
-    s.bulbs.instanceMatrix.needsUpdate = true;
-    s.bulbs.instanceColor!.needsUpdate = true;
   }
 
   // ── 遠景 ─────────────────────────────────────

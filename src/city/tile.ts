@@ -3,6 +3,7 @@ import { ShapeUtils, Vector2 } from 'three';
 import { clamp, noise2, rng, smoothstep } from '../core/math';
 import { bendShape, DROP, elbow, KERB_H, rim, rise, spoke, walkAt, walkUnder, widthOf } from './walks';
 import { classes, REACH, through, type City, type CityTileData, type Edge, type Near, type Pad } from './CityData';
+import type { Approach, Junction, Leg } from './junctions';
 
 /**
  * 把 500 m 一格的城市資料變成頂點陣列（純計算，在 cityWorker 執行）。
@@ -162,7 +163,7 @@ export function baseMeshes(city: City, edges: Edge[], tile: TileInput): TileMesh
   sidewalks(city, edges, walk, marks);
   const walls = new MeshBuilder('facade');
   for (const b of tile.data.b) building(city, b, x0, z0, walls);
-  return { ground: groundMesh(city, x0, z0, cls), road: road.build(), walk: walk.build(), marks: marks.build(), rails: rails.build(), glow: glow.build(), walls: walls.build(), spots: { ...trees(city, x0, z0, cls, false), signal: signals(city, edges) } };
+  return { ground: groundMesh(city, x0, z0, cls), road: road.build(), walk: walk.build(), marks: marks.build(), rails: rails.build(), glow: glow.build(), walls: walls.build(), spots: { ...trees(city, x0, z0, cls, false), signal: signalPosts(city, edges).spots } };
 }
 
 const PADDY = new Set<number>([C.Paddy, C.Flooded, C.Ridge, C.Stubble]);
@@ -964,8 +965,8 @@ export function hitsRoad(city: City, x: number, y: number, z: number, crown: { r
   return false;
 }
 
-/** 單行道的車道數 */
-export const lanesOf = (e: Edge) => (e.oneway ? Math.max(1, Math.round((e.half * 2 - 1) / 3.3)) : Math.max(1, Math.round((e.half - 0.4) / 3.3)));
+/** 每個方向的車道數（單行道就是全部） */
+export const lanesOf = (e: Edge) => e.lanes;
 
 function markings(city: City, e: Edge, off: Float32Array, m: MeshBuilder): void {
   if (e.half < 3 || e.cls === 6) return;
@@ -1036,18 +1037,28 @@ function markings(city: City, e: Edge, off: Float32Array, m: MeshBuilder): void 
     }
 }
 
-function signals(city: City, edges: Edge[]): Spots {
+/** 一支號誌桿：哪個路口、哪個方向 */
+export interface Post {
+  junction: Junction;
+  approach: Approach;
+  leg: Leg;
+}
+
+/** 號誌桿：立在行進方向右側的停止線旁，燈面朝向來車。位置與 worker 產生的 spots.signal 一一對應 */
+export function signalPosts(city: City, edges: readonly Edge[]): { spots: Spots; posts: Post[] } {
   const out: number[] = [];
+  const posts: Post[] = [];
   for (const e of edges)
-    for (const [node, forward] of [[e.b, true], [e.a, false]] as const) {
-      if (!city.signals.has(node) || city.links[node].length < 3 || (!forward && e.oneway) || e.bridge || e.cls > 5 || e.length < 20) continue;
-      const c = clearance(city, e, node);
+    for (const forward of [true, false]) {
+      const hit = city.approach(e, forward);
+      if (!hit || hit.approach.group < 0 || e.bridge || e.cls > 5 || e.length < 20) continue;
+      const c = clearance(city, e, hit.approach.node);
       const p = city.at(e, forward ? e.length - c + 1 : c - 1);
       const k = forward ? 1 : -1;
-      // 立在行進方向右側，燈面朝向來車
       out.push(p.x - p.dz * k * (p.half + 0.5), p.y, p.z + p.dx * k * (p.half + 0.5), Math.atan2(-p.dx * k, -p.dz * k), 1);
+      posts.push({ ...hit, leg: hit.junction.legs.find((g) => g.edge === e && g.node === hit.approach.node)! });
     }
-  return new Float32Array(out);
+  return { spots: new Float32Array(out), posts };
 }
 
 // ── 建築 ─────────────────────────────────────

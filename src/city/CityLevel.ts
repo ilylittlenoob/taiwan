@@ -87,7 +87,9 @@ export class CityLevel extends Level {
   }
 
   override update(dt: number, camera: Vector3, car: Vector3 | null = null): void {
-    (this.stream as CityStream | null)?.update(camera, car, dt);
+    const stream = this.stream as CityStream | null;
+    if (stream && this.air) stream.hour = this.air.hour;
+    stream?.update(camera, car, dt);
     this.home?.update(dt, car);
     this.people?.update(dt, camera, car ?? camera, this.air?.preset.rain ?? 0, this.air?.preset.wind ?? 1, this.night);
     this.wait -= dt;

@@ -1,4 +1,5 @@
 import { clamp, smoothstep } from '../core/math';
+import { planJunctions, type Approach, type Junction, type Zone } from './junctions';
 
 /**
  * 城市關卡的資料與純計算：路網、地面高度、最近的街道、路線規劃。不依賴 DOM，worker 與測試共用。
@@ -40,6 +41,12 @@ export interface CityRoads {
   widths?: Record<number, number[]>;
   /** 人行道（tools/build-walks.mjs）。runs：[路段, 側, 里程, 寬度…]（公分）；bends：[節點, 種類, 甲段, 端, 乙段, 端, 轉角半徑（公分）] */
   walks?: { runs: number[][]; bends: number[][] };
+  /**
+   * 車道（tools/build-lanes.mjs 由 OSM 對上的；沒有的依道路等級與寬度推估）。
+   * lanes：[路段, 每個方向幾個車道]；limit：[路段, 速限 km/h]；
+   * turns：[路段, 方向（1 正向、0 反向）, 由內到外各車道可以怎麼走（1 左、2 直、4 右）…]；bans：[節點, 從哪條路, 不可以轉進哪條路]
+   */
+  traffic?: { lanes: number[][]; limit: number[][]; turns: number[][]; bans: number[][] };
 }
 
 /** 一段人行道：街道 e 的某一側（1 是行進方向的右側），at 是里程與寬度交錯 */
@@ -104,6 +111,12 @@ export interface Edge {
   bank: Float32Array;
   /** 各頂點的半寬；half 是其中最寬的 */
   w: Float32Array;
+  /** 每個方向幾個車道（單行道就是全部） */
+  lanes: number;
+  /** 速限（km/h） */
+  limit: number;
+  /** 轉向車道 [反向, 正向]：由內到外各車道可以怎麼走（1 左、2 直、4 右） */
+  turns: [number[] | null, number[] | null] | null;
 }
 
 /** 建築、街道不可佔用的矩形平地（家） */
@@ -139,6 +152,10 @@ export const REACH = FLAT + FADE;
 /** 地面網格對角線的長度多一點 */
 const CELL = 5.4;
 const BIN = 50;
+/** 各等級的速限（km/h），OSM 沒有標示時使用 */
+export const LIMIT = [100, 80, 60, 50, 50, 40, 30, 50];
+/** 依寬度推估每個方向幾個車道 */
+export const lanesFor = (half: number, oneway: boolean) => Math.max(1, Math.round(oneway ? (half * 2 - 1) / 3.3 : (half - 0.4) / 3.3));
 /** 規劃路線用的平均車速（km/h） */
 export const SPEED = [95, 75, 48, 42, 36, 24, 13, 45];
 
@@ -154,6 +171,10 @@ export class City {
   /** 人行道：各路段的、各節點的接續 */
   readonly walks = new Map<number, Run[]>();
   readonly bends = new Map<number, Bend[]>();
+  /** 轉向限制：節點 → [從哪條路, 不可以轉進哪條路]… */
+  readonly bans = new Map<number, number[]>();
+  private ways: Map<number, { junction: Junction; approach: Approach }> | null = null;
+  private plan: { junctions: Junction[]; zones: Map<number, Zone> } | null = null;
   private readonly bins = new Map<number, number[]>();
 
   constructor(
@@ -169,6 +190,31 @@ export class City {
     this.span = new Float32Array(roads.nodes);
     this.signals = new Set(roads.signals);
     if (when === 'now') for (const _ of this.fill(roads));
+  }
+
+  private crossings(): NonNullable<City['plan']> {
+    if (!this.plan) {
+      this.plan = planJunctions(this);
+      // 不夜城：「新竹 2087」半夜也照常變換
+      if (this.info.id === 'neon') for (const j of this.plan.junctions) j.flash = false;
+    }
+    return this.plan;
+  }
+  /** 號誌路口（第一次用到時才算） */
+  get junctions(): Junction[] {
+    return this.crossings().junctions;
+  }
+  /** 沿路段（forward：正方向）開到底，是哪個號誌路口的哪個方向 */
+  approach(e: Edge, forward: boolean): { junction: Junction; approach: Approach } | null {
+    if (!this.ways) {
+      this.ways = new Map();
+      for (const junction of this.junctions) for (const a of junction.approaches) this.ways.set(a.edge.id * 2 + (a.forward ? 1 : 0), { junction, approach: a });
+    }
+    return this.ways.get(e.id * 2 + (forward ? 1 : 0)) ?? null;
+  }
+  /** 各節點屬於哪個路口；不是岔路的節點沒有 */
+  get zones(): Map<number, Zone> {
+    return this.crossings().zones;
   }
 
   *fill(roads: CityRoads): Generator<void> {
@@ -196,9 +242,13 @@ export class City {
       this.node.set(p.subarray(n * 3 - 3), b * 3);
       this.span[a] = Math.max(this.span[a], half);
       this.span[b] = Math.max(this.span[b], half);
-      this.edges.push({ id, a, b, cls, oneway: !!(flags & 1), bridge: !!(flags & 2), tunnel: !!(flags & 4), mouths: [false, false] as [boolean, boolean], name: roads.names[name] ?? '', half, p, s, bank, w, length: s[n - 1], gate: gate ? { route: gate[0], s: gate[1], name: gate[2] } : null });
+      this.edges.push({ id, a, b, cls, oneway: !!(flags & 1), bridge: !!(flags & 2), tunnel: !!(flags & 4), mouths: [false, false] as [boolean, boolean], name: roads.names[name] ?? '', half, p, s, bank, w, lanes: lanesFor(half, !!(flags & 1)), limit: LIMIT[cls], turns: null, length: s[n - 1], gate: gate ? { route: gate[0], s: gate[1], name: gate[2] } : null });
     }
     this.pave(roads.walks);
+    for (const [id, n] of roads.traffic?.lanes ?? []) this.edges[id].lanes = n;
+    for (const [id, v] of roads.traffic?.limit ?? []) this.edges[id].limit = v;
+    for (const [id, way, ...list] of roads.traffic?.turns ?? []) (this.edges[id].turns ??= [null, null])[way] = list;
+    for (const [node, from, to] of roads.traffic?.bans ?? []) this.bans.set(node, [...(this.bans.get(node) ?? []), from, to]);
     const dark = (n: number) => this.links[n].some((id) => this.edges[id].tunnel);
     for (const e of this.edges) if (!e.tunnel && !e.bridge) e.mouths = [dark(e.a), dark(e.b)];
     yield;
@@ -207,6 +257,9 @@ export class City {
       if (e.id % 200 === 199) yield;
       this.register(e);
     }
+    yield;
+    // 路口的時相先算好，開車途中才不會停一下
+    void this.junctions;
   }
 
   /** 讀入人行道 */
@@ -571,19 +624,6 @@ export function classes(data: string, n: number): Uint8Array {
     k += m;
   }
   return out;
-}
-
-/**
- * 號誌：同一個路口（約 60 m 內的節點）同步。axis 是車子的行進方向；
- * 每個路口兩個時相，各綠燈 24 秒、黃燈 3 秒、全紅 2 秒。
- */
-export function signal(x: number, z: number, dx: number, dz: number, time: number): 'green' | 'yellow' | 'red' {
-  const [ci, cj] = [Math.round(x / 60), Math.round(z / 60)];
-  const h = Math.abs(Math.imul(ci, 73856093) ^ Math.imul(cj, 19349663)) % 58;
-  // 竹科與市區的主要道路大致是西北—東南、東北—西南走向
-  const phase = Math.abs(dx + dz) > Math.abs(dx - dz) ? 0 : 29;
-  const t = (time + h + phase) % 58;
-  return t < 24 ? 'green' : t < 27 ? 'yellow' : 'red';
 }
 
 /** 在節點上直直接下去的兩個路段（橋與引道、同一條路的前後段）；其他的是岔路或橫街 */

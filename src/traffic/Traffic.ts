@@ -5,6 +5,7 @@ import type { RoadPath } from '../levels/RoadPath';
 import { kmAt, type LevelDefinition } from '../levels/types';
 import { Crash, MASS, WRECK_FAR, type Mover } from './Crash';
 import { Fleet, type FleetLook, type Pose } from './Fleet';
+import { idm } from './drive';
 import { MODELS, paintOf, pickModel, type ModelId } from './models';
 
 /**
@@ -12,6 +13,8 @@ import { MODELS, paintOf, pickModel, type ModelId } from './models';
  * 換車道先打方向燈；大型車只走外側兩線；交流道附近有車下匝道、從匝道併入。
  * 平常照路線開；被撞到的車交給物理引擎（Crash.ts），兩邊都會彈開，還能開的會慢慢回到車道。
  */
+
+export { idm } from './drive';
 
 export type VehicleKind = 'car' | 'suv' | 'truck' | 'semi' | 'bus';
 
@@ -71,12 +74,6 @@ export interface Vehicle {
   aside: boolean;
   hazard: boolean;
   think: number;
-}
-
-/** IDM 加速度：v 本身速度、v0 期望速度、gap 到前車的淨距離、dv 和前車的速度差（正為接近中） */
-export function idm(v: number, v0: number, gap: number, dv: number, a: number, b = 2.5, s0 = 2.5, T = 1.4): number {
-  const star = s0 + Math.max(0, v * T + (v * dv) / (2 * Math.sqrt(a * b)));
-  return a * (1 - (v / Math.max(v0, 0.1)) ** 4 - (star / Math.max(gap, 0.1)) ** 2);
 }
 
 /** 每公里每個方向的車數：早晚尖峰多、半夜少 */
