@@ -102,6 +102,8 @@ export interface LevelDefinition {
   buildings?: Building[];
   /** 國道：多車道單向、中央分隔與隔音牆、交流道與設施，以及換段資訊 */
   motorway?: MotorwayInfo;
+  /** 山路：有雙向來車 */
+  traffic?: boolean;
   /** 國道兩旁的真實景觀：土地使用與建築 */
   scenery?: Scenery;
   /** 開放世界的城市：points 只是導航路線，場景由 src/city/ 建 */

@@ -7,7 +7,8 @@ import { Crowd, crowdLook, someone, type Extra } from '../crowd/Crowd';
 import { Umbrellas } from '../crowd/Umbrellas';
 import { groups, SOLID } from '../levels/RoadCollision';
 import type { City } from './CityData';
-import { board, locate, stroll, type Stroll } from './stroll';
+import { walkOf } from './junctions';
+import { board, crossing, locate, stroll, type Stroll } from './stroll';
 
 /** 出現、消失的距離（公尺） */
 const NEAR = 34;
@@ -40,6 +41,13 @@ export class CityPeople {
   private world: RAPIER.World | null = null;
   private time = 0;
   private first = true;
+  /** 號誌的時間與現在幾點：過馬路看行人號誌 */
+  clock = 0;
+  hour = 12;
+  /** 正在馬路上的人：車子要讓 */
+  readonly walkers: { x: number; y: number; z: number; vx: number; vz: number }[] = [];
+  /** 路口附近的車，踏上斑馬線前先看一下 */
+  cars: () => readonly { pose: { x: number; y: number; z: number; yaw: number }; length: number; width: number }[] = () => [];
   private readonly last = new THREE.Vector3(1e9, 0, 0);
 
   constructor(private readonly city: City, q: Quality, count: number, private readonly neon = false) {
@@ -88,6 +96,25 @@ export class CityPeople {
     p.yaw = Math.atan2(c.dx * walk.dir, c.dz * walk.dir) + (p.idle ? (r() - 0.5) * 2.4 : 0);
   }
 
+  /** 正在過馬路：還沒踏出去的等綠燈，走到一半的加快腳步；回傳速度倍率 */
+  private cross(p: Person, x: number, y: number, z: number, dx: number, dz: number): number {
+    const c = crossing(this.city, p.at!);
+    if (!c) return 1;
+    const { junction, leg } = p.at!.zebra!;
+    const light = walkOf(junction, leg, this.clock, this.hour);
+    const rest = c.far - c.at;
+    if (c.at < c.kerb && c.at > c.kerb - 0.5 && !light.off && !(light.go && light.left > rest / p.v + 1)) return 0;
+    // 車子正擋在前面：等它過去
+    const k = p.at!.dir;
+    for (const v of c.at < c.far ? this.cars() : []) {
+      if (Math.abs(v.pose.x - x) + Math.abs(v.pose.z - z) > 14 || Math.abs(v.pose.y - y) > 3) continue;
+      const [qx, qz] = [x + dx * k * 1.1 - v.pose.x, z + dz * k * 1.1 - v.pose.z];
+      const [s, o] = [Math.sin(v.pose.yaw), Math.cos(v.pose.yaw)];
+      if (Math.abs(qx * s + qz * o) < v.length / 2 + 0.6 && Math.abs(qx * o - qz * s) < v.width / 2 + 0.5) return 0;
+    }
+    return !light.off && rest > 0 && c.at > c.kerb && light.left < rest / p.v + 1 ? 1.6 : 1;
+  }
+
   /** car：車子的位置；rain：雨勢；night：0～1，越晚人越少 */
   update(dt: number, eye: THREE.Vector3, car: THREE.Vector3, rain: number, wind: number, night: number): void {
     this.time += dt;
@@ -99,6 +126,7 @@ export class CityPeople {
     crowd.begin(eye);
     const count = Math.round(this.people.length * (this.neon ? 1 : (1 - 0.55 * night) * (1 - 0.4 * Math.min(1, rain))));
     let moved = 0;
+    this.walkers.length = 0;
     this.people.forEach((p, i) => {
       if (i >= count) return;
       if (!p.at) {
@@ -128,13 +156,14 @@ export class CityPeople {
           else if (this.blocked(x, p.y, z) && away > NEAR) {
             p.at = null;
             return;
-          } else if (!w.bend) w.dir = -w.dir as 1 | -1;
+          } else if (!w.bend && !w.zebra) w.dir = -w.dir as 1 | -1;
         } else p.y = c.y;
       }
       // 車子靠近：停下來，太近就往旁邊跳開
       const close = away < 4.5;
       p.halt = clamp(p.halt + (close || p.idle ? dt : -dt) * 4, 0, 1);
-      const go = p.v * dt * (1 - p.halt);
+      const pace = this.cross(p, x, c.y, z, c.dx, c.dz);
+      const go = p.v * pace * dt * (1 - p.halt);
       stroll(city, w, go, this.r);
       p.walked += go;
       w.lane = damp(w.lane, p.want, 1.8, dt);
@@ -143,6 +172,10 @@ export class CityPeople {
       if (away < 2.1) {
         const k = 2.1 / (away || 1);
         [x, z] = [car.x + (x - car.x) * k, car.z + (z - car.z) * k];
+      }
+      if (w.bend?.kind === 2 || w.zebra) {
+        const q = w.zebra ? crossing(city, w)! : null;
+        if (!q || (q.at > q.kerb - 0.1 && q.at < q.far + 0.3)) this.walkers.push({ x, y: p.y, z, vx: (go / dt) * c.dx * w.dir, vz: (go / dt) * c.dz * w.dir });
       }
       if (!p.idle) {
         const yaw = Math.atan2(c.dx * w.dir, c.dz * w.dir);
@@ -154,7 +187,7 @@ export class CityPeople {
         crowd.walk(p.who, m, true, p.idle ? 0.2 : p.walked);
         umbrellas.add(m, crowd.handles[p.who.kind], p.who.size, p.seed, this.time, wind);
       } else if (p.idle) crowd.add(p.who, m, p.idle, this.time * 0.22 + p.seed * 0.37);
-      else crowd.walk(p.who, m, false, p.walked, p.halt);
+      else crowd.walk(p.who, m, false, p.walked, pace ? p.halt : 1);
     });
     this.first = false;
     crowd.end();

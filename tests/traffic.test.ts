@@ -71,7 +71,13 @@ describe('車流', () => {
       traffic.step(1 / 60, 8, player);
       world.step();
     }
-    const v = traffic.vehicles.filter((q) => q.dir === 1 && q.kind === 'car' && Math.abs(q.s - 5000) < 400 && q.pos === q.target)[0];
+    // 等一台好好開著、在玩家附近（有剛體）的小客車
+    const pick = () => traffic.vehicles.find((q) => q.dir === 1 && q.kind === 'car' && Math.abs(q.s - 5000) < 140 && q.v > 15 && q.pos === q.target)!;
+    for (let t = 0; t < 60 * 60 && !pick(); t++) {
+      traffic.step(1 / 60, 8, player);
+      world.step();
+    }
+    const v = pick();
     // 一顆 1.4 噸的球從後面追上來
     const ball = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(v.at.x - Math.sin(v.at.yaw) * 5, 0.9, v.at.z - Math.cos(v.at.yaw) * 5).setGravityScale(0));
     world.createCollider(RAPIER.ColliderDesc.ball(0.7).setMass(1400).setCollisionGroups(groups(CAR_GROUP, DEBRIS_GROUP)).setActiveEvents(RAPIER.ActiveEvents.CONTACT_FORCE_EVENTS), ball);

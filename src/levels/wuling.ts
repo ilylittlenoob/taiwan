@@ -68,6 +68,7 @@ export function buildWuling(data: WulingRoad, heights: Uint16Array): LevelDefini
     name: '武嶺（台14甲）',
     points: data.points,
     closed: false,
+    traffic: true,
     macro,
     terrain: {
       margin: 1450,

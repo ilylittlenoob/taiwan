@@ -313,6 +313,7 @@ function carPage(a: GameActions): MenuPage {
           a.apply();
         },
       },
+      { label: '山路車流', hint: '武嶺、台14甲的雙向來車。下次進入關卡時生效', value: () => (a.highway.options.hill ? '開' : '關'), change: () => { a.highway.options.hill = !a.highway.options.hill; a.highway.setOptions(); }, confirm: () => { a.highway.options.hill = !a.highway.options.hill; a.highway.setOptions(); } },
       { label: '反打輔助', hint: '車尾滑出時幫忙把前輪留在抓得住地的角度。高：幾乎自動反打', value: () => COUNTER_LABEL[s.counter], change: (d) => { s.counter = cycle(COUNTER_LEVELS, s.counter, d); a.apply(); } },
       { label: '穩定控制（ESC）', hint: '開：壓住甩尾與空轉。運動模式：允許甩尾，快打轉才介入。關：完全由你控制', value: () => ESC_LABEL[s.esc], change: (d) => { s.esc = cycle(ESC_MODES, s.esc, d); a.apply(); } },
       toggle(a, '限滑差速器', () => s.lsd, (v) => (s.lsd = v), '讓左右驅動輪一起出力，甩尾與出彎較容易控制'),

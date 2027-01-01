@@ -63,7 +63,7 @@ describe.each(['hsinchu', 'taipei', 'taoyuan', 'taichung', 'tainan', 'kaohsiung'
         // 一步不會跳走
         expect(Math.hypot(q.x - last.x, q.z - last.z), `${q.x.toFixed(0)},${q.z.toFixed(0)}`).toBeLessThan(1.6);
         expect(Math.abs(q.y - last.y)).toBeLessThan(0.45);
-        if (p.bend?.kind !== 2 && inside(city, q.x, q.y, q.z) > 0) off++;
+        if (p.bend?.kind !== 2 && !p.zebra && inside(city, q.x, q.y, q.z) > 0) off++;
         last = q;
       }
     }

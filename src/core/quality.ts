@@ -138,7 +138,7 @@ export const QUALITY: Record<QualityId, Quality> = {
     cascades: 1, shadowMap: 1024, shadowFar: 50, shadowRadius: 1, bakedShadow: 260, lampShadows: false,
     bloom: false, ao: 'off', aa: 'fxaa', ssrSteps: 0, godRays: false, fogSteps: 0, cloudSteps: 0, motionBlur: false, flare: false, depthOfField: false,
     ssgi: false, contactShadows: false, aerial: false, lens: false, road: 0, terrainDetail: false, blades: 0, detailedTrees: false, carDetail: false, cloudSeaSteps: 0,
-    cloudSeaLayers: 4, rainDrops: 1200, grass: 0.06, props: 0.15, particles: 0.2, traffic: 0.3, trafficLod: [8, 36], crowdLod: [0, 10], crowd: 18, streetRange: 130, streetDetail: false, viewDistance: 1500, fogWall: true,
+    cloudSeaLayers: 4, rainDrops: 1200, grass: 0.06, props: 0.15, particles: 0.2, traffic: 0.2, trafficLod: [8, 36], crowdLod: [0, 10], crowd: 18, streetRange: 130, streetDetail: false, viewDistance: 1500, fogWall: true,
     stream: 1100, terrainCell: 2, cheapMaterials: true, carLod: 3, carReflection: 0, anisotropy: 8, neonLights: 0, neonShadows: 0, neonMirror: false, neonSigns: 2048, neonDetail: 0, neonRange: 70,
     spatialAudio: false, voices: 12,
   },

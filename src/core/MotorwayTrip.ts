@@ -29,6 +29,8 @@ export interface HighwayOptions {
   lawful: boolean;
   /** 車流 */
   traffic: boolean;
+  /** 山路的來車 */
+  hill: boolean;
 }
 
 /** 守法模式扣分 */
@@ -223,9 +225,9 @@ export function saveHighway(save: HighwaySave): void {
 
 export function loadHighwayOptions(): HighwayOptions {
   try {
-    return { fuel: true, lawful: false, traffic: true, ...JSON.parse(store()?.getItem(OPTIONS_KEY) ?? '{}') };
+    return { fuel: true, lawful: false, traffic: true, hill: true, ...JSON.parse(store()?.getItem(OPTIONS_KEY) ?? '{}') };
   } catch {
-    return { fuel: true, lawful: false, traffic: true };
+    return { fuel: true, lawful: false, traffic: true, hill: true };
   }
 }
 

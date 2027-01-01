@@ -11,6 +11,7 @@
     "test": "vitest run",
     "scan": "node tools/scan.mjs",
     "laptimes": "node tools/laptimes.mjs",
+    "sim-traffic": "node tools/sim-traffic.mjs",
     "scan-cars": "node tools/scan-cars.mjs"
   },
   "dependencies": {

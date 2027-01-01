@@ -25,8 +25,9 @@ import { entrance, loadTown, type RouteGoal } from '../levels/cities';
 import { legId, loadById } from '../levels/registry';
 import { loadHighwayOptions, loadHighwaySave, MotorwayTrip, saveHighway, saveHighwayOptions, type HighwaySave } from './MotorwayTrip';
 import { HIGHWAY_MODES, legAt, loadLeg, ROUTES } from '../levels/highway';
-import { Traffic } from '../traffic/Traffic';
-import { CityTraffic } from '../city/CityTraffic';
+import { Traffic, type RoadPlayer } from '../traffic/Traffic';
+import type { RoadQuery } from '../levels/RoadPath';
+import { CityTraffic, type PlayerCar } from '../city/CityTraffic';
 import { CITY_IDS, citySetup, isRegion, type CityId } from '../city/landmarks';
 import { garagePage } from '../ui/garage';
 import { TouchControls } from '../ui/TouchControls';
@@ -45,6 +46,7 @@ import { MusicPlayer } from '../media/MusicPlayer';
 import { DebugPanel } from '../ui/DebugPanel';
 import { networkAt } from '../city/cityScan';
 import { ScanOverlay } from '../ui/ScanOverlay';
+import { TrafficDebug } from '../ui/TrafficDebug';
 import { Hud } from '../ui/Hud';
 import { metres, type UnitFrame } from '../ui/headunit/frame';
 import { HeadUnit } from '../ui/headunit/HeadUnit';
@@ -178,6 +180,7 @@ export class Game {
   private dark = false;
   private readonly debug: DebugPanel;
   private readonly scan: ScanOverlay;
+  private readonly flow: TrafficDebug;
   private readonly loading = document.createElement('p');
   private readonly fps = document.createElement('p');
   /** 傳送時的黑幕 */
@@ -266,6 +269,7 @@ export class Game {
     this.map = new MiniMap(ui);
     this.navMap = new NavMap(this.hud.corner);
     this.debug = new DebugPanel(ui);
+    this.flow = new TrafficDebug(ui, (text) => this.hud.toast(text));
     this.scan = new ScanOverlay(ui, () => this.session?.level ?? null, () => this.session!.car.position);
     this.scan.onJump = (s) => this.jumpTo(s);
     this.menu = new Menu(ui, this.input, (confirm) => this.audio.tick(confirm));
@@ -460,9 +464,10 @@ export class Game {
     this.visual.root.add(lamps.root);
     this.scene.add(level.root, this.visual.root);
     this.session = { entry, mode, level, env, world, events: new RAPIER.EventQueue(true), barriers, car, lamps };
-    this.traffic = def.motorway && this.hwOptions.traffic ? new Traffic(level.road, def, world, this.quality.traffic, fleetLook(this.quality)) : null;
+    this.traffic = (def.motorway ? this.hwOptions.traffic : def.traffic && this.hwOptions.hill) ? new Traffic(level.road, def, world, this.quality.traffic, fleetLook(this.quality)) : null;
     if (level.net) this.traffic = new CityTraffic(level.net.city, world, this.quality.traffic, fleetLook(this.quality), crowdLook(this.quality));
     if (this.traffic) this.scene.add(this.traffic.root);
+    this.hookTraffic();
     this.newSmoke();
     level.adorn(env, this.guests());
     this.renderer.configure(this.quality, env, this.governor.ratio);
@@ -712,6 +717,7 @@ export class Game {
         this.traffic = new CityTraffic(s.level.net.city, s.world, next.traffic, fleetLook(next), crowdLook(next));
         this.scene.add(this.traffic.root);
       }
+      this.hookTraffic();
       // 分段載入的關卡連碰撞體一起重建
       if (s.level.stream) {
         s.barriers = s.level.physics(s.world);
@@ -915,6 +921,7 @@ export class Game {
     this.backfire(dt);
 
     this.legs(road.at(q.index).s);
+    if (this.traffic instanceof Traffic) this.traffic.step(dt, s.env.hour, this.roadCar(car, q), car);
     this.motorway(dt, car, q.offset);
     if (this.session !== s) return;
     this.connect(level.road.at(this.roadIndex).s);
@@ -928,8 +935,8 @@ export class Game {
     }
     if (level instanceof CityLevel) return this.cityStep(dt, level, car);
     if (level.open) {
-      const { x, y, z } = car.position;
-      if (this.traffic instanceof CityTraffic) this.traffic.step(dt, s.env.hour, level.net!.clock, { x, y, z, v: Math.abs(car.speed) }, car);
+      const { y } = car.position;
+      if (this.traffic instanceof CityTraffic) this.traffic.step(dt, s.env.hour, level.net!.clock, this.playerCar(car), car);
       this.stuckTime = car.uprightness < 0.3 || y < -4 ? this.stuckTime + dt : 0;
       if (this.stuckTime > 1.5) this.resetCar();
       return;
@@ -947,6 +954,42 @@ export class Game {
     if (this.stuckTime > 1.5) this.resetCar();
   }
 
+  /** 玩家的車登記進市區車流 */
+  private playerCar(car: VehicleSim): PlayerCar {
+    const { x, y, z } = car.position;
+    const f = new Vector3(0, 0, 1).applyQuaternion(car.rotation);
+    const { halfWidth, front, rear } = car.car.shape;
+    const [length, width] = [front - rear, halfWidth * 2];
+    return { x, y: y - groundOf(car.car), z, v: Math.abs(car.speed), yaw: Math.atan2(f.x, f.z), vx: car.velocity.x, vz: car.velocity.z, yawRate: car.yawRate, length, width, grip: car.gripScale };
+  }
+
+  /** 玩家的車登記進國道、山路的車流：換算成沿路與橫向 */
+  private roadCar(car: VehicleSim, q: RoadQuery): RoadPlayer {
+    const f = new Vector3(0, 0, 1).applyQuaternion(car.rotation);
+    const { sample: p } = q;
+    const { x, z } = car.velocity;
+    const { halfWidth, front, rear } = car.car.shape;
+    const [length, width] = [front - rear, halfWidth * 2];
+    return {
+      s: p.s, offset: q.offset, v: Math.abs(car.speed), along: x * p.fx + z * p.fz, drift: x * p.rx + z * p.rz,
+      length, width, skew: Math.atan2(f.x * p.rx + f.z * p.rz, f.x * p.fx + f.z * p.fz), grip: car.gripScale,
+    };
+  }
+
+  /** 車流的喇叭聲、行人與車互相看得到 */
+  private hookTraffic(): void {
+    const t = this.traffic;
+    if (!t) return;
+    t.onHorn = (p, scooter) => {
+      if (Math.hypot(p.x - this.pos.x, p.z - this.pos.z) < 120) this.audio.horn(new Vector3(p.x, p.y + 0.7, p.z), scooter);
+    };
+    const level = this.session?.level;
+    if (t instanceof CityTraffic && level instanceof CityLevel) {
+      t.walkers = () => level.walkers;
+      level.cars = () => t.vehicles;
+    }
+  }
+
   /** 城市：導航目的地、開上國道、翻車或掉到地下時放回 */
   private cityStep(dt: number, level: CityLevel, car: VehicleSim): void {
     if (level.road !== this.navRoad) {
@@ -957,7 +1000,7 @@ export class Game {
       this.departed = false;
     }
     const { x, y, z } = car.position;
-    if (this.traffic instanceof CityTraffic) this.traffic.step(dt, this.session!.env.hour, level.clock, { x, y, z, v: Math.abs(car.speed) }, car);
+    if (this.traffic instanceof CityTraffic) this.traffic.step(dt, this.session!.env.hour, level.clock, this.playerCar(car), car);
     const f = new Vector3(0, 0, 1).applyQuaternion(car.rotation);
     if (!this.finished && level.guiding && level.goal && Array.isArray(level.goal.to) && this.roadIndex >= level.road.samples.length - 12) {
       this.finished = true;
@@ -1106,6 +1149,7 @@ export class Game {
     this.scene.add(level.root);
     this.traffic = a.traffic;
     if (this.traffic) this.scene.add(this.traffic.root);
+    this.hookTraffic();
     level.prepare(to.x, to.z);
     car.move(s.world, to, turn);
     s.world.step(); // 建立射線查詢結構
@@ -1507,6 +1551,8 @@ export class Game {
     if (eyes) this.chase.eye.set(eyes.x, eyes.y + groundOf(this.visual.car), eyes.z); // 鏡頭跟著頭
     s.lamps.update(this.visual.headlights, env.mist, env.light.night);
     if (level instanceof CityLevel) level.setNight(env.light.night);
+    this.traffic?.look(this.chase.camera);
+    this.flow.draw(this.chase.camera, this.traffic);
     this.traffic?.render(env.light.night > 0.4, this.chase.camera.position);
     if (this.session?.level instanceof CityLevel) this.session.level.props?.render();
 
@@ -1813,7 +1859,6 @@ export class Game {
     const base = m.leg.from;
     const local = road.at(this.roadIndex).s;
     const kmh = Math.abs(car.speed) * 3.6;
-    if (this.traffic instanceof Traffic) this.traffic.step(dt, s.env.hour, { s: local, offset, v: Math.abs(car.speed) }, car);
     const events = this.trip.update(
       dt, base + local, kmh,
       m.gantries.map((g) => ({ s: g.s + base })),

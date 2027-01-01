@@ -116,6 +116,33 @@ export class GameAudio {
     this.car?.impact(at, strength);
   }
 
+  /** 別的車按喇叭；at 是世界座標。兩個音的低通方波，不刺耳 */
+  horn(at: Vector3, scooter: boolean): void {
+    const s = this.mix?.shot({ group: 'ambient', ref: 7, echo: 0.5 }, at, 0.9, 0.55);
+    if (!s || !this.mix) return;
+    const { ctx } = this.mix;
+    const t = ctx.currentTime;
+    const f = ctx.createBiquadFilter();
+    const g = ctx.createGain();
+    f.type = 'lowpass';
+    f.frequency.value = scooter ? 1500 : 1200;
+    f.Q.value = 0.7;
+    const long = scooter ? 0.28 : 0.62;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.32, t + 0.02);
+    g.gain.setValueAtTime(0.32, t + long);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + long + 0.07);
+    for (const hz of scooter ? [470] : [349, 440]) {
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.value = hz * (0.98 + ((Math.abs(at.x) * 7) % 1) * 0.04);
+      o.connect(f);
+      o.start(t);
+      o.stop(t + long + 0.1);
+    }
+    f.connect(g).connect(s.input);
+  }
+
   /** 選單的輕點聲；確認時往上滑 */
   tick(confirm = false): void {
     const m = this.mix;

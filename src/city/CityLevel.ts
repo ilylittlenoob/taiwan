@@ -91,12 +91,26 @@ export class CityLevel extends Level {
     if (stream && this.air) stream.hour = this.air.hour;
     stream?.update(camera, car, dt);
     this.home?.update(dt, car);
+    if (this.people) {
+      this.people.clock = this.clock;
+      this.people.hour = this.air?.hour ?? 12;
+    }
     this.people?.update(dt, camera, car ?? camera, this.air?.preset.rain ?? 0, this.air?.preset.wind ?? 1, this.night);
     this.wait -= dt;
   }
 
   override adorn(env: Environment, _others: Object3D[]): void {
     this.air = env;
+  }
+
+  /** 正在過馬路的人（車流要讓） */
+  get walkers() {
+    return this.people?.walkers ?? [];
+  }
+
+  /** 路人看得到車流 */
+  set cars(list: CityPeople['cars']) {
+    if (this.people) this.people.cars = list;
   }
 
   /** 會動的：低畫質的遠處陰影不可以畫進去 */

@@ -4,6 +4,7 @@ import { approach, clamp, rng } from '../core/math';
 import { Crowd, someone, type CrowdLook, type Extra } from '../crowd/Crowd';
 import { Scooters } from '../crowd/Scooters';
 import { BARRIER_GROUP, groups } from '../levels/RoadCollision';
+import type { Plan } from '../ui/TrafficDebug';
 import type { Bike } from '../traffic/baked';
 import { Crash, MASS, poseOf, SCOOTER_MASS, throwRider, WRECK_FAR, type Mover } from '../traffic/Crash';
 import { approachSpeed, avoid, BRAKE_LIMIT, COMFORT, CORNER, cornerSpeed, idm, mobil, overlaps, TTC, type Box } from '../traffic/drive';
@@ -472,6 +473,17 @@ export class CityTraffic {
       // 幾台互相擋住：不再多留空隙，貼著慢慢過
       const tight = v.wait > 2 && v.v < 0.8 && !o.crash.free && this.circle(v, o);
       const g = this.meets(v, this.box(o), o.pose.y, tight ? -0.04 : along < -0.5 ? 0.08 : v.scooter || o.scooter ? 0.15 : v.laneTo !== v.lane ? 0.5 : 0.25);
+      // 斜斜開過來的車：照現在的速度會在同一個時間到同一個地方，後來的先讓
+      if (g === null && Math.abs(Math.sin(o.pose.yaw - v.pose.yaw)) > 0.35 && o.v > 1.5 && v.v > 1.5 && v.id > o.id && !o.crash.free) {
+        for (const t of [0.5, 1, 1.5]) {
+          const far = o.v * t;
+          const d = this.meets(v, { ...this.box(o), x: o.pose.x + Math.sin(o.pose.yaw) * far, z: o.pose.z + Math.cos(o.pose.yaw) * far }, o.pose.y, 0.1);
+          if (d !== null && Math.abs(d / v.v - t) < 0.5 && d < gap) {
+            [gap, vo, lead, fixed, space, v.why] = [d, 0, null, null, 1, '讓橫向的車'];
+            break;
+          }
+        }
+      }
       if (along < -0.7 && !v.scooter && dx * Math.sin(v.pose.yaw) + dz * Math.cos(v.pose.yaw) > 0) meeting = true;
       if ((g === null || g >= gap) && o.laneTo !== o.lane && !v.scooter && !v.curve && !o.curve && o.leg.edge === edge && o.leg.forward === v.leg.forward && Math.abs(o.laneTo - v.lane) < 0.6 && o.s > v.s) {
         // 打著方向燈要切進來的車：先留出空間
@@ -490,7 +502,7 @@ export class CityTraffic {
     v.pinned = this.beside(v);
     // 玩家也是一般的車
     const mine = this.playerBox();
-    const pg = this.meets(v, mine, player.y, 0.4);
+    const pg = this.meets(v, mine, player.y, v.detour ? 0.15 : 0.4);
     if (pg !== null && pg < gap) {
       const along = Math.cos(mine.yaw - v.pose.yaw);
       [gap, vo, lead, v.why] = [pg, player.yaw === undefined ? Math.max(0, player.v) : Math.max(0, player.v * along), null, '跟著玩家'];
@@ -539,7 +551,7 @@ export class CityTraffic {
           }
           v.holds.push(c);
           v.granted = this.time;
-        } else if (line > 0.05) {
+        } else if (line > -0.2) {
           // 拿到之後燈號變了，還停得住就停
           const light = this.light(c);
           if (light === 'red' || (light === 'yellow' && line > (v.v * v.v) / (this.light(c, line / Math.max(1, v.v) + 0.2) === 'red' ? 10 : 6.4)) || (this.time - v.granted > 4 && v.v < 0.25)) {
@@ -806,6 +818,16 @@ export class CityTraffic {
     const mine = ACCEL[v.kind];
     const g = fresh.front ? along(fresh.front) - v.s - (fresh.front.length + v.length) / 2 : 200;
     if (g < 1.5 || (fresh.back && v.s - fresh.back.s - (fresh.back.length + v.length) / 2 < 1.5)) return false;
+    // 旁邊、或從後面快速上來的車，不管它在哪一段路上
+    const [sin, cos] = [Math.sin(v.pose.yaw), Math.cos(v.pose.yaw)];
+    for (const o of this.vehicles) {
+      const [x, z] = [o.pose.x - v.pose.x, o.pose.z - v.pose.z];
+      if (o === v || Math.abs(x) + Math.abs(z) > 60 || Math.abs(o.pose.y - v.pose.y) > 3 || Math.cos(o.pose.yaw - v.pose.yaw) < 0.7) continue;
+      const side = (z * sin - x * cos) * Math.sign(to - v.lane);
+      const lon = x * sin + z * cos;
+      const reach = (v.length + o.length) / 2 + 1.5;
+      if (side > 0.3 && side < 4.6 && lon < reach && lon > -reach - Math.max(0, o.v - v.v) * 3) return false;
+    }
     // 玩家在旁邊或從後面上來
     const p = this.playerBox();
     const [dx, dz] = [p.x - v.pose.x, p.z - v.pose.z];
@@ -843,17 +865,18 @@ export class CityTraffic {
     const list = [mid - need, mid + need].filter((x) => x >= lowest && x <= highest).sort((a, b) => Math.abs(a - now) - Math.abs(b - now));
     for (const x of list) {
       const borrow = !e.oneway && x - v.width / 2 < 0.1;
-      const t = pass / 3 + 2;
+      // 等越久，能接受的空檔越小（對向的車看到也會慢下來）
+      const t = (pass / (v.scooter ? 4.5 : 3.6) + 1) * (v.wait > 40 ? 0.45 : v.wait > 20 ? 0.7 : 1);
       // 同方向後面上來的車
       if ((this.lines.get(key(v.leg)) ?? []).some((c) => c !== v && c.s < v.s + pass && c.s > v.s - 4 - c.v * 2.5 && Math.abs((c.off ?? this.offset(c, c.s)) - x) < (c.width + v.width) / 2 + 0.2 && (c.s > v.s - v.length || c.v > 1))) continue;
       if (borrow) {
         const back = key({ edge: e, forward: !forward });
-        const reach = pass + 14 * t;
+        const reach = pass + 12 * t;
         const coming = this.vehicles.some((c) => {
           if (c === v || c.crash.free) return false;
           if (key(c.leg) === back) {
             const at = c.curve ? e.length + c.curve.length - c.u : e.length - c.s;
-            return at > v.s - 4 && at - v.s < pass + Math.max(3, c.v) * t + 10;
+            return at > v.s - 4 && at - v.s < pass + Math.max(3, c.v) * t + 6;
           }
           return c.holds.some((g) => key(g.to) === back) && e.length - v.s < reach;
         });
@@ -907,6 +930,12 @@ export class CityTraffic {
     if (!v.curve) {
       if (v.laneTo !== v.lane) {
         v.signalTime += h;
+        // 換到一半旁邊有車：還沒過線就退回來
+        const way = v.laneTo > v.lane ? 1 : -1;
+        if (!v.scooter && v.pinned & (way > 0 ? 2 : 1) && Math.abs(v.laneTo - v.lane) > 0.5 && !v.holds.length) {
+          v.laneTo = way > 0 ? Math.floor(v.lane) : Math.ceil(v.lane);
+          this.replan(v);
+        }
         if (v.signalTime > 1.2 && v.v > 0.8 && !(v.pinned & (v.laneTo > v.lane ? 2 : 1))) {
           const e = v.leg.edge;
           const from = laneOffset(e, e.half, v.lane, v.scooter);
@@ -1013,10 +1042,12 @@ export class CityTraffic {
     const old = this.box(v);
     const near = this.vehicles.filter((o) => o !== v && Math.abs(o.pose.x - old.x) + Math.abs(o.pose.z - old.z) < 18 && Math.abs(o.pose.y - v.pose.y) < 2.5 && !overlaps(old, this.box(o), 0.03));
     if (!near.length) return false;
+    // 卡久了：只差幾公分就貼著過，不要一直等
+    const pad = v.wait > 5 ? -0.06 : 0.03;
     const touch = () => {
       const p = this.locate(v);
       const b: Box = { ...old, x: p.x, z: p.z, yaw: p.yaw - v.slant };
-      const hit = near.find((o) => overlaps(b, this.box(o), 0.03));
+      const hit = near.find((o) => overlaps(b, this.box(o), pad));
       if (hit) v.jam = hit;
       return !!hit;
     };
@@ -1160,7 +1191,7 @@ export class CityTraffic {
       this.local.push({ edge: e, weight: this.total });
     }
     // 每公里（加權後）的車數隨時段變化
-    const want = Math.min(MOST * this.scale, (this.total / 1000) * (2 + density(hour) * 0.75) * this.scale);
+    const want = Math.min(MOST * this.scale, (this.total / 1000) * (2 + density(hour) * 0.75) * clamp(this.scale * 1.6, 0.6, 1));
     for (let tries = 0; this.vehicles.length < want && tries < (first ? 260 : 12); tries++) {
       const r = this.r() * this.total;
       const edge = this.local.find((l) => l.weight >= r)?.edge;
@@ -1253,6 +1284,14 @@ export class CityTraffic {
     this.glow.count = g;
     this.glow.visible = g > 0;
     this.glow.instanceMatrix.needsUpdate = this.glow.instanceColor!.needsUpdate = g > 0;
+  }
+
+  /** F6：附近的車打算怎麼走 */
+  plans(x: number, z: number): Plan[] {
+    return this.vehicles.filter((v) => !v.crash.free && v.points && Math.hypot(v.pose.x - x, v.pose.z - z) < 180).map((v) => ({
+      id: v.id, kind: v.kind, x: v.pose.x, y: v.pose.y, z: v.pose.z, v: v.v, target: v.target, ttc: v.ttc, why: v.why,
+      path: Array.from({ length: v.points }, (_, i) => [v.path[i * STRIDE], v.path[i * STRIDE + 1], v.path[i * STRIDE + 2]] as [number, number, number]),
+    }));
   }
 
   dispose(): void {

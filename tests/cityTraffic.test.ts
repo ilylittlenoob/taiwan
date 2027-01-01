@@ -38,7 +38,8 @@ describe('市區車流', () => {
     expect(t.vehicles.length).toBeGreaterThan(40);
     expect(scooters).toBeGreaterThan(12);
     expect(speed / counted).toBeGreaterThan(2.5);
-    expect(jump).toBeLessThan(1.5);
+    // 遠處的車四步才動一次
+    expect(jump).toBeLessThan(2.4);
     expect(overlap / 100).toBeLessThan(1);
     t.dispose();
     expect(world.bodies.len()).toBe(0);
