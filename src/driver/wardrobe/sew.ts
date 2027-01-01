@@ -362,7 +362,7 @@ export class Tailor {
       const d = sleeve === 'kimono' ? 0.3 : 0.24;
       this.bigSleeve(0.2, sleeve === 'kimono' ? 1.86 : 1.96, (v) => d * ss(0.4, 0.78, v), paint, detail === 'trim' ? trim : null, 0.056 * this.k);
     }
-    if (!tucked) this.trimUnder(before, (...a) => Math.min(line(...a), strappy ? INF : arm(...a), a[3] < 0 ? 0 : a[4].q[a[3] * 3 + 1] - Math.max(hem, join) - 0.004));
+    if (!tucked) this.trimUnder(before, (...a) => Math.min(line(...a), strappy ? INF : arm(...a), a[3] < 0 ? 0 : a[4].q[a[3] * 3 + 1] - Math.max(hem, join) + (hem < join - 0.05 ? 0.035 : -0.004)));
     if (hem < join - 0.001) this.skirt({ top: join, hem, start: (a) => m.fresh(join, a), slope: 0.06, paint, folds: loose ? 0.5 : 0.2, band: false });
     // 領子
     const second: Paint = detail === 'trim' || neck === 'sailor' ? trim : { ...paint };
@@ -546,7 +546,8 @@ export class Tailor {
         this.add(grid({ nu: 120, nv: 3, round: true, bind: m.bind, at: (u, v) => m.point(hem + 0.012 - v * 0.045, u * TAU, at(hem + 0.005, u * TAU) - 0.005 * (1 - v) + v * 0.012 + 0.006 * v * Math.sin(u * TAU * 30)), shade: (u, v) => 1 - 0.25 * v * (0.5 - 0.5 * Math.sin(u * TAU * 30)) }), { ...trim, pat: 'lace', b: trim.a });
       }
       if (detail === 'stripe') this.add(grid({ nu: 72, nv: 2, round: true, bind: m.bind, at: (u, v) => m.point(hem + 0.04 - v * 0.012, u * TAU, at(hem + 0.03, u * TAU) + 0.006) }), trim);
-      if (!whole || c.high) this.band(top, c.high ? 0.035 : 0.028, c.high ? trim : { ...paint, dark: 0.92 }, 0.003);
+      const under = ['hip', 'tunic'].includes(this.id('tl')); // 上衣蓋住裙頭
+      if ((!whole && !under) || c.high) this.band(top, c.high ? 0.035 : 0.028, c.high ? trim : { ...paint, dark: 0.92 }, 0.003);
       if (c.high) this.bow([0, top - 0.02, this.front(0, top - 0.02) + 0.01], 0.04, trim, m.bind, 1, 4);
       if (kind === 'pinafore') this.braces(paint, true);
       const limit = Math.max(hem + 0.12, m.knee + 0.1); // 坐下時裙襬會往上跑，小腿要留著
@@ -778,9 +779,20 @@ export class Tailor {
     const { m } = this;
     for (const s of [1, -1])
       for (let i = 0; i < 2; i++) {
-        const [cy, cz] = m.armAt(0.1);
-        const r = (0.07 - i * 0.006) * this.k;
-        this.add(grid({ nu: 12, nv: 6, flip: s < 0, bind: () => [[m.bone('upperarm01' + (s > 0 ? 'L' : 'R')), 0.75], [m.bone('clavicle' + (s > 0 ? 'L' : 'R')), 0.25]], at: (u, v) => { const a = (u - 0.5) * 3.6; const b = v * 1.35; return [s * (m.shoulder - 0.03 + i * 0.03 + Math.sin(b) * r * 0.75), cy + 0.008 + Math.cos(a) * r * lerp(0.75, 1, Math.cos(b * 0.6)), cz + Math.sin(a) * r]; } }), i ? paint : { ...paint, b: trim.a });
+        // 兩片疊起來的圓頂：極點朝外上方，邊緣包住肩頭
+        const [cy, cz] = m.armAt(0.05);
+        const r = (0.078 - i * 0.008) * this.k;
+        const lean = 0.5 + i * 0.35;
+        const cx = m.shoulder - 0.005 + i * 0.03;
+        this.add(grid({
+          nu: 20, nv: 7, round: true, flip: s < 0, bind: () => [[m.bone('upperarm01' + (s > 0 ? 'L' : 'R')), 0.3], [m.bone('clavicle' + (s > 0 ? 'L' : 'R')), 0.7]],
+          at: (u, v) => {
+            const b = (1 - v) * 1.45;
+            const [x, y, z] = [Math.sin(b) * Math.cos(u * TAU), Math.cos(b), Math.sin(b) * Math.sin(u * TAU)];
+            return [s * (cx + (x * Math.cos(lean) + y * Math.sin(lean)) * r), cy - 0.008 + (y * Math.cos(lean) - x * Math.sin(lean)) * r, cz + z * r * 1.05];
+          },
+          shade: (_, v) => (v < 0.15 ? 0.7 : 1),
+        }), i ? { ...paint, a: trim.a } : paint);
       }
   }
   /** 披風、斗篷：只有前後兩面，不跟著手臂 */
@@ -865,11 +877,12 @@ export class Tailor {
       this.strip((v) => [0, lerp(m.pit - 0.08, m.pit - 0.16, v)], () => 0.026, 3, { a: 0xf3f2ef, b: c, pat: 'plain' }, 0.008, 0);
     }
     if (kind === 'shawl') {
-      // 披帛：繞過背後、搭在兩邊手肘
+      // 披帛：繞過背後、搭在兩邊手肘；大袖子要繞遠一點
+      const big = ['wide', 'kimono'].includes(this.id('ts')) || ['daxiu', 'haori'].includes(this.id('ok'));
       for (const s of [1, -1]) {
         const S = s > 0 ? 'L' : 'R';
-        this.add(grid({ nu: 4, nv: 20, flip: s < 0, bind: (x) => { const t = Math.abs(x) < m.shoulder ? 0 : m.along(x); const e = ss(0.1, 0.5, t); const l = ss(0.85, 1.15, t); return [[m.bone('spine01'), 1 - e], [m.bone('upperarm02' + S), e * (1 - l)], [m.bone('lowerarm01' + S), e * l]]; }, at: (u, v) => { const t = lerp(-0.5, 1.45, v); const ax = t < 0 ? m.shoulder * (1 + t * 2) : m.armX(t); const [cy, cz] = m.armAt(Math.max(0, t)); const r = Math.max(0.05, m.armOut(Math.max(0.05, t))) + 0.012; return [s * ax, cy - 0.045 + (0.5 - u) * 0.09 - 0.02 * (1 - v), t < 0.15 ? Math.min(cz - r, m.midZ(m.pit) - m.out(m.pit, Math.PI) - 0.014) : cz - r + 0.015 * Math.abs(u - 0.5)]; } }), { ...paint, pat: 'satin' });
-        this.add(grid({ nu: 4, nv: 16, bind: () => [[m.bone('drape' + S), 1]], flip: s < 0, at: (u, v) => { const [cy, cz] = m.armAt(1.45); const r = Math.max(0.045, m.armOut(1.45)) + 0.012; return [s * (m.armX(1.45) + (u - 0.5) * 0.09), cy + r * 0.6 - v * 0.5, cz - r + Math.sin(v * 6) * 0.01]; } }), { ...paint, pat: 'satin' });
+        this.add(grid({ nu: 4, nv: 20, flip: s < 0, bind: (x) => { const t = Math.abs(x) < m.shoulder ? 0 : m.along(x); const e = ss(0.1, 0.5, t); const l = ss(0.85, 1.15, t); return [[m.bone('spine01'), 1 - e], [m.bone('upperarm02' + S), e * (1 - l)], [m.bone('lowerarm01' + S), e * l]]; }, at: (u, v) => { const t = lerp(-0.5, 1.45, v); const ax = t < 0 ? m.shoulder * (1 + t * 2) : m.armX(t); const [cy, cz] = m.armAt(Math.max(0, t)); const r = Math.max(big ? 0.085 : 0.05, m.armOut(Math.max(0.05, t))) + 0.012; return [s * ax, cy - 0.045 + (0.5 - u) * 0.09 - 0.02 * (1 - v), t < 0.15 ? Math.min(cz - r, m.midZ(m.pit) - m.out(m.pit, Math.PI) - 0.014) : cz - r + 0.015 * Math.abs(u - 0.5)]; } }), { ...paint, pat: 'satin' });
+        this.add(grid({ nu: 4, nv: 16, bind: () => [[m.bone('drape' + S), 1]], flip: s < 0, at: (u, v) => { const [cy, cz] = m.armAt(1.45); const r = Math.max(big ? 0.1 : 0.045, m.armOut(1.45)) + 0.012; return [s * (m.armX(1.45) + (u - 0.5) * 0.09), cy + r * 0.6 - v * 0.5, cz - r + Math.sin(v * 6) * 0.01]; } }), { ...paint, pat: 'satin' });
       }
     }
   }
