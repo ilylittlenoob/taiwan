@@ -74,6 +74,9 @@ function summary(): string {
   </dl>${warn.length ? `<ul class="tune-warn">${warn.map((w) => `<li>${w}</li>`).join('')}</ul>` : ''}`;
 }
 
+/** 改裝後的內容；正在看改裝前的樣子時也一樣 */
+const latest = () => after ?? currentBuild();
+
 const put = (a: GameActions, b: ZeroBuild, keep = true) => { setBuild(b, keep); a.apply(); };
 
 function fieldItem(a: GameActions, key: string): MenuItem {
@@ -124,9 +127,9 @@ function slotsPage(a: GameActions): MenuPage {
     body: `<p>最多存 ${SLOTS} 組，只存在這台裝置。</p>${note ? `<p class="share">${note}</p>` : ''}`,
     leave: () => { note = ''; },
     items: [
-      { label: '把目前的改裝存成新的一組', hint: slots.length >= SLOTS ? '已經滿了，先刪掉一組' : undefined, confirm: () => { const name = prompt('這組設定的名稱', `設定 ${slots.length + 1}`); if (name !== null) addSlot(name, currentBuild()); a.menu.refresh(); } },
+      { label: '把目前的改裝存成新的一組', hint: slots.length >= SLOTS ? '已經滿了，先刪掉一組' : undefined, confirm: () => { const name = prompt('這組設定的名稱', `設定 ${slots.length + 1}`); if (name !== null) addSlot(name, latest()); a.menu.refresh(); } },
       ...slots.map((s, i): MenuItem => ({ label: s.name, hint: '載入、改名、複製、刪除', confirm: () => a.menu.push(() => slotPage(a, i)) })),
-      { label: '匯出分享碼', hint: '複製一串代碼，貼給別人就能用同樣的改裝', confirm: () => { const code = encodeBuild(currentBuild()); note = `分享碼（已複製）：<code>${code}</code>`; navigator.clipboard?.writeText(code).catch(() => { note = `分享碼：<code>${code}</code>`; a.menu.refresh(); }); a.menu.refresh(); } },
+      { label: '匯出分享碼', hint: '複製一串代碼，貼給別人就能用同樣的改裝', confirm: () => { const code = encodeBuild(latest()); note = `分享碼（已複製）：<code>${code}</code>`; navigator.clipboard?.writeText(code).catch(() => { note = `分享碼：<code>${code}</code>`; a.menu.refresh(); }); a.menu.refresh(); } },
       { label: '貼上分享碼', confirm: () => { const raw = prompt('貼上分享碼'); if (raw === null) return; const b = decodeBuild(raw); note = b ? '已套用分享碼的改裝' : '這串分享碼讀不懂，請確認有完整複製'; if (b) { after = null; put(a, b); } a.menu.refresh(); } },
     ],
   };
@@ -142,7 +145,7 @@ function slotPage(a: GameActions, i: number): MenuPage {
     body: `<p>${f.car.engineLabel}　${f.ps} PS　${f.car.mass} kg　0～100 ${f.t100.toFixed(1)} 秒　極速 ${Math.round(f.top)} km/h</p>`,
     items: [
       { label: '載入這組', confirm: () => { after = null; put(a, b); a.menu.back(); } },
-      { label: '用目前的改裝覆蓋', confirm: () => { changeSlot(i, { code: encodeBuild(currentBuild()) }); a.menu.back(); } },
+      { label: '用目前的改裝覆蓋', confirm: () => { changeSlot(i, { code: encodeBuild(latest()) }); a.menu.back(); } },
       { label: '改名', confirm: () => { const name = prompt('新的名稱', s.name)?.replace(/[<>&"']/g, '').trim().slice(0, 24); if (name) changeSlot(i, { name }); a.menu.refresh(); } },
       { label: '複製一份', hint: savedSlots().length >= SLOTS ? '已經滿了，先刪掉一組' : undefined, confirm: () => { addSlot(`${s.name} 複本`, b); a.menu.back(); } },
       { label: '刪除', confirm: () => a.menu.push(() => ({ title: `刪除「${s.name}」？`, items: [{ label: '取消', confirm: () => a.menu.back() }, { label: '刪除', confirm: () => { dropSlot(i); a.menu.back(); a.menu.back(); } }] })) },

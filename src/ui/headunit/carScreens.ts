@@ -255,14 +255,14 @@ class VoltScreen extends Panel {
   }
 }
 
-/** 改裝車的數位儀表：上緣一排轉速條，中間檔位與車速，兩側增壓、溫度與導航 */
+/** 改裝車的數位儀表：上緣一排轉速條，下方車速、檔位、轉速，左右上角導航（或增壓）與引擎溫度 */
 class RaceScreen extends Panel {
   readonly kind = 'race';
   constructor() {
     super(1152, 384);
   }
 
-  protected draw(f: UnitFrame, _gps: Gps, song: string | null): void {
+  protected draw(f: UnitFrame): void {
     const g = this.main.g;
     const { sim, spec } = f;
     const [INK, DIM, LINE] = ['#f4f6f8', '#8591a0', '#1d232b'];
@@ -276,21 +276,22 @@ class RaceScreen extends Panel {
       g.fillStyle = !on ? LINE : k > 0.97 ? '#5aa2ff' : i < n * 0.6 ? '#35d07a' : i < n * 0.84 ? '#ffc53a' : '#ff3b30';
       g.fillRect(40 + i * 45, 28, 36, 46);
     }
-    this.text(gearOf(f), 576, 292, 220, k > 0.95 ? '#ffc53a' : INK, 'center', 800);
-    this.text(speedOf(f), 400, 250, 130, INK, 'right', 700);
-    this.text('km/h', 400, 300, 30, DIM, 'right');
-    this.text(String(Math.round(sim.rpm / 50) * 50), 752, 180, 70, INK, 'left', 700);
-    this.text('rpm', 960, 180, 28, DIM);
+    // 方向盤上緣會擋住中間一條弧形：數字放在弧形下面，左右上角放次要資訊
+    this.text(gearOf(f), 590, 366, 150, k > 0.95 ? '#ffc53a' : INK, 'center', 800);
+    this.text(speedOf(f), 470, 366, 104, INK, 'right', 700);
+    this.text('km/h', 470, 268, 26, DIM, 'right');
+    this.text(String(Math.round(sim.rpm / 50) * 50), 700, 366, 72, INK, 'left', 700);
+    this.text('rpm', 704, 268, 26, DIM);
     const hot = sim.power.hot;
-    const rows: [string, string, string][] = [['增壓', spec.engine.turbos ? `${Math.round(sim.boost * 100)}%` : '—', INK], ['引擎溫度', `${Math.round(82 + 42 * Math.max(0, hot - 0.45))}°`, hot > 1 ? '#ff4b3e' : INK]];
-    rows.forEach(([label, value, color], i) => {
-      this.text(label, 752, 236 + i * 56, 28, DIM);
-      this.text(value, 1112, 238 + i * 56, 44, color, 'right', 700);
-    });
+    this.text('引擎溫度', 1112, 116, 26, DIM, 'right');
+    this.text(`${Math.round(82 + 42 * Math.max(0, hot - 0.45))}°`, 1112, 168, 48, hot > 1 ? '#ff4b3e' : INK, 'right', 700);
     if (f.guide) {
-      this.turn(f, 40, 312, 2, '#5aa2ff');
-      this.text(`${metres(f.guide.distance)}　${f.guide.text}`, 104, 348, 30, INK, 'left', 600, 380);
-    } else this.text(song ?? clock(f.hour), 40, 348, 30, DIM, 'left', 500, 440);
+      this.turn(f, 40, 96, 2, '#5aa2ff');
+      this.text(metres(f.guide.distance), 40, 184, 30, INK, 'left', 700, 200);
+    } else if (spec.engine.turbos) {
+      this.text('增壓', 40, 116, 26, DIM);
+      this.text(`${Math.round(sim.boost * 100)}%`, 40, 168, 48, INK, 'left', 700);
+    } else this.text(clock(f.hour), 40, 130, 36, DIM, 'left', 600);
   }
 }
 
