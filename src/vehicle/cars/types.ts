@@ -152,9 +152,9 @@ export interface DriveSpec {
     yaw: number;
     /** 電子分配：後輪比前輪打滑時，前輪扭力往 max 增加；rate 是每秒能改變的比例（分配速度） */
     active?: { max: number; rate: number };
-    /** 選用：各模式的名稱與前輪基本分配；rwd 為 true 時前輪完全脫開（兩驅模式） */
     /** 選用：每輪一具馬達，各自依抓地力分配扭力；沒有差速器，打滑的那一輪自己收力 */
     quad?: boolean;
+    /** 選用：各模式的名稱與前輪基本分配；rwd 為 true 時前輪完全脫開（兩驅模式） */
     modes?: Partial<Record<DiffMode, { label: string; front?: number; rwd?: boolean }>>;
   };
 }

@@ -91,7 +91,7 @@
 | 城市與 2087 的正規人行道（緣石、地磚、導盲磚、轉角、巷口的行人穿越線），行人只走人行道；低畫質的車輛模型不再穿模 | 完成，待試玩 |
 | 低速急彎全油門不加速（差速器、循跡控制、一檔離合器） | 完成，待試玩。`tests/lowspeed.test.ts` 每台車 0～30 km/h × 方向盤 0／50／100% |
 | 台灣交通系統：車道層級路網、同步號誌（黃燈、全紅、左轉箭頭、行人倒數、深夜閃光、連續綠燈）、IDM＋MOBIL、機車鑽車縫與兩段式左轉、依碰撞時間閃避玩家、山路對向車、F6 面板 | 完成，待試玩 |
-| 四台新車：Apex F、Zero Custom（改裝系統）、Dirt Hunter、Volt X | 進行中，一次一台，每台等使用者確認。Apex F 完成，待使用者看圖與試玩；其他三台未開始 |
+| 四台新車：Apex F、Dirt Hunter（四驅拉力車）、Volt X（四馬達電動超跑）、Zero Custom（改裝系統） | 前三台完成，待試玩；Zero Custom 進行中 |
 | 改車與賺錢 | 未開始 |
 | 天氣與時間：十種天氣、Open-Meteo 即時同步（十四個固定觀測點）、台灣現在時間、自訂時刻、時間流速到 600 倍；真實的太陽、月亮（月相）、星空；路面逐漸濕、乾、積雪；雷雨 | 完成，待試玩 |
 | 玩法：限時、撞擊扣分、過彎加分；對向來車、機車、落石 | 未開始 |
@@ -242,6 +242,7 @@ tests/
 - **角色模型**：來源是 VRoid 官方範例（AvatarSample_A、B、C），可修改、可再散布、可商用，但不可用於仇恨或反社會用途。`anime.py` 把骨架換成駕駛動作用的名稱（手臂與腿各分兩節），頭髮、裙子的骨頭併進身體；每個頂點都要有權重（沒有的會拉成長刺）。臉有眨眼的形狀（`blink`），不減面。衣服鞋子不可有品牌標誌；角色一律原創，不做現成動漫作品的人物。
 - **角色的衣服與著色**：自己做的衣服在 `tools/blender/outfit.py`（由身體網格長出來，`MAKE` 加一個函式就是一套新衣服；胸前用 `span` 撐平、`soften` 抹平權重，坐下來才不會擠出摺痕）。著色與描邊在 `src/driver/toon.ts`：用場景原本的燈光與陰影，只把明暗交界收俐落。可選的駕駛列在 `src/driver/people.ts`，新增後 `scan-cars` 會一起檢查。
 - **路上的車與人**：`src/traffic/baked.ts` 讀 `traffic.bin.gz`，每款一個網格、一種材質（顏色、車燈種類寫在頂點），`src/crowd/Crowd.ts` 讀 `crowd.bin.gz`；`main.ts` 要先載入才能建關卡（測試由 `tests/setup.ts` 載入）。會動的人與車要加進 `sun.movers`。改動作後看 `tests/crowd.test.ts`（腳不可滑、不可離地、手要握到把手）；減面、烘焙後看 `tests/modelCheck.test.ts` 並三級都截圖看過。
+- **每輪一具馬達**（Volt X，`drive.awd.quad`）：`VehicleSim.quadSplit` 依各輪負重、側向力用剩的抓地力分配扭力，過彎外側多推（`awd.yaw`），沒有差速器，循跡控制由各輪自己收力。儀表是 `screen: 'volt'`，造型額外零件在 `tools/blender/street_extra.py`（Dirt Hunter 的燈架、進氣斗也在這裡）。看 `tests/newCars.test.ts`。
 - **單座賽車**（Apex F，`apexf.py`、`apexf_cabin.py`）：`cabin.doors: 'none'`（沒有車門、玻璃、雨刷、車機螢幕，網址影片固定在角落小視窗）、`screen: 'formula'`（只有方向盤上的螢幕）；`arms_FL…` 是跟著懸吊行程轉的懸吊臂，`helmet` 節點（原點在兩眼中點）由 `DriverVisual` 掛在駕駛頭上。`CarSpec.warmup` 讓胎溫、煞車溫度影響抓地與煞車，`floorGap` 是底板離地高度，壓到底會磨地、冒火花並拖慢車速；沒填的車完全不受影響。數值看 `tests/apexF.test.ts`。
 - **指針儀表的車**：`cabin.screen: 'analog'`，一定要有 `needle_rpm`、`needle_speed`；中間有小螢幕的才有 `pano_screen`。
 - **新增車輛**＝在 `vehicle/cars/` 新增一個檔案，不用改其他程式。換成外部模型填 `modelUrl`，換成錄音填 `sound.samples`。只用虛構名稱。

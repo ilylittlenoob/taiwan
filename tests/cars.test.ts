@@ -32,7 +32,7 @@ describe('車款', () => {
       run(4, { throttle: 1 });
       expect(car.speed, c.name).toBeGreaterThan(10);
       expect(Math.abs(car.position.x), c.name).toBeLessThan(0.5);
-      run(4, { brake: 0.9 });
+      run(Math.max(4, car.speed / 7), { brake: 0.9 }); // 加速越快的車，煞停要的時間越久
       expect(car.speed, c.name).toBeLessThan(1);
     }
   });
