@@ -246,6 +246,12 @@ export class Traffic {
     return dx * w.fx + dz * w.fz > w.cos * Math.hypot(dx, dz);
   }
 
+  /** 下車走動的人站在路上：車子要停 */
+  walker(q: { s: number; off: number; vs: number; vo: number } | null): void {
+    this.person = q && { ...q, hl: 0.35, hw: 0.45, still: Math.abs(q.vs) < 0.3 };
+  }
+  private person: Traffic['me'] | null = null;
+
   /** player：玩家的里程、橫向位置與速度 */
   step(dt: number, hour: number, player: RoadPlayer, car: Mover | null = null): void {
     this.time += dt;
@@ -315,9 +321,9 @@ export class Traffic {
       if (g > 0 && g - 6 < gap) [gap, vo, space, me.why] = [Math.max(0.1, g - 6), 0, 3, '讓對向'];
     }
     // 玩家也是一般的車
-    const p = this.me;
     const off = this.offsetOf(me);
     const half = MODELS[me.model].width / 2;
+    for (const p of this.person ? [this.me, this.person] : [this.me]) {
     const ahead = dir * (p.s - me.s) - len / 2 - p.hl;
     const aside = Math.abs(p.off - off) - half - p.hw;
     const target = dir * (this.lanes[0] + me.target * this.gapLane + me.sideTo);
@@ -328,6 +334,7 @@ export class Traffic {
       space = me.detour !== null ? 0.8 : p.still ? 7 : 2.5;
       me.why = p.still ? '等玩家' : '跟著玩家';
       fixed = p.still ? p : null;
+    }
     }
     // 目標速度：個人習慣、塞車、彎道
     let v0 = me.v0 * this.jam(me.s);
@@ -346,6 +353,11 @@ export class Traffic {
       if (need > 2.5) a = Math.min(a, -need);
     }
     a = Math.min(a, this.foresee(me, off, half, len, limit));
+    if (this.person) {
+      const { ttc } = me;
+      a = Math.min(a, this.foresee(me, off, half, len, limit, this.person));
+      me.ttc = Math.min(ttc, me.ttc);
+    }
     // 任何異常（重疊、外部改值）都不能讓 NaN 傳給後車
     a = Number.isFinite(a) ? clamp(a, -limit, spec.accel) : -limit;
     me.aim = v0;
@@ -377,9 +389,8 @@ export class Traffic {
   }
 
   /** 照現在的樣子開下去，5 秒內會不會撞到玩家 */
-  private foresee(me: Vehicle, off: number, half: number, len: number, limit: number): number {
+  private foresee(me: Vehicle, off: number, half: number, len: number, limit: number, p = this.me): number {
     me.ttc = 99;
-    const p = this.me;
     if (me.v < 0.3 || Math.abs(p.s - me.s) > 260) return Infinity;
     const { dir } = me;
     // 從後面追上來的：煞車只會更糟

@@ -34,6 +34,7 @@ const parentOf = (n: string): string | null => {
   return p ? (side && !/^(spine|root)/.test(p) ? p + s : p) : null;
 };
 
+const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 const turnX = (a: number) => new Q().setFromAxisAngle(new V(1, 0, 0), a);
 const euler = (x: number, y: number, z: number) => new Q().setFromEuler(new THREE.Euler(x, y, z, 'YXZ'));
 
@@ -113,12 +114,63 @@ export class Mover {
     rig.set('head', head);
   }
 
-  pose(clip: Clip, t: number): void {
+  /** 跑步一個循環（左右各一步）前進幾公尺 */
+  get runStride(): number {
+    return (this.rest['upperleg01.L'].y - this.rest['foot.L'].y) * 2.5;
+  }
+
+  get walkStride(): number {
+    return (this.rest['upperleg01.L'].y - this.rest['foot.L'].y) * 1.24;
+  }
+
+  /** 跑步：腳只有三成多的時間著地，手肘彎著前後擺。只給下車走動的主角用，不進路人的貼圖 */
+  private run(t: number, legs: number, arms: number): void {
+    const { rest } = this;
+    const w = t * Math.PI * 2;
+    const DOWN = 0.36;
+    const travel = this.runStride;
+    this.trunk(new V(Math.sin(w) * 0.01, rest.root.y - legs * 0.05 - Math.cos(w * 2 - 0.9) * legs * 0.035, rest.root.z), euler(0.1, Math.cos(w) * 0.14, 0), euler(0.2, -Math.cos(w) * 0.16, 0), euler(0.08, 0, 0));
+    for (const s of ['L', 'R'] as const) {
+      const k = s === 'L' ? 1 : -1;
+      const p = (t + (s === 'L' ? 0 : 0.5)) % 1;
+      const a = rest[`foot.${s}`];
+      const at = new V(a.x * 0.6, a.y, 0);
+      let pitch: number;
+      const reach = (travel * DOWN) / 2;
+      if (p <= DOWN) {
+        const u = p / DOWN;
+        pitch = u < 0.15 ? -0.12 * (1 - u / 0.15) : 0.9 * clamp01((u - 0.35) / 0.65) ** 1.5;
+        at.z = a.z + reach * (1 - 2 * u) + 0.02;
+        const toe = rest[`toe1-1.${s}`].clone().sub(a);
+        const pivot = pitch > 0 ? toe : new V(0, -a.y, -0.05);
+        at.add(pivot.clone().sub(pivot.clone().applyQuaternion(turnX(pitch))));
+      } else {
+        // 腳收到臀部後面，再往前跨
+        const u = (p - DOWN) / (1 - DOWN);
+        const e = u * u * (3 - 2 * u);
+        pitch = 0.9 + Math.sin(Math.PI * Math.min(1, u * 1.5)) * 0.55 - e * 1.02;
+        at.z = a.z - reach + e * reach * 2 - Math.sin(Math.PI * Math.min(1, u * 1.6)) * 0.09;
+        at.y += 0.09 * (1 - u) + Math.sin(Math.PI * u ** 0.8) * legs * 0.36;
+      }
+      this.leg(s, at, new V(k * 0.05, 0.1, 1), turnX(pitch));
+      const b = -Math.cos(p * Math.PI * 2 - 0.3) * 0.75 - 0.12;
+      this.rig.solve();
+      const sh = this.rig.pos(`upperarm01.${s}`).clone();
+      // 手肘約 90°：上臂擺 b，前臂往前抬
+      const up = arms * 0.5;
+      const el = new V(sh.x + k * 0.05, sh.y - Math.cos(b) * up, sh.z + Math.sin(b) * up);
+      const f = b + 1.45;
+      this.arm(s, new V(el.x - k * 0.05, el.y - Math.cos(f) * up * 0.92, el.z + Math.sin(f) * up * 0.92), new V(k * 0.25, -0.5, -1), undefined, 0.9);
+    }
+  }
+
+  pose(clip: Clip | 'run', t: number): void {
     const { rest } = this;
     const w = t * Math.PI * 2;
     const root = rest.root;
     const legs = rest['upperleg01.L'].y - rest['foot.L'].y;
     const arms = rest['upperarm01.L'].distanceTo(rest['wrist.L']);
+    if (clip === 'run') return this.run(t, legs, arms);
     if (clip === 'walk' || clip === 'umbrella') {
       const travel = legs * 1.24;
       const sway = Math.sin(w);

@@ -53,6 +53,12 @@ body { overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }
 .tc-left { position: absolute; left: calc(14px + var(--sl)); bottom: calc(16px + var(--sb)); }
 .tc-right { position: absolute; right: calc(14px + var(--sr)); bottom: calc(16px + var(--sb)); flex-direction: column; align-items: flex-end; }
 .tc-top { position: absolute; top: calc(10px + var(--st)); right: calc(14px + var(--sr)); gap: 6px; }
+/* 下車走動：左邊換成搖桿，右邊的踏板收起來，上車鈕放大 */
+.tc-stick { display: none; position: absolute; left: calc(18px + var(--sl)); bottom: calc(18px + var(--sb)); width: calc(var(--big) * 1.75); height: calc(var(--big) * 1.75); place-items: center; border: 2px solid rgb(255 255 255 / 0.45); border-radius: 50%; background: rgb(14 20 22 / 0.4); pointer-events: auto; touch-action: none; }
+.tc-stick i { width: 46%; height: 46%; border-radius: 50%; background: rgb(255 255 255 / 0.75); pointer-events: none; }
+.is-foot .tc-stick { display: grid; }
+.is-foot .tc-left, .is-foot .tc-right, .is-foot .tc[data-touch='lights'], .is-foot .tc[data-touch='unit'], .is-foot .tc[data-touch='reset'] { display: none; }
+.is-near .tc.exit { color: #14191b; background: var(--amber); }
 .tc.manual, .tc.clutch, .tc.awd { display: none; }
 .is-manual .tc.manual, .is-clutch .tc.clutch, .is-awd .tc.awd { display: grid; }
 

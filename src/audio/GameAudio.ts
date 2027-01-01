@@ -143,6 +143,44 @@ export class GameAudio {
     f.connect(g).connect(s.input);
   }
 
+  /** 腳步聲：鞋跟落地的悶聲加一點沙沙聲。soft 是草地、泥土 */
+  footstep(at: Vector3, strength: number, soft: boolean): void {
+    this.thud(at, soft ? 70 : 118, soft ? 900 : 1500, 0.07, strength * 0.5, strength * (soft ? 0.5 : 0.28));
+  }
+
+  /** 車門打開與關上 */
+  door(at: Vector3, closing: boolean): void {
+    this.thud(at, closing ? 82 : 190, closing ? 800 : 1700, closing ? 0.16 : 0.05, closing ? 1 : 0.35, closing ? 0.7 : 0.3);
+  }
+
+  private thud(at: Vector3, hz: number, tone: number, long: number, low: number, noise: number): void {
+    const m = this.mix;
+    const s = m?.shot({ group: 'tyre', ref: 3, echo: 0.4 }, at, 0.35, 0.6);
+    if (!s || !m) return;
+    const { ctx } = m;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.frequency.setValueAtTime(hz, t);
+    o.frequency.exponentialRampToValueAtTime(hz * 0.45, t + long);
+    g.gain.setValueAtTime(0.5 * low, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + long * 1.4);
+    o.connect(g).connect(s.input);
+    o.start(t);
+    o.stop(t + long * 1.5);
+    const n = ctx.createBufferSource();
+    const f = ctx.createBiquadFilter();
+    const v = ctx.createGain();
+    n.buffer = m.noise;
+    f.type = 'lowpass';
+    f.frequency.value = tone;
+    v.gain.setValueAtTime(0.4 * noise, t);
+    v.gain.exponentialRampToValueAtTime(0.001, t + long);
+    n.connect(f).connect(v).connect(s.input);
+    n.start(t, (Math.abs(at.x * 7.3 + at.z) % 1) * 0.5);
+    n.stop(t + long + 0.02);
+  }
+
   /** 選單的輕點聲；確認時往上滑 */
   tick(confirm = false): void {
     const m = this.mix;

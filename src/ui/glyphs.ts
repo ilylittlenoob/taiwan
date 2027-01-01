@@ -33,6 +33,28 @@ export function glyph(device: DeviceKind, action: KeyAction & PadAction, s: Inpu
   return device === 'keyboard' ? keyGlyph(s.keys[action][0]) : padGlyph(device, s.pad[action]);
 }
 
+/** 上下車的按鍵；搖桿沒有指定時是長按視角鍵 */
+export function exitGlyph(device: DeviceKind, s: InputSettings): string {
+  if (device === 'xbox' || device === 'ps') return s.pad.exit < 0 ? `長按${padGlyph(device, s.pad.camera)}` : padGlyph(device, s.pad.exit);
+  return glyph(device, 'exit', s);
+}
+
+/** 下車走動時的提示 */
+export function footPromptsHtml(device: DeviceKind, s: InputSettings, near: boolean): string {
+  if (device === 'touch') return '';
+  const kb = device === 'keyboard';
+  const wheel = device === 'wheel';
+  const rows: [string, string][] = [
+    [kb ? [s.keys.throttle, s.keys.steerLeft, s.keys.brake, s.keys.steerRight].map((k) => keyGlyph(k[0])).join('') : wheel ? pill('踏板') + pill('方向盤') : face('stick', 'L'), '走動'],
+    [kb ? keyGlyph('ShiftLeft') : wheel ? pill('油門踩到底') : glyph(device, 'handbrake', s), '跑'],
+    [kb ? pill('滑鼠右鍵拖曳') : face('stick', 'R'), '轉視角'],
+    [glyph(device, 'camera', s), '遠近'],
+    [near ? exitGlyph(device, s) : glyph(device, 'reset', s), near ? '上車' : '直接回車上'],
+    [glyph(device, 'pause', s), '暫停'],
+  ];
+  return rows.filter(([g]) => !g.endsWith('未設定')).map(([g, label]) => `<li>${g}<span>${label}</span></li>`).join('');
+}
+
 export function promptsHtml(device: DeviceKind, s: InputSettings, manual: boolean, awd = false): string {
   if (device === 'touch') return ''; // 按鈕就在畫面上
   const steer = device === 'keyboard' ? keyGlyph(s.keys.steerLeft[0]) + keyGlyph(s.keys.steerRight[0]) : face('stick', 'L');
@@ -47,6 +69,7 @@ export function promptsHtml(device: DeviceKind, s: InputSettings, manual: boolea
     [glyph(device, 'unit', s), '車機'],
     [glyph(device, 'lights', s), '車燈'],
     [glyph(device, 'camera', s), '視角'],
+    [exitGlyph(device, s), '下車'],
     ...(device === 'keyboard' || wheel ? [] : ([[face('stick', 'R'), '轉視角']] as [string, string][])),
     [glyph(device, 'reset', s), device !== 'keyboard' && !wheel && s.pad.reset < 0 ? '長按：回到路上' : '回到路上'],
     [glyph(device, 'pause', s), '暫停'],

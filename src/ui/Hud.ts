@@ -1,7 +1,7 @@
 import type { DeviceKind, InputSettings } from '../input/bindings';
 import { carById, DEFAULT_CAR, diffLabel, type CarSpec } from '../vehicle/cars';
 import type { VehicleSim } from '../vehicle/VehicleSim';
-import { promptsHtml } from './glyphs';
+import { exitGlyph, footPromptsHtml, promptsHtml } from './glyphs';
 
 /** 錶面刻度到紅線之後約 1000 轉 */
 const dialMax = (car: CarSpec) => Math.ceil((car.engine.redline + 900) / 1000) * 1000;
@@ -43,12 +43,14 @@ export interface HudState {
   song: string;
   /** 車內視角：儀表板與車機已有的資訊不重複顯示 */
   cockpit: boolean;
+  /** 下車走動：null 是在車上，true 是車門就在旁邊 */
+  foot: boolean | null;
 }
 
 /** 轉速表、車速、檔位、海拔與操作提示。 */
 export class Hud {
   private readonly el = document.createElement('div');
-  private readonly parts: Record<'speed' | 'gear' | 'mode' | 'info' | 'prompts' | 'toast' | 'dial', HTMLElement>;
+  private readonly parts: Record<'speed' | 'gear' | 'mode' | 'info' | 'prompts' | 'toast' | 'dial' | 'door', HTMLElement>;
   private needle!: SVGElement;
   private boost: SVGElement | null = null;
   private car!: CarSpec;
@@ -61,6 +63,7 @@ export class Hud {
     this.el.innerHTML = `
       <div class="hud-left"><ul class="prompts"></ul></div>
       <p class="info"></p>
+      <p class="door" hidden></p>
       <div class="dial"><div class="gauge"></div>
         <div class="readout"><strong class="gear">1</strong><small class="mode">AT</small><span class="speed">0</span><small>km/h</small></div>
       </div>`;
@@ -70,7 +73,7 @@ export class Hud {
     this.flashEl.className = 'flash';
     root.append(this.el, toast, this.flashEl);
     const $ = (s: string) => this.el.querySelector<HTMLElement>(s)!;
-    this.parts = { speed: $('.speed'), gear: $('.gear'), mode: $('.mode'), info: $('.info'), prompts: $('.prompts'), dial: $('.dial'), toast };
+    this.parts = { speed: $('.speed'), gear: $('.gear'), mode: $('.mode'), info: $('.info'), prompts: $('.prompts'), dial: $('.dial'), door: $('.door'), toast };
     this.setCar(carById(DEFAULT_CAR));
     this.visible = false;
   }
@@ -97,6 +100,7 @@ export class Hud {
   update(car: VehicleSim, s: HudState): void {
     const p = this.parts;
     this.el.classList.toggle('cockpit', s.cockpit);
+    this.el.classList.toggle('on-foot', s.foot !== null);
     p.speed.textContent = String(Math.round(Math.abs(car.speed) * 3.6));
     p.gear.textContent = car.gear < 0 ? 'R' : car.gear === 0 ? 'N' : car.car.electric ? 'D' : String(car.gear);
     p.mode.textContent = car.car.electric ? 'EV' : s.manual ? 'MT' : 'AT';
@@ -112,10 +116,12 @@ export class Hud {
     const mean = (a: readonly number[]) => a.reduce((x, y) => x + y, 0) / a.length;
     const heat = w ? `胎溫 ${state(mean(car.tyreHeat), w.tyre)}　煞車 ${state(car.brakeHeat[0], w.brake)}\n` : '';
     p.info.textContent = (s.song ? `${s.song}\n` : '') + heat + [s.place, s.altitude === null ? '' : `海拔 ${Math.round(s.altitude)} m`, time, s.lights ? '車燈' : '', awd ? `${car.car.drive.awd?.modes ? '' : '差速器 '}${diffLabel(car.car, car.diffMode)}` : ''].filter(Boolean).join('　');
-    const key = s.device + s.manual + JSON.stringify(s.input.pad) + JSON.stringify(s.input.keys);
+    const key = s.device + s.manual + JSON.stringify(s.input.pad) + JSON.stringify(s.input.keys) + s.foot;
     if (key !== this.promptKey) {
       this.promptKey = key;
-      p.prompts.innerHTML = promptsHtml(s.device, s.input, s.manual, awd);
+      p.prompts.innerHTML = s.foot === null ? promptsHtml(s.device, s.input, s.manual, awd) : footPromptsHtml(s.device, s.input, s.foot);
+      p.door.hidden = !s.foot || s.device === 'touch';
+      if (s.foot) p.door.innerHTML = `${exitGlyph(s.device, s.input)}上車`;
     }
   }
 

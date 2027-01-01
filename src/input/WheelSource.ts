@@ -48,7 +48,7 @@ export const wheelName = (id: string): string => id.split('(')[0].replace(/^[0-9
 
 const unset = (): PadBindings => ({
   throttle: -1, brake: -1, clutch: -1, handbrake: -1, shiftUp: 4, shiftDown: 5, lights: -1, diff: -1, camera: 3, lookBack: 2, reset: -1, pause: 9, window: -1, unit: 8,
-  volumeUp: HAT, volumeDown: HAT + 1, trackPrev: HAT + 2, trackNext: HAT + 3, teleport: -1,
+  volumeUp: HAT, volumeDown: HAT + 1, trackPrev: HAT + 2, trackNext: HAT + 3, teleport: -1, exit: -1,
 });
 const pedal = (axis: number): Pedal => ({ axis, rest: 1, full: -1 });
 const base = (throttle: number, brake: number, clutch: number, buttons: Partial<PadBindings> = {}): WheelProfile => ({

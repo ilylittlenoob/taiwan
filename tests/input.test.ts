@@ -49,11 +49,11 @@ describe('搖桿', () => {
     const pad = fakePad();
     const { input } = setup(pad);
     input.update(DT);
-    pad.buttons[3] = { pressed: true, touched: true, value: 1 };
+    pad.buttons[1] = { pressed: true, touched: true, value: 1 };
     input.update(DT);
-    expect(input.wasPressed('camera')).toBe(true);
+    expect(input.wasPressed('lights')).toBe(true);
     input.update(DT);
-    expect(input.wasPressed('camera')).toBe(false);
+    expect(input.wasPressed('lights')).toBe(false);
   });
 
   it('辨識 PS 與 Xbox', () => {

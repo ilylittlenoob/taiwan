@@ -11,6 +11,8 @@ export const CAR_GROUP = 4;
 /** 車流、電線桿、樹：撞得飛的東西 */
 export const DEBRIS_GROUP = 8;
 /** 路面、護欄與牆要擋住的對象 */
+/** 下車走動的人：不參與碰撞，只給路人查詢 */
+export const WALKER_GROUP = 16;
 export const SOLID = CAR_GROUP | DEBRIS_GROUP;
 /** Rapier 的碰撞群組：高 16 位是自己所屬，低 16 位是可碰對象 */
 export const groups = (member: number, filter: number) => ((member << 16) | filter) >>> 0;

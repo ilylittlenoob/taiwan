@@ -21,7 +21,8 @@ export class Standing {
   private readonly heads: THREE.Mesh[];
   private time = 0;
   private blink = 2;
-  private ground = 0;
+  /** 鞋底離骨架原點多低：站著時往上補這麼多 */
+  ground = 0;
 
   constructor(readonly body: Body, readonly look: Look, lines: boolean, private readonly helmet: THREE.Object3D | null) {
     const k = body.height / body.tall;
@@ -58,18 +59,56 @@ export class Standing {
     body.root.position.y = this.ground = -low;
   }
 
+  /** 正在做的動作與比重（預設是站著），t 是循環的進度 */
+  motion: { clip: 'stand' | 'walk' | 'run'; t: number; weight: number }[] = [{ clip: 'stand', t: 0, weight: 1 }];
+  /** 上下車：由坐姿（k = 0）變成上面的動作（k = 1）；hip 是骨盆的位置，lean 是彎腰 */
+  sit: { turns: Map<string, THREE.Quaternion>; k: number; hip: THREE.Vector3; lean: number } | null = null;
+  /** 骨盆現在的位置（角色座標） */
+  readonly hip = new THREE.Vector3();
+
+  get stride(): { walk: number; run: number } {
+    return { walk: this.mover.walkStride, run: this.mover.runStride };
+  }
+
   update(dt: number): void {
     const { mover, rig } = this;
     this.time = (this.time + dt / 4.6) % 1;
-    mover.pose('stand', this.time);
-    mover.rig.solve();
-    rig.origin.copy(mover.rig.pos('root'));
-    for (const n of JOINTS) if (!n.startsWith('fingers')) rig.set(plain(n), mover.rig.turn(n));
+    const layers = this.motion.filter((l) => l.weight > 0.001);
+    const origin = new THREE.Vector3();
+    const turns = new Map<string, THREE.Quaternion>();
+    let sum = 0;
+    for (const l of layers) {
+      mover.pose(l.clip, l.clip === 'stand' ? this.time : l.t);
+      mover.rig.solve();
+      sum += l.weight;
+      const k = l.weight / sum;
+      origin.lerp(mover.rig.pos('root'), k);
+      for (const n of JOINTS) {
+        const q = mover.rig.turn(n);
+        const was = turns.get(n);
+        if (was) was.slerp(q, k);
+        else turns.set(n, q.clone());
+      }
+      mover.rig.apply();
+    }
+    const { sit } = this;
+    if (sit) {
+      for (const n of JOINTS) {
+        const from = sit.turns.get(plain(n));
+        const q = turns.get(n)!;
+        if (from) q.copy(from.clone().slerp(q, sit.k));
+      }
+      if (sit.lean) for (const [n, a] of [['spine04', 0.3], ['spine03', 0.65], ['spine01', 1], ['neck02', 0.9], ['head', 0.5]] as const) turns.get(n)!.premultiply(new THREE.Quaternion().setFromAxisAngle(X, sit.lean * a));
+      origin.copy(sit.hip);
+    }
+    this.hip.copy(origin);
+    rig.origin.copy(origin);
+    for (const n of JOINTS) if (!n.startsWith('fingers')) rig.set(plain(n), turns.get(n)!);
     // 手指：T 字姿勢手心朝下，繞前後軸往下彎
     for (const s of ['L', 'R'] as const) {
       const side = s === 'L' ? 1 : -1;
       for (let f = 1; f <= 5; f++) {
-        const q = mover.rig.turn(`wrist.${s}`).clone();
+        const q = turns.get(`wrist.${s}`)!.clone();
         for (let j = 1; j <= 3; j++) {
           q.multiply(f === 1 ? new THREE.Quaternion().setFromAxisAngle(Y, side * 0.2) : new THREE.Quaternion().setFromAxisAngle(Z, -side * (j === 1 ? 0.14 + f * 0.04 : 0.32)));
           rig.set(`finger${f}-${j}${s}`, q);
@@ -78,7 +117,6 @@ export class Standing {
     }
     rig.solve();
     rig.apply();
-    mover.rig.apply();
     this.blink -= dt;
     if (this.blink < -0.16) this.blink = 2.4 + ((this.time * 977) % 1) * 3;
     const lid = this.blink < 0 ? Math.sin((-this.blink / 0.16) * Math.PI) : 0;
@@ -99,6 +137,7 @@ export class Standing {
     undress(this.body.root);
   }
 }
+const X = new THREE.Vector3(1, 0, 0);
 const Y = new THREE.Vector3(0, 1, 0);
 const Z = new THREE.Vector3(0, 0, 1);
 

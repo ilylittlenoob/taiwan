@@ -5,7 +5,7 @@ import type { Quality } from '../core/quality';
 import type { Clip } from '../crowd/clips';
 import { Crowd, crowdLook, someone, type Extra } from '../crowd/Crowd';
 import { Umbrellas } from '../crowd/Umbrellas';
-import { groups, SOLID } from '../levels/RoadCollision';
+import { groups, SOLID, WALKER_GROUP } from '../levels/RoadCollision';
 import type { City } from './CityData';
 import { walkOf } from './junctions';
 import { board, crossing, locate, stroll, type Stroll } from './stroll';
@@ -48,6 +48,8 @@ export class CityPeople {
   readonly walkers: { x: number; y: number; z: number; vx: number; vz: number }[] = [];
   /** 路口附近的車，踏上斑馬線前先看一下 */
   cars: () => readonly { pose: { x: number; y: number; z: number; yaw: number }; length: number; width: number }[] = () => [];
+  /** update 的 car 其實是下車走動的玩家：路人走近才停，不用跳開 */
+  foot = false;
   private readonly last = new THREE.Vector3(1e9, 0, 0);
 
   constructor(private readonly city: City, q: Quality, count: number, private readonly neon = false) {
@@ -67,7 +69,7 @@ export class CityPeople {
 
   /** 房子、牆、停著的車有沒有擋在這裡 */
   private blocked(x: number, y: number, z: number): boolean {
-    return !!this.world?.intersectionWithShape({ x, y: y + 1.05, z }, { x: 0, y: 0, z: 0, w: 1 }, this.body, undefined, groups(SOLID, 0xffff), undefined, undefined, (c) => !c.isSensor());
+    return !!this.world?.intersectionWithShape({ x, y: y + 1.05, z }, { x: 0, y: 0, z: 0, w: 1 }, this.body, undefined, groups(SOLID | WALKER_GROUP, 0xffff), undefined, undefined, (c) => !c.isSensor());
   }
 
   /** 腳下的地面 */
@@ -160,7 +162,7 @@ export class CityPeople {
         } else p.y = c.y;
       }
       // 車子靠近：停下來，太近就往旁邊跳開
-      const close = away < 4.5;
+      const close = away < (this.foot ? 0.75 : 4.5);
       p.halt = clamp(p.halt + (close || p.idle ? dt : -dt) * 4, 0, 1);
       const pace = this.cross(p, x, c.y, z, c.dx, c.dz);
       const go = p.v * pace * dt * (1 - p.halt);
@@ -169,8 +171,9 @@ export class CityPeople {
       w.lane = damp(w.lane, p.want, 1.8, dt);
       c = locate(city, w);
       [x, z] = [c.x, c.z];
-      if (away < 2.1) {
-        const k = 2.1 / (away || 1);
+      const room = this.foot ? 0.55 : 2.1;
+      if (away < room) {
+        const k = room / (away || 1);
         [x, z] = [car.x + (x - car.x) * k, car.z + (z - car.z) * k];
       }
       if (w.bend?.kind === 2 || w.zebra) {

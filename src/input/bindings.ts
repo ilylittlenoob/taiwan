@@ -3,7 +3,7 @@ import { defaultWheel, type WheelSettings } from './WheelSource';
 export type DeviceKind = 'keyboard' | 'xbox' | 'ps' | 'touch' | 'wheel';
 
 /** 按一下觸發一次的動作。 */
-export type PressAction = 'camera' | 'pause' | 'reset' | 'shiftUp' | 'shiftDown' | 'lights' | 'diff' | 'window' | 'unit' | 'volumeUp' | 'volumeDown' | 'trackNext' | 'trackPrev' | 'teleport';
+export type PressAction = 'camera' | 'pause' | 'reset' | 'shiftUp' | 'shiftDown' | 'lights' | 'diff' | 'window' | 'unit' | 'volumeUp' | 'volumeDown' | 'trackNext' | 'trackPrev' | 'teleport' | 'exit';
 export type KeyAction = 'throttle' | 'brake' | 'clutch' | 'steerLeft' | 'steerRight' | 'handbrake' | 'lookBack' | PressAction;
 export type PadAction = 'throttle' | 'brake' | 'clutch' | 'handbrake' | 'lookBack' | PressAction;
 
@@ -59,6 +59,7 @@ export const defaultKeys = (): KeyBindings => ({
   trackNext: ['BracketRight'],
   trackPrev: ['BracketLeft'],
   teleport: ['KeyT'],
+  exit: ['KeyF'],
 });
 
 /** 沒有指定按鈕 */
@@ -85,6 +86,7 @@ export const defaultPad = (): PadBindings => ({
   trackNext: 15,
   trackPrev: 14,
   teleport: UNBOUND, // 在暫停選單
+  exit: UNBOUND, // 沒有指定時是長按視角鍵
 });
 
 /** 視角操作 */

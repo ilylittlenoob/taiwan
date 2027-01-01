@@ -54,6 +54,9 @@ export interface GameActions {
   apply(): void;
   /** 暫停選單額外的項目（國道的服務區、地圖、拖吊） */
   pauseExtra(): MenuItem[];
+  /** 下車走動中；上下車 */
+  onFoot(): boolean;
+  exit(): void;
   /** 國道：玩法選項、存檔、出發 */
   highway: {
     options: HighwayOptions;
@@ -66,7 +69,7 @@ export interface GameActions {
 const ACTIONS: [PadAction, string][] = [
   ['throttle', '油門'], ['brake', '煞車／倒車'], ['handbrake', '手煞車'], ['clutch', '離合器（手動離合時）'], ['shiftUp', '升檔'], ['shiftDown', '降檔'],
   ['lights', '車燈'], ['diff', '差速器模式（四驅）'], ['camera', '切換視角'], ['lookBack', '看後方（按住）'], ['reset', '回到路上'], ['pause', '暫停'],
-  ['teleport', '快速傳送地圖'], ['window', '車窗'], ['unit', '車機'], ['volumeUp', '音樂大聲'], ['volumeDown', '音樂小聲'], ['trackNext', '下一首'], ['trackPrev', '上一首'],
+  ['exit', '下車／上車'], ['teleport', '快速傳送地圖'], ['window', '車窗'], ['unit', '車機'], ['volumeUp', '音樂大聲'], ['volumeDown', '音樂小聲'], ['trackNext', '下一首'], ['trackPrev', '上一首'],
 ];
 const KEYS: [KeyAction, string][] = [['steerLeft', '左轉'], ['steerRight', '右轉'], ...ACTIONS];
 
@@ -163,6 +166,8 @@ export function pausePage(a: GameActions): MenuPage {
     back: a.resume,
     items: [
       { label: '繼續', confirm: a.resume },
+      { label: '換車', hint: `目前：${carById(a.settings.car).name}。換好後停在原地，車速不變`, confirm: () => { a.showGarage(true); a.menu.push(() => garagePage(a)); } },
+      { label: a.onFoot() ? '回到車上' : '下車走動', hint: a.onFoot() ? '不用走回去，直接坐回駕駛座' : '車停好後下車，用第三人稱到處走', confirm: a.exit },
       ...a.pauseExtra(),
       ...(a.settings.car === ZERO ? [{ label: '改裝', hint: '換零件與調校，套用後直接繼續開', confirm: () => a.menu.push(() => tuningPage(a)) }] : []),
       { label: '天氣與時間', hint: '即時天氣、晴雨雪、日夜與縮時', confirm: () => a.menu.push(() => skyPage(a)) },

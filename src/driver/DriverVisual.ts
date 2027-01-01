@@ -74,6 +74,17 @@ export class DriverVisual {
     else for (const m of this.heads) m.visible = !on;
   }
 
+  /** 下車了：座位上不畫人（安全帽一起帶走） */
+  set away(on: boolean) {
+    this.root.visible = !on;
+    if (on && this.helmet) this.helmet.visible = false;
+  }
+
+  /** 坐著的姿勢：每根骨頭的旋轉與骨盆位置（車身座標），上下車的動作由這裡開始 */
+  get seated(): { turns: Map<string, THREE.Quaternion>; hip: THREE.Vector3 } {
+    return { turns: new Map(this.rig.names.map((n) => [n, this.rig.turn(n).clone()])), hip: this.rig.pos('root').clone() };
+  }
+
   update(dt: number, input: DriverInput): void {
     this.driver.update(dt, input);
     this.apply();

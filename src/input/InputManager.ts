@@ -63,6 +63,8 @@ export class InputManager {
 
   /** 駕駛時的視角操作：右類比，或按住滑鼠右鍵拖曳 */
   readonly view: LookInput = { x: 0, y: 0, by: null, back: false };
+  /** 下車走動：x 往右、y 往前，-1～1；run 是跑 */
+  readonly walk = { x: 0, y: 0, run: false };
   /** 「角色」頁：拖曳（左右鍵都可以）、右類比轉動人物，滾輪或兩指縮放 */
   studio = false;
   readonly spin = { x: 0, y: 0, zoom: 0 };
@@ -192,6 +194,7 @@ export class InputManager {
     }
 
     this.swallowed = false;
+    this.updateWalk();
     this.updateLook(dt);
     this.updateSpin(dt);
     this.updateView(dt);
@@ -215,6 +218,20 @@ export class InputManager {
   /** 等待下一個按鍵，用於重新綁定。Esc 或逾時會以 null 取消。 */
   capture(device: 'pad' | 'keyboard' | 'wheel', done: (r: CaptureResult) => void): void {
     this.capturing = { device, left: CAPTURE_TIMEOUT, done };
+  }
+
+  /** 走路沿用開車的按鍵：油門往前、煞車往後、轉向鍵往左右；跑步是 Shift、手煞車鍵、油門扳機，或把觸控搖桿推到底 */
+  private updateWalk(): void {
+    const { walk, keyboard: kb, touch } = this;
+    const k = this.settings.keys;
+    const { axes } = this.gamepad;
+    const dead = Math.max(0.12, this.settings.deadzone);
+    const w = this.wheel.drive;
+    walk.x = kb.axis(k.steerLeft, k.steerRight) || applyDeadzone(axes[0] ?? 0, dead) || touch.stick.x || (w.throttle > 0.05 || w.brake > 0.05 ? clamp(w.steer * 2, -1, 1) : 0);
+    walk.y = kb.axis(k.brake, k.throttle) || -applyDeadzone(axes[1] ?? 0, dead) || touch.stick.y || w.throttle - w.brake;
+    const l = Math.hypot(walk.x, walk.y);
+    if (l > 1) [walk.x, walk.y] = [walk.x / l, walk.y / l];
+    walk.run = kb.axis([], ['ShiftLeft', 'ShiftRight', ...k.handbrake]) > 0 || this.gamepad.drive.throttle > 0.4 || this.gamepad.drive.handbrake || Math.hypot(touch.stick.x, touch.stick.y) > 0.92 || w.throttle > 0.7;
   }
 
   private updateLook(dt: number): void {

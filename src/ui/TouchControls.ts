@@ -11,6 +11,8 @@ export interface TouchState {
   manual: boolean;
   clutch: boolean;
   awd: boolean;
+  /** 下車走動：null 是在車上，true 是車門就在旁邊 */
+  foot: boolean | null;
 }
 
 /** 駕駛畫面的觸控按鈕：獨立的 HTML 圖層，疊在畫布與 HUD 上方。 */
@@ -28,10 +30,11 @@ export class TouchControls {
     this.el.hidden = true;
     this.el.innerHTML = `
       <div class="tc-top">
-        ${button('diff', '差速器', '四驅', 'awd')}${button('reset', '回到路上', '回路')}${button('teleport', '快速傳送', '傳送')}${button('lights', '車燈')}${button('camera', '視角')}${button('unit', '車機')}
+        ${button('exit', '下車／上車', '下車', 'exit')}${button('diff', '差速器', '四驅', 'awd')}${button('reset', '回到路上', '回路')}${button('teleport', '快速傳送', '傳送')}${button('lights', '車燈')}${button('camera', '視角')}${button('unit', '車機')}
         ${button('pause', '暫停', svg('M8 5v14M16 5v14'))}
       </div>
       <div class="tc-left">${button('steerLeft', '左轉', svg('M15 4l-8 8 8 8'), 'big')}${button('steerRight', '右轉', svg('M9 4l8 8-8 8'), 'big')}</div>
+      <div class="tc-stick" aria-label="走動"><i></i></div>
       <div class="tc-right">
         <div class="tc-row">${button('clutch', '離合器', '離合', 'clutch')}${button('shiftDown', '降檔', '降檔', 'manual')}${button('shiftUp', '升檔', '升檔', 'manual')}${button('handbrake', '手煞車', '手煞')}</div>
         <div class="tc-row">${button('brake', '煞車／倒車', '煞車', 'big brake')}${button('throttle', '油門', '油門', 'big gas')}</div>
@@ -42,7 +45,17 @@ export class TouchControls {
     this.el.addEventListener('pointerdown', (e) => {
       if (this.input.touch.visible || e.pointerType !== 'mouse') this.move(e, true);
     });
-    this.el.addEventListener('pointermove', (e) => this.fingers.has(e.pointerId) && this.move(e));
+    this.el.addEventListener('pointermove', (e) => {
+      if (this.thumb === e.pointerId) this.push(e);
+      else if (this.fingers.has(e.pointerId)) this.move(e);
+    });
+    const pad = this.el.querySelector<HTMLElement>('.tc-stick')!;
+    pad.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      this.input.onTouch();
+      this.thumb = e.pointerId;
+      this.push(e);
+    });
     for (const type of ['pointerup', 'pointercancel'] as const) window.addEventListener(type, (e) => this.lift(e.pointerId));
     window.addEventListener('blur', () => this.release());
     // iOS 長按會跳出放大鏡與選取
@@ -53,16 +66,20 @@ export class TouchControls {
   update(s: TouchState): void {
     const { touch } = this.input;
     const show = s.driving && touch.enabled;
-    const key = [show, touch.visible, touch.present, s.manual, s.clutch, s.awd].join();
+    const key = [show, touch.visible, touch.present, s.manual, s.clutch, s.awd, s.foot].join();
     if (key === this.state) return;
     const first = this.state === '';
     this.state = key;
     if (!show) this.release();
+    if (s.foot === null) this.drop();
     this.el.hidden = !show;
     this.el.classList.toggle('faded', !touch.visible);
     this.el.classList.toggle('is-manual', s.manual);
     this.el.classList.toggle('is-clutch', s.manual && s.clutch);
-    this.el.classList.toggle('is-awd', s.awd);
+    this.el.classList.toggle('is-awd', s.awd && s.foot === null);
+    this.el.classList.toggle('is-foot', s.foot !== null);
+    this.el.classList.toggle('is-near', s.foot === true);
+    this.el.querySelector('.exit')!.textContent = s.foot === null ? '下車' : s.foot ? '上車' : '回車上';
     this.ui.classList.toggle('touching', show && touch.visible);
     document.documentElement.classList.toggle('touch', touch.enabled);
     this.report(first ? '啟動' : s.driving ? '駕駛中' : '選單');
@@ -109,7 +126,25 @@ export class TouchControls {
     this.apply();
   }
 
+  /** 走動的搖桿：哪根手指、推到哪裡 */
+  private thumb: number | null = null;
+  private push(e: PointerEvent): void {
+    const pad = this.el.querySelector<HTMLElement>('.tc-stick')!;
+    const r = pad.getBoundingClientRect();
+    const [x, y] = [(e.clientX - r.left) / r.width - 0.5, (e.clientY - r.top) / r.height - 0.5].map((v) => v * 2.4);
+    const l = Math.max(1, Math.hypot(x, y));
+    Object.assign(this.input.touch.stick, { x: x / l, y: -y / l });
+    (pad.firstElementChild as HTMLElement).style.translate = `${(x / l) * 42}% ${(y / l) * 42}%`;
+  }
+
+  private drop(): void {
+    this.thumb = null;
+    Object.assign(this.input.touch.stick, { x: 0, y: 0 });
+    (this.el.querySelector('.tc-stick i') as HTMLElement).style.translate = '';
+  }
+
   private lift(id: number): void {
+    if (this.thumb === id) this.drop();
     if (this.fingers.delete(id)) this.apply();
   }
 

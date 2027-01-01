@@ -54,8 +54,25 @@ export class CarVisual {
   /** 機油溫度（攝氏），類比油溫表用 */
   oil = 85;
   /** 車門打開的程度 0~1，doorsOpen 是目標 */
-  private doors = 0;
-  doorsOpen = false;
+  private readonly doors = { L: 0, R: 0 };
+  /** true 是兩邊都開 */
+  doorsOpen: boolean | 'L' | 'R' = false;
+
+  /** 有會開的車門（單座賽車沒有） */
+  get hasDoors(): boolean {
+    return !!this.nodes.get('door_L_hinge');
+  }
+
+  /** 馬上關上，不演關門的動作 */
+  shutDoors(): void {
+    this.doorsOpen = false;
+    this.doors.L = this.doors.R = 0;
+  }
+
+  /** 這一側的車門開了多少 */
+  doorAt(side: 'L' | 'R'): number {
+    return this.doors[side];
+  }
   /** 主動尾翼：升起的程度、立起來當空氣煞車的程度 */
   private wingUp = 0;
   private airbrake = 0;
@@ -345,14 +362,15 @@ export class CarVisual {
 
   /** Blender 車款會動的部分：車門、主動尾翼、座艙光 */
   private moving(dt: number, sim: VehicleSim, lightsOn: boolean): void {
-    this.doors = approach(this.doors, this.doorsOpen ? 1 : 0, dt / 1.4);
-    const swing = smoothstep(0, 1, this.doors);
     const cabin = this.car.cabin!;
     for (const [name, side] of [['door_L_hinge', 1], ['door_R_hinge', -1]] as const) {
       const n = this.nodes.get(name);
+      const key = side > 0 ? 'L' : 'R';
+      const open = (this.doors[key] = approach(this.doors[key], this.doorsOpen === true || this.doorsOpen === key ? 1 : 0, dt / (this.doorsOpen === true ? 1.4 : 0.9)));
+      const swing = smoothstep(0, 1, open);
       if (n && cabin.doors === 'swing') n.rotation.y = -side * 1.08 * swing;
       // 剪刀門：先往外推一點點離開門框，再往上掀
-      else if (n) n.rotation.set(-1.05 * swing, 0, -side * 0.16 * smoothstep(0, 0.25, this.doors));
+      else if (n) n.rotation.set(-1.05 * swing, 0, -side * 0.16 * smoothstep(0, 0.25, open));
     }
     const v = Math.abs(sim.speed);
     const up = v > 22 ? 1 : v < 14 ? 0 : this.wingUp > 0.5 ? 1 : 0;

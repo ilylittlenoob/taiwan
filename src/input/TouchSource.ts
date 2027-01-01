@@ -27,6 +27,9 @@ export class TouchSource {
   /** 改用搖桿或鍵盤後淡出，手指再碰螢幕就恢復 */
   faded = false;
 
+  /** 下車走動的搖桿：x 往右、y 往前，-1～1；推到底是跑 */
+  readonly stick = { x: 0, y: 0 };
+
   private held = new Set<TouchAction>();
   /** 上次更新後按下的，避免漏掉比一幀還短的點按 */
   private readonly fresh = new Set<TouchAction>();
@@ -54,6 +57,7 @@ export class TouchSource {
   }
 
   release(): void {
+    this.stick.x = this.stick.y = 0;
     this.held.clear();
     this.fresh.clear();
   }

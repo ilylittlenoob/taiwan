@@ -86,12 +86,16 @@ export class CityLevel extends Level {
     super.clear();
   }
 
+  /** 玩家下車走動中：update 的 car 是人 */
+  afoot = false;
+
   override update(dt: number, camera: Vector3, car: Vector3 | null = null): void {
     const stream = this.stream as CityStream | null;
     if (stream && this.air) stream.hour = this.air.hour;
     stream?.update(camera, car, dt);
     this.home?.update(dt, car);
     if (this.people) {
+      this.people.foot = this.afoot;
       this.people.clock = this.clock;
       this.people.hour = this.air?.hour ?? 12;
     }

@@ -123,6 +123,7 @@ export class GamepadSource {
     this.drive.steer = steerCurve(applyDeadzone(this.pad.axes[STEER_AXIS] ?? 0, deadzone), steerSensitivity);
     this.drive.handbrake = buttonValue(b[bind.handbrake]) > 0.5;
     this.updateHold(dt);
+    this.updateCamera(dt);
   }
 
   /** 可以採用這支搖桿的輸入 */
@@ -138,6 +139,21 @@ export class GamepadSource {
   /** 手指碰了螢幕：以現在的位置當靜止位置，之後有變化才算操作搖桿 */
   settle(): void {
     this.rest.clear();
+  }
+
+  /** 「下車」沒有自己的按鈕時：短按視角鍵換視角，長按上下車 */
+  private readonly cam = { time: -1, tap: false, long: false };
+  private updateCamera(dt: number): void {
+    const { cam } = this;
+    cam.tap = cam.long = false;
+    if (this.pressed.has(this.settings.pad.camera)) cam.time = 0;
+    else if (cam.time >= 0 && !this.held('camera')) {
+      cam.tap = true;
+      cam.time = -1;
+    } else if (cam.time >= 0 && (cam.time += dt) >= LONG_PRESS) {
+      cam.long = true;
+      cam.time = -1;
+    }
   }
 
   /** 「回到路上」沒有自己的按鈕時：短按車機鍵開車機，長按回到路上 */
@@ -161,6 +177,10 @@ export class GamepadSource {
   }
 
   wasPressed(action: PressAction): boolean {
+    if (this.settings.pad.exit < 0) {
+      if (action === 'exit') return this.cam.long;
+      if (action === 'camera') return this.cam.tap;
+    }
     if (this.settings.pad.reset < 0) {
       if (action === 'reset') return this.longPressed;
       if (action === 'unit') return this.tapped;
@@ -190,7 +210,8 @@ export class GamepadSource {
     this.index = -1;
     this.pad = null;
     this.holding = -1;
-    this.tapped = this.longPressed = false;
+    this.tapped = this.longPressed = this.cam.tap = this.cam.long = false;
+    this.cam.time = -1;
     Object.assign(this.drive, neutralInput());
   }
 }
