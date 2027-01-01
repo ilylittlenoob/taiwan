@@ -1,3 +1,5 @@
+import type { PilotMode } from '../nav/Copilot';
+import { PILOT_STYLES, type PilotStyle } from '../nav/pilot';
 import { RESOLUTION_MODES, type ResolutionMode } from '../core/resolution';
 import { activeOption, CUSTOM, customOptions, QUALITY, QUALITY_ORDER, type CustomKey } from '../core/quality';
 import type { GameSettings } from '../core/Settings';
@@ -32,6 +34,8 @@ export interface GameActions {
   play(level: LevelEntry, mode: LevelMode, run?: RunPlan): void;
   resume(): void;
   backToRoad(): void;
+  /** 輔助駕駛；mode 是 null 表示不在駕駛中（標題畫面、下車走動） */
+  pilot: { mode(): PilotMode | null; toggle(m: 'auto' | 'cruise'): void };
   restart(): void;
   toTitle(): void;
   /** 選擇出發地點、快速傳送的地圖 */
@@ -69,7 +73,7 @@ export interface GameActions {
 const ACTIONS: [PadAction, string][] = [
   ['throttle', '油門'], ['brake', '煞車／倒車'], ['handbrake', '手煞車'], ['clutch', '離合器（手動離合時）'], ['shiftUp', '升檔'], ['shiftDown', '降檔'],
   ['lights', '車燈'], ['diff', '差速器模式（四驅）'], ['camera', '切換視角'], ['lookBack', '看後方（按住）'], ['reset', '回到路上'], ['pause', '暫停'],
-  ['exit', '下車／上車'], ['teleport', '快速傳送地圖'], ['window', '車窗'], ['unit', '車機'], ['volumeUp', '音樂大聲'], ['volumeDown', '音樂小聲'], ['trackNext', '下一首'], ['trackPrev', '上一首'],
+  ['exit', '下車／上車'], ['pilot', '自動駕駛'], ['cruise', '定速跟車'], ['teleport', '快速傳送地圖'], ['window', '車窗'], ['unit', '車機'], ['volumeUp', '音樂大聲'], ['volumeDown', '音樂小聲'], ['trackNext', '下一首'], ['trackPrev', '上一首'],
 ];
 const KEYS: [KeyAction, string][] = [['steerLeft', '左轉'], ['steerRight', '右轉'], ...ACTIONS];
 
@@ -168,6 +172,7 @@ export function pausePage(a: GameActions): MenuPage {
       { label: '繼續', confirm: a.resume },
       { label: '換車', hint: `目前：${carById(a.settings.car).name}。換好後停在原地，車速不變`, confirm: () => { a.showGarage(true); a.menu.push(() => garagePage(a)); } },
       { label: a.onFoot() ? '回到車上' : '下車走動', hint: a.onFoot() ? '不用走回去，直接坐回駕駛座' : '車停好後下車，用第三人稱到處走', confirm: a.exit },
+      { label: '輔助駕駛', hint: '自動駕駛、定速跟車、自動煞車', confirm: () => a.menu.push(() => pilotPage(a)) },
       ...a.pauseExtra(),
       ...(a.settings.car === ZERO ? [{ label: '改裝', hint: '換零件與調校，套用後直接繼續開', confirm: () => a.menu.push(() => tuningPage(a)) }] : []),
       { label: '天氣與時間', hint: '即時天氣、晴雨雪、日夜與縮時', confirm: () => a.menu.push(() => skyPage(a)) },
@@ -192,6 +197,7 @@ function settingsPage(a: GameActions): MenuPage {
       go('畫面', () => graphicsPage(a), '畫質、解析度與 FPS'),
       go('天氣與時間', () => skyPage(a), '即時天氣、晴雨雪、日夜與縮時'),
       go('車輛', () => carPage(a), '變速箱、輔助、尾翼'),
+      go('輔助駕駛', () => pilotPage(a), '自動駕駛的風格、自動煞車'),
       go('視角', () => lookPage(a), '右類比靈敏度、反轉、自動回正'),
       go('搖桿', () => padPage(a), '死區、靈敏度、震動、按鈕配置'),
       go('方向盤', () => wheelPage(a), '校正、旋轉角度、按鈕、H 檔把'),
@@ -332,6 +338,28 @@ function carPage(a: GameActions): MenuPage {
       toggle(a, '限滑差速器', () => s.lsd, (v) => (s.lsd = v), '讓左右驅動輪一起出力，甩尾與出彎較容易控制'),
       toggle(a, '尾翼', () => s.spoiler, (v) => (s.spoiler = v)),
       toggle(a, '排氣噴火', () => s.flames, (v) => (s.flames = v), '高轉收油時偶爾從排氣管噴出火焰'),
+    ],
+  };
+}
+
+/** 輔助駕駛：開關在暫停選單與按鍵，這裡也可以調風格 */
+function pilotPage(a: GameActions): MenuPage {
+  const s = a.settings;
+  const styles = Object.keys(PILOT_STYLES) as PilotStyle[];
+  const mode = a.pilot.mode();
+  const start = (m: 'auto' | 'cruise') => () => {
+    a.resume();
+    a.pilot.toggle(m);
+  };
+  return {
+    title: '輔助駕駛',
+    items: [
+      ...(mode === null ? [] : [
+        { label: mode === 'auto' ? '關閉自動駕駛' : '自動駕駛', hint: '照導航路線開，會看紅綠燈、跟車、換車道、讓行人；沒有導航就沿著路開。轉方向盤或踩煞車就還給你', confirm: start('auto') },
+        { label: mode === 'cruise' ? '關閉定速跟車' : '定速跟車', hint: '保持現在的車速，前面有車會自動保持距離，方向盤由你控制', confirm: start('cruise') },
+      ]),
+      { label: '自動駕駛風格', hint: '保守：比速限慢、離前車遠。積極：比速限快一點、過彎較快。開著時用升檔、降檔鍵（E、Q）可以再加減速', value: () => PILOT_STYLES[s.pilot].label, change: (d) => { s.pilot = cycle(styles, s.pilot, d); a.apply(); } },
+      toggle(a, '自動緊急煞車', () => s.aeb, (v) => (s.aeb = v), '自己開的時候，快撞上前車或行人就自動煞到底'),
     ],
   };
 }

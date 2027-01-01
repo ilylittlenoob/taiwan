@@ -45,12 +45,16 @@ export interface HudState {
   cockpit: boolean;
   /** 下車走動：null 是在車上，true 是車門就在旁邊 */
   foot: boolean | null;
+  /** 自動駕駛、定速跟車正在做什麼；沒開是空字串 */
+  pilot: string;
+  /** 自動緊急煞車正在作用 */
+  saving: boolean;
 }
 
 /** 轉速表、車速、檔位、海拔與操作提示。 */
 export class Hud {
   private readonly el = document.createElement('div');
-  private readonly parts: Record<'speed' | 'gear' | 'mode' | 'info' | 'prompts' | 'toast' | 'dial' | 'door', HTMLElement>;
+  private readonly parts: Record<'speed' | 'gear' | 'mode' | 'info' | 'prompts' | 'toast' | 'dial' | 'door' | 'pilot', HTMLElement>;
   private needle!: SVGElement;
   private boost: SVGElement | null = null;
   private car!: CarSpec;
@@ -64,6 +68,7 @@ export class Hud {
       <div class="hud-left"><ul class="prompts"></ul></div>
       <p class="info"></p>
       <p class="door" hidden></p>
+      <p class="pilot" hidden></p>
       <div class="dial"><div class="gauge"></div>
         <div class="readout"><strong class="gear">1</strong><small class="mode">AT</small><span class="speed">0</span><small>km/h</small></div>
       </div>`;
@@ -73,7 +78,7 @@ export class Hud {
     this.flashEl.className = 'flash';
     root.append(this.el, toast, this.flashEl);
     const $ = (s: string) => this.el.querySelector<HTMLElement>(s)!;
-    this.parts = { speed: $('.speed'), gear: $('.gear'), mode: $('.mode'), info: $('.info'), prompts: $('.prompts'), dial: $('.dial'), door: $('.door'), toast };
+    this.parts = { speed: $('.speed'), gear: $('.gear'), mode: $('.mode'), info: $('.info'), prompts: $('.prompts'), dial: $('.dial'), door: $('.door'), pilot: $('.pilot'), toast };
     this.setCar(carById(DEFAULT_CAR));
     this.visible = false;
   }
@@ -116,6 +121,10 @@ export class Hud {
     const mean = (a: readonly number[]) => a.reduce((x, y) => x + y, 0) / a.length;
     const heat = w ? `胎溫 ${state(mean(car.tyreHeat), w.tyre)}　煞車 ${state(car.brakeHeat[0], w.brake)}\n` : '';
     p.info.textContent = (s.song ? `${s.song}\n` : '') + heat + [s.place, s.altitude === null ? '' : `海拔 ${Math.round(s.altitude)} m`, time, s.lights ? '車燈' : '', awd ? `${car.car.drive.awd?.modes ? '' : '差速器 '}${diffLabel(car.car, car.diffMode)}` : ''].filter(Boolean).join('　');
+    const note = s.saving ? '自動煞車！' : s.pilot;
+    p.pilot.hidden = !note;
+    if (p.pilot.textContent !== note) p.pilot.textContent = note;
+    p.pilot.classList.toggle('saving', s.saving);
     const key = s.device + s.manual + JSON.stringify(s.input.pad) + JSON.stringify(s.input.keys) + s.foot;
     if (key !== this.promptKey) {
       this.promptKey = key;

@@ -214,18 +214,11 @@ export interface DriveHow {
   grip?: number;
 }
 
-/** 用真正的車輛物理沿導航路線開：from、to 是地點座標；from 為 null 從車庫出發，to 為 null 開到國道 */
-export async function driveCity(w: CityWorld, load: TileLoader, from: [number, number] | null, to: [number, number] | null, speedKmh: number, name: string, how: DriveHow = {}): Promise<{ run: DriveRun; issues: Issue[]; gate: boolean }> {
-  await RAPIER.init();
-  const { city, home } = w;
-  const start = !how.path && from && city.nearest(from[0], from[1], null, 600, (e) => e.cls >= 2 && !e.bridge && !e.tunnel);
-  const road = new RoadPath(how.path ?? planRoute(city, home, start || null, to).points, false);
-  const starts = networkStarts(city);
-  const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
-  world.timestep = 1 / 120;
+/** 只在車子附近放街道的碰撞體（不用畫面） */
+export function streetBodies({ city, home, build }: CityWorld, load: TileLoader, world: RAPIER.World, cache?: Map<string, Chunk[]>): { walls: Set<number>; around(x: number, z: number): Promise<void> } {
   const walls = new Set<number>();
   const bodies = new Map<string, RAPIER.Collider[]>();
-  const tiles = how.cache ?? new Map<string, Chunk[]>();
+  const tiles = cache ?? new Map<string, Chunk[]>();
   while (tiles.size > 90) tiles.delete(tiles.keys().next().value!);
   const { bounds: b, tile: T } = city.info;
   const pad = home.pad;
@@ -251,7 +244,7 @@ export async function driveCity(w: CityWorld, load: TileLoader, from: [number, n
           const key = `${i}_${j}`;
           if (!tiles.has(key)) {
             const data = await load(i, j);
-            tiles.set(key, data ? w.build(city, i, j, data, owned(city, i, j), 'base').chunks : []);
+            tiles.set(key, data ? build(city, i, j, data, owned(city, i, j), 'base').chunks : []);
           }
           for (const c of tiles.get(key)!) {
             if (c.key !== k) continue;
@@ -263,6 +256,19 @@ export async function driveCity(w: CityWorld, load: TileLoader, from: [number, n
       bodies.set(k, made);
     }
   };
+  return { walls, around };
+}
+
+/** 用真正的車輛物理沿導航路線開：from、to 是地點座標；from 為 null 從車庫出發，to 為 null 開到國道 */
+export async function driveCity(w: CityWorld, load: TileLoader, from: [number, number] | null, to: [number, number] | null, speedKmh: number, name: string, how: DriveHow = {}): Promise<{ run: DriveRun; issues: Issue[]; gate: boolean }> {
+  await RAPIER.init();
+  const { city, home } = w;
+  const start = !how.path && from && city.nearest(from[0], from[1], null, 600, (e) => e.cls >= 2 && !e.bridge && !e.tunnel);
+  const road = new RoadPath(how.path ?? planRoute(city, home, start || null, to).points, false);
+  const starts = networkStarts(city);
+  const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+  world.timestep = 1 / 120;
+  const { walls, around } = streetBodies(w, load, world, how.cache);
   const car = new VehicleSim(world, carById(how.car ?? DEFAULT_CAR));
   const events = new RAPIER.EventQueue(true);
   const issues: Issue[] = [];

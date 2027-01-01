@@ -10,7 +10,7 @@ import { mkdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 const HAIR = ['short', 'long', 'bob', 'tails', 'crop'];
-const FIT = ['own', 'street', 'pilot'];
+const FIT = ['own', 'street', 'pilot', 'base']; // base：只有皮膚與鞋子，衣服由 src/driver/wardrobe 在遊戲裡做
 const ALL = ['a-face', 'b-face', 'c-face', ...['a', 'c'].flatMap((b) => [...HAIR.map((h) => `${b}-hair-${h}`), ...FIT.map((f) => `${b}-fit-${f}`)])];
 const TARGET = { face: [9e9, 9e9, 9e9], hair: [13_000, 8_000, 3_000], fit: [28_000, 16_000, 4_500] };
 const root = path.join(import.meta.dirname, '..');

@@ -39,7 +39,7 @@ function specs(c: CarSpec): string {
   return `<dl class="specs">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
 }
 
-/** 車庫：左右換車，車子在轉盤上旋轉，切換後立即生效。 */
+/** 車庫：左右換車，車子固定在轉盤上，按住右鍵才轉；切換後立即生效。 */
 export function garagePage(a: GameActions): MenuPage {
   const s = a.settings;
   const car = carById(s.car);
@@ -48,7 +48,7 @@ export function garagePage(a: GameActions): MenuPage {
   return {
     title: '車庫',
     leave: () => a.showGarage(false),
-    body: `${radar(car)}${specs(car)}`,
+    body: `${radar(car)}${specs(car)}<p class="tip">按住滑鼠右鍵拖曳（手機滑動、右類比）轉動車子，滾輪縮放</p>`,
     items: [
       {
         label: '車款',

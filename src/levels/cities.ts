@@ -26,6 +26,9 @@ export interface CityWorld {
   gate: Gate | null;
   /** 導航路線會經過的國道路段：開在上面不換到國道關卡 */
   pass: Set<Edge>;
+  /** 導航路線依序經過的路段，與停下來的地方（接國道時是 null）；自動駕駛用 */
+  steps: Steps;
+  finish: { edge: Edge; s: number } | null;
 }
 
 const PLAIN: EnvironmentPreset = { ...BASE, turbidity: 0.9, rayleigh: 1.9, cloudCover: 0.25, fogDensity: 0.00006, cloudShadow: 0.35, valleyFog: { y: 20, density: 0.00016, falloff: 0.02 } };
@@ -147,7 +150,7 @@ export async function loadTown(id: CityId, start?: string, have?: Promise<City> 
   const plan = isRegion(id) ? roam(city, home) : planRoute(city, home, null);
   return {
     id, name: cityTitle(id), points: plan.points, closed: false, baseAltitude: city.info.base, modes: neon ? NEON_MODES : CITY_MODES, neon: neon || undefined,
-    city: { city, base, build: neon ? buildNeonTile : buildTile, at, home, label: neon ? '起點' : id === 'hsinchu' && !start ? '家' : '車庫', style: { ...HOME_STYLE, ...mine?.style }, far: neon ? { ...far, skyline: futureSkyline(city, far.skyline) } : far, seed, turns: plan.turns, gate: plan.gate, pass: plan.pass },
+    city: { city, base, build: neon ? buildNeonTile : buildTile, at, home, label: neon ? '起點' : id === 'hsinchu' && !start ? '家' : '車庫', style: { ...HOME_STYLE, ...mine?.style }, far: neon ? { ...far, skyline: futureSkyline(city, far.skyline) } : far, seed, turns: plan.turns, gate: plan.gate, pass: plan.pass, steps: plan.steps, finish: plan.finish },
   };
 }
 
@@ -168,12 +171,13 @@ function roam(city: City, home: HomePlan): ReturnType<typeof planRoute> {
 /** 導航的終點：座標、指定的國道方向（開到某個里程之前的交流道），null 是最近的國道 */
 export type RouteGoal = [number, number] | { route: string; s: number } | null;
 
-type Steps = { edge: Edge; forward: boolean }[];
+export type Steps = { edge: Edge; forward: boolean }[];
 
 /** 開到某條路的中間：從兩頭開進去各算一次，選比較快的 */
 function routeTo(city: City, near: Near, end: Near): Steps | null {
   const { edge, s } = end;
-  if (edge === near.edge && (s >= near.s || !edge.oneway)) return [{ edge, forward: s >= near.s }];
+  const ahead = s >= near.s;
+  if (edge === near.edge && (ahead || !edge.oneway) && (near.facing ?? (ahead ? 1 : -1)) === (ahead ? 1 : -1)) return [{ edge, forward: s >= near.s }];
   // 市區的目的地不走國道：開上國道主線會接到國道關卡。剛從國道下來的時候例外
   const motorway = near.edge.gate ? undefined : (e: Edge) => !!e.gate;
   const seconds = (r: Steps) => r.reduce((t, v) => t + v.edge.length / SPEED[v.edge.cls], 0);
@@ -185,9 +189,13 @@ function routeTo(city: City, near: Near, end: Near): Steps | null {
 }
 
 /** 導航：從家（from 為 null）或某個位置到 goal */
-export function planRoute(city: City, home: HomePlan, from: { x: number; y: number; z: number } | null, goal: RouteGoal = null): { points: [number, number, number][]; turns: Turn[]; gate: Gate | null; pass: Set<Edge>; steps: Steps } {
+export function planRoute(city: City, home: HomePlan, from: { x: number; y: number; z: number; yaw?: number } | null, goal: RouteGoal = null): { points: [number, number, number][]; turns: Turn[]; gate: Gate | null; pass: Set<Edge>; steps: Steps; finish: CityWorld['finish'] } {
   let near = from ? city.nearest(from.x, from.z, from.y, 300) : home.road;
   if (!near) throw new Error('附近沒有道路');
+  const face = (q: Near | null) => {
+    if (q && from?.yaw !== undefined) q.facing = Math.sin(from.yaw) * q.dx + Math.cos(from.yaw) * q.dz >= 0 ? 1 : -1;
+  };
+  face(near);
   const spot = Array.isArray(goal) ? goal : null;
   const way = goal && !Array.isArray(goal) ? goal : null;
   // 回家：終點是家門口那條巷子
@@ -212,6 +220,7 @@ export function planRoute(city: City, home: HomePlan, from: { x: number; y: numb
     if (route || !from) break;
     stuck.add(near.edge);
     near = city.nearest(from.x, from.z, from.y, 300, (e) => !stuck.has(e));
+    face(near);
   }
   if (!route || !near) throw new Error('找不到路線');
   const lead: [number, number, number][] = from ? [] : [[home.x, home.y, home.z], [(home.front[0] * 2 + home.road.x) / 3, home.y, (home.front[1] * 2 + home.road.z) / 3]];
@@ -221,7 +230,9 @@ export function planRoute(city: City, home: HomePlan, from: { x: number; y: numb
   const hide = (s: number) => (!from && s < 160) || (back && s > total - 400);
   const turns = g.turns.map((t) => (hide(t.s) ? { ...t, text: t.text.split(' ')[0].replace(/^進入.*/, '') } : t)).filter((t) => t.text);
   const pass = new Set((spot ? route : route.slice(0, -1)).map((v) => v.edge).filter((e) => e.gate));
-  return { points: thin(g.points), turns, gate: spot ? null : g.gate, pass, steps: route };
+  const last = route.at(-1)!;
+  const finish = end && { edge: end.edge, s: last.forward ? end.s : end.edge.length - end.s };
+  return { points: thin(g.points), turns, gate: spot ? null : g.gate, pass, steps: route, finish };
 }
 
 /** 去掉太密的點：RoadPath 的曲線在很短的線段會打結 */

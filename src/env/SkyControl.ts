@@ -50,6 +50,7 @@ export class SkyControl {
     if (mark !== this.mark) {
       this.mark = mark;
       const day = Math.floor((this.now() + TAIPEI) / (24 * HOUR)) * 24 * HOUR - TAIPEI;
+      if (s.time === 'level' && this.ms !== null) env.hour = env.base.hour; // 從別的時間換回關卡原本的時刻
       this.ms = s.time === 'level' ? null : s.time === 'live' ? this.now() : day + s.hour * HOUR;
     }
     if (this.ms === null) {

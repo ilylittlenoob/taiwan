@@ -246,6 +246,70 @@ export class Traffic {
     return dx * w.fx + dz * w.fz > w.cos * Math.hypot(dx, dz);
   }
 
+  /** 自動駕駛：玩家的車登記成一台「影子」，用同一套判斷跟車、過彎、換車道；實際怎麼開由 nav/pilot.ts 照著路徑做 */
+  pilot: Vehicle | null = null;
+  /** 自動駕駛要靠過去的車道（快要下交流道）；null 依車流自己決定 */
+  wish: number | null = null;
+  /** 自動駕駛的路徑 [x, y, z, yaw, 距離]… */
+  readonly path = new Float32Array(46 * 5);
+  /** 沒有車流：只給自動駕駛看路用 */
+  vacant = false;
+
+  /** 自動駕駛開始。回傳空字串表示可以 */
+  board(p: RoadPlayer): '' | 'off' | 'wrong' {
+    this.pilot = null;
+    if (Math.abs(p.offset) > this.road.w.rail + 0.5) return 'off';
+    if (Math.abs(p.skew ?? 0) > 1.2) return 'wrong';
+    const pos = clamp((p.offset - this.lanes[0]) / this.gapLane, 0, this.lanes.length - 1);
+    const lane = this.lanes.length > 1 ? Math.round(pos) : 0;
+    this.pilot = {
+      id: 0, kind: 'car', model: 'sedan', dir: 1, s: p.s, v: p.v, v0: 20, lane, pos: lane, target: lane, signal: 0, signalTime: 0, exiting: false, exitAt: 0, stunned: 0, braking: false, aside: false, hazard: false,
+      at: { x: 0, y: 0, z: 0, yaw: 0 }, color: new THREE.Color(), crash: { free: false } as Crash, think: 1, side: p.offset - this.lanes[0] - lane * this.gapLane, sideTo: 0, detour: null, blocked: 0, honked: Infinity, a: 0, near: true, why: '', aim: 20, ttc: 99,
+    };
+    return '';
+  }
+
+  sizeOf(v: Vehicle): [number, number] {
+    return [MODELS[v.model].length, MODELS[v.model].width];
+  }
+
+  /** 影子跟著真正的車走，再判斷接下來怎麼開 */
+  private guide(v: Vehicle, p: RoadPlayer, dt: number): void {
+    const { me, person } = this;
+    const length = this.road.length;
+    v.s = p.s;
+    v.v = Math.max(0, p.along ?? p.v);
+    // 判斷時不可以把玩家自己當成障礙
+    this.me = { s: -1e9, off: 0, vs: 0, vo: 0, hl: 1, hw: 1, still: false };
+    this.person = null;
+    const list = this.vehicles.filter((o) => o.dir === 1 && !o.aside);
+    list.push(v);
+    list.sort((a, b) => a.s - b.s);
+    const was = v.v;
+    this.drive(v, list, list.indexOf(v), dt);
+    this.me = me;
+    this.person = person;
+    // 路的盡頭：停下來
+    const rest = length - v.s - 24;
+    if (!this.road.closed && !this.def.motorway && rest < (was * was) / 4 + 5) {
+      const need = -(was * was) / (2 * Math.max(0.5, rest));
+      if (need < v.a && need < -1.5) [v.a, v.why] = [Math.max(need, -6), '路的盡頭'];
+      if (rest < 1) [v.a, v.why] = [-4, '路的盡頭'];
+    }
+    v.s = p.s;
+    const step = clamp(was * 0.08, 0.8, 3);
+    const way = v.target - v.pos;
+    for (let i = 0; i < 46; i++) {
+      const d = i * step;
+      const t = d / Math.max(2, was);
+      const pos = way && v.signalTime > 1.5 ? v.pos + Math.sign(way) * Math.min(Math.abs(way), t / 3) : v.pos;
+      const shift = Math.min(1.4, Math.max(1, was) * 0.45) * t;
+      const s = this.road.closed ? (v.s + d) % length : v.s + d;
+      const q = this.pose({ s, dir: 1, pos, target: pos, signalTime: 0, side: v.side + clamp(v.sideTo - v.side, -shift, shift) });
+      this.path.set([q.x, q.y, q.z, q.yaw, d], i * 5);
+    }
+  }
+
   /** 下車走動的人站在路上：車子要停 */
   walker(q: { s: number; off: number; vs: number; vo: number } | null): void {
     this.person = q && { ...q, hl: 0.35, hw: 0.45, still: Math.abs(q.vs) < 0.3 };
@@ -265,7 +329,7 @@ export class Traffic {
     this.body = { x: at.x + at.rx * player.offset, z: at.z + at.rz * player.offset };
     this.movers = car ? [car] : [];
     for (const v of [...this.vehicles]) if (v.crash.free) this.tumble(v, car);
-    this.spawn(hour, player);
+    if (!this.vacant) this.spawn(hour, player);
     for (const dir of [1, -1] as const) {
       const list = this.vehicles.filter((v) => v.dir === dir && !v.aside).sort((a, b) => dir * (a.s - b.s));
       for (let k = 0; k < list.length; k++) if (!list[k].crash.free) this.drive(list[k], list, k, dt);
@@ -280,6 +344,7 @@ export class Traffic {
       }
     }
     for (const v of this.vehicles) if (!v.crash.free) this.place(v);
+    if (this.pilot) this.guide(this.pilot, player, dt);
   }
 
   /** 前後多遠之內有車：車少的畫質範圍小一點，才不會空蕩蕩 */
@@ -337,7 +402,7 @@ export class Traffic {
     }
     }
     // 目標速度：個人習慣、塞車、彎道
-    let v0 = me.v0 * this.jam(me.s);
+    let v0 = me === this.pilot ? me.v0 : me.v0 * this.jam(me.s);
     if (me.exiting) v0 = Math.min(v0, 60 / 3.6);
     if (me.detour !== null) v0 = Math.min(v0, 4);
     const bend = this.bend(me);
@@ -487,7 +552,7 @@ export class Traffic {
     const minLane = spec.heavy ? Math.min(1, n - 1) : 0;
     // 交流道：外側車道的車有一部分下匝道
     const exit = (this.def.motorway?.exits ?? []).find((e) => me.dir === 1 && e.s - me.s > 0 && e.s - me.s < 350);
-    if (exit && !me.exiting && me.lane === n - 1 && this.r() < 0.12) {
+    if (exit && me !== this.pilot && !me.exiting && me.lane === n - 1 && this.r() < 0.12) {
       me.exiting = true;
       me.exitAt = exit.s + 200;
       me.target = n - 0.25; // 往路肩方向（匝道）
@@ -529,7 +594,9 @@ export class Traffic {
         oldThen: old.back ? pull(old.back, old.front) : 0,
       };
       // 台灣的國道內側是超車道：沒有比較慢就靠右
-      if (!mobil(change, danger ? 6 : to > me.lane ? 0.32 : -0.1)) continue;
+      const wish = me === this.pilot ? this.wish : null;
+      if (wish !== null && Math.abs(wish - to) > Math.abs(wish - me.lane)) continue;
+      if (!mobil(change, danger ? 6 : wish !== null && wish !== me.lane ? 4 : to > me.lane ? 0.32 : -0.1)) continue;
       me.target = to;
       me.signal = to > me.lane ? 1 : -1;
       me.signalTime = danger ? 1.5 : 0;

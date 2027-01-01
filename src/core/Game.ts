@@ -1,12 +1,13 @@
 import { crowdLook } from '../crowd/Crowd';
 import { fleetLook } from '../traffic/Fleet';
+import { Copilot, type Scene as Situation } from '../nav/Copilot';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { Mesh, PerspectiveCamera, Quaternion, Scene, Texture, Vector3, WebGLRenderTarget, type Light, type Material, type Object3D } from 'three';
 import { CarSense } from '../audio/CarSense';
 import { GameAudio } from '../audio/GameAudio';
 import { installAtmosphere } from '../env/atmosphere';
 import { Environment } from '../env/Environment';
-import { SkyControl } from '../env/SkyControl';
+import { SkyControl, type SkySettings } from '../env/SkyControl';
 import { mountainStation, stationAt, type Station } from '../env/stations';
 import { WeatherService } from '../env/WeatherService';
 import { Headlights } from '../env/Headlights';
@@ -62,7 +63,7 @@ import { CarVisual } from '../vehicle/CarVisual';
 import { Smoke } from '../vehicle/Smoke';
 import { Sparks } from '../vehicle/Sparks';
 import { carScreens, type CarScreens } from '../ui/headunit/carScreens';
-import { eyePosition, hoodPosition, lampPosition } from '../vehicle/buildCar';
+import { eyePosition, eyeLevel, hoodPosition, lampPosition } from '../vehicle/buildCar';
 import { bodyBase, carById, diffLabel, DIFF_MODES, groundOf } from '../vehicle/cars';
 import { restoreBuild } from '../vehicle/custom/store';
 import { FreeCamera } from '../vehicle/FreeCamera';
@@ -92,6 +93,8 @@ const NEAREST: Place = { name: '最近的國道', at: [NaN, NaN] };
 const YUANFENG = MOUNTAIN.find((m) => m.name === '鳶峰')!.s;
 const RECENT = 'taiwan-mountain-roads-recent';
 const START_INDEX = 8;
+/** 主畫面一律是晴朗的早上；開始駕駛就換回玩家的設定 */
+const MORNING: SkySettings = { weather: '晴', time: 'custom', hour: 9, speed: 0 };
 /** 95 無鉛汽油每公升價格（新台幣） */
 const FUEL_PRICE = 31;
 /** 國道環線：一條路線開到底接哪一條 */
@@ -173,7 +176,7 @@ export class Game {
   readonly music = new MusicPlayer();
   readonly weather = new WeatherService();
   readonly unit: HeadUnit;
-  readonly sky = new SkyControl(() => this.settings.sky, this.weather);
+  readonly sky = new SkyControl(() => (this.state === 'title' ? MORNING : this.settings.sky), this.weather);
   private status = new CarStatus();
   /** 中控台螢幕亮度，隨環境平滑變化 */
   private glow = 0.9;
@@ -214,10 +217,14 @@ export class Game {
   private studio: Studio | null = null;
   /** 從車庫進「角色」頁，離開時回到車庫 */
   private studioBack = false;
+  /** 車庫鏡頭的俯角與遠近 */
+  private tilt = { pitch: 0, zoom: 1 };
   /** 車庫開啟時車子放在轉盤上 */
   private garage = false;
   /** 暫停時換車：轉盤的位置（地面）與車子原本的朝向 */
   private stage: { at: Vector3; yaw: number } | null = null;
+  /** 自動駕駛、定速跟車、自動煞車 */
+  private readonly copilot = new Copilot((t) => this.hud.toast(t), () => this.applyCarOptions());
   /** 下車走動；在車上時是 null */
   private foot: OnFoot | null = null;
   private footJob = 0;
@@ -359,6 +366,7 @@ export class Game {
       photo: () => this.openPhoto(ui),
       showGarage: (on) => this.showGarage(on),
       onFoot: () => !!this.foot,
+      pilot: { mode: () => (this.state === 'title' || this.foot ? null : this.copilot.mode), toggle: (m) => this.assist(m) },
       exit: () => {
         this.resume();
         if (this.foot) this.backInCar();
@@ -539,9 +547,10 @@ export class Game {
   }
 
   private showTitle(): void {
-    this.state = 'title';
-    this.garage = false;
+    this.copilot.off();
     this.closeStudio();
+    this.showGarage(false);
+    this.state = 'title';
     this.audio.setMuted(true);
     this.music.pause();
     this.unit.web.stop();
@@ -551,14 +560,21 @@ export class Game {
   }
 
   private showGarage(on: boolean): void {
-    this.garage = on;
+    this.garage = this.input.showroom = on;
     this.orbit = 0;
+    this.tilt = { pitch: 0, zoom: 1 };
     // 開到一半換車：轉盤放在車子現在的位置，路上的車先收起來
     const s = this.session;
     const indoors = s?.level instanceof CityLevel && !!s.level.home?.inside(s.car.position);
     this.stage = on && s && this.state === 'paused' && !indoors ? { at: s.car.position.clone(), yaw: yawOf(s.car.rotation) } : null;
-    if (this.stage) this.stage.at.y += groundOf(s!.car.car);
-    if (this.traffic) this.traffic.root.visible = !this.stage;
+    if (this.stage) {
+      this.stage.at.y += groundOf(s!.car.car);
+      this.stage.yaw = this.openSide(this.stage.at, this.stage.yaw);
+    }
+    // 轉盤就在路上：路過的、停著的車和行人都先收起來，才不會和展示的車、人卡在一起
+    if (this.traffic) this.traffic.root.visible = !on;
+    s?.level.vacate(on);
+    if (on) this.renderer.dropReflections();
     if (!on && s && this.state === 'paused') {
       this.pos.copy(s.car.position);
       this.rot.copy(s.car.rotation);
@@ -566,6 +582,20 @@ export class Game {
       this.chase.snap(this.pos, this.rot);
       this.chase.update(0.001, this.pos, this.rot, new Vector3(), 0, { input: this.input.view, settings: this.settings.input.look, sliding: 0, clear: (from, to) => s.level.block.clear(from, to, this.roadIndex) });
     }
+  }
+
+  /** 展示台要朝哪一邊，鏡頭前面才沒有牆或護欄：先試車頭方向，再往兩旁找 */
+  private openSide(at: Vector3, yaw: number): number {
+    const world = this.session!.world;
+    const eye = at.clone().setY(at.y + 1.5);
+    let [best, far] = [yaw, -1];
+    for (const turn of [0, 0.6, -0.6, 1.2, -1.2, 1.9, -1.9, 2.6, -2.6, Math.PI]) {
+      const a = yaw + turn;
+      const d = Math.min(...[-0.15, 0.25].map((o) => clearSight(world, eye, eye.clone().add(new Vector3(Math.sin(a + o) * 8, 0, Math.cos(a + o) * 8)), groups(SOLID, 0xffff))));
+      if (d > far + 0.02) [best, far] = [a, d];
+      if (far > 0.97) break;
+    }
+    return best;
   }
 
   /** 「角色」頁：人站在轉盤上，車子先收起來 */
@@ -713,7 +743,7 @@ export class Game {
 
   private applyCarOptions(): void {
     const { transmission, clutch, lsd, esc, counter } = this.settings;
-    if (this.session) this.session.car.options = { transmission, clutch, lsd, esc, counter };
+    if (this.session) this.session.car.options = { transmission: this.copilot.mode === 'off' ? transmission : 'auto', clutch, lsd, esc, counter };
   }
 
   private gpuGone(e: Event): void {
@@ -831,7 +861,7 @@ export class Game {
     }
     // 車內鏡頭在駕駛的眼睛
     const seen = visual.driver?.driver.eye;
-    const eye = seen ? { x: seen.x, y: seen.y + bodyBase(spec), z: seen.z } : eyePosition(spec);
+    const eye = seen ? { x: seen.x, y: eyeLevel(spec, seen.y + bodyBase(spec)), z: seen.z } : eyePosition(spec);
     this.chase.eye.set(eye.x, eye.y, eye.z);
     const hood = hoodPosition(spec);
     this.chase.hood.front.set(...hood.front);
@@ -916,6 +946,8 @@ export class Game {
     const { input } = this;
     if (this.foot) return this.walkControls(this.foot);
     if (input.wasPressed('exit')) return void this.getOut();
+    if (input.wasPressed('pilot')) this.assist('auto');
+    if (input.wasPressed('cruise')) this.assist('cruise');
     if (input.wasPressed('unit')) return this.openUnit();
     this.media((a) => input.wasPressed(a));
     if (input.wasPressed('pause')) return this.pause();
@@ -932,10 +964,14 @@ export class Game {
     }
     for (const [action, dir] of [['shiftUp', 1], ['shiftDown', -1]] as const) {
       if (!input.wasPressed(action) || !car) continue;
+      if (this.copilot.mode !== 'off') {
+        this.copilot.nudge(dir);
+        continue;
+      }
       if (!car.requestShift(dir, input.drive.clutch) && car.options.transmission === 'manual' && car.options.clutch === 'manual' && input.drive.clutch < 0.5) this.hud.toast('踩住離合器才能換檔');
     }
     const slot = input.wheel.slot;
-    if (slot !== null && car && car.options.transmission === 'manual' && !car.selectGear(slot, input.drive.clutch)) this.hud.toast(car.options.clutch === 'manual' && input.drive.clutch < 0.5 ? '踩住離合器才能換檔' : '這個車速不能排這一檔');
+    if (slot !== null && car && this.copilot.mode === 'off' && car.options.transmission === 'manual' && !car.selectGear(slot, input.drive.clutch)) this.hud.toast(car.options.clutch === 'manual' && input.drive.clutch < 0.5 ? '踩住離合器才能換檔' : '這個車速不能排這一檔');
     if (input.wasPressed('reset')) {
       if (this.finished) this.restart();
       else this.resetCar();
@@ -973,7 +1009,7 @@ export class Game {
     car.altitude = (level.def.baseAltitude ?? 0) + car.position.y;
     // 國道油量系統：沒油時油門沒有作用
     const frozen = this.foot && !car.body.isEnabled();
-    if (!frozen) car.step(this.foot ? { ...neutralInput(), handbrake: true } : this.outOfFuel ? { ...this.input.drive, throttle: 0 } : this.input.drive, dt);
+    if (!frozen) car.step(this.foot ? { ...neutralInput(), handbrake: true } : this.outOfFuel ? { ...this.input.drive, throttle: 0 } : this.copilot.drive(this.scenery(), dt), dt);
     s.world.step(s.events);
     car.sync();
     if (!frozen) this.sense.step(car, dt);
@@ -1037,7 +1073,10 @@ export class Game {
       this.finished = true;
       this.hud.toast(`抵達${event.name}　總時間 ${clock(event.time)}${event.record ? '　新紀錄！' : event.best === null ? '' : `（最佳 ${clock(event.best)}）`}`);
     }
-    if (level instanceof CityLevel) return this.cityStep(dt, level, car);
+    if (level instanceof CityLevel) {
+      level.heading = yawOf(car.rotation);
+      return this.cityStep(dt, level, car);
+    }
     if (level.open) {
       const { y } = car.position;
       if (this.traffic instanceof CityTraffic) this.traffic.step(dt, s.env.hour, level.net!.clock, this.playerCar(car), car);
@@ -1078,6 +1117,7 @@ export class Game {
     if (!driver) return this.hud.toast('這台車現在不能下車');
     if (s.car.velocity.length() > 1) return this.hud.toast('先把車停好再下車');
     if (s.car.uprightness < 0.7) return this.hud.toast('車子翻了，先回到路上');
+    this.copilot.off();
     const job = ++this.footJob;
     const look = lookOf(this.settings.driver);
     try {
@@ -1142,7 +1182,9 @@ export class Game {
     if (input.wasPressed('unit')) this.hud.toast('車機在車上');
     if (input.wasPressed('reset')) return this.backInCar();
     if (!input.wasPressed('exit') || f.state !== 'walk') return;
-    if (!f.near) this.hud.toast(`走到車子旁邊才能上車（${Math.round(f.carAway)} 公尺）`);
+    // 手機上同一顆鈕離車遠時寫著「回車上」
+    if (!f.near && input.device === 'touch') this.backInCar();
+    else if (!f.near) this.hud.toast(`走到車子旁邊才能上車（${Math.round(f.carAway)} 公尺）`);
     else if (!f.enter()) this.hud.toast('車門被擋住了');
   }
 
@@ -1203,6 +1245,28 @@ export class Game {
       s: p.s, offset: q.offset, v: Math.abs(car.speed), along: x * p.fx + z * p.fz, drift: x * p.rx + z * p.rz,
       length, width, skew: Math.atan2(f.x * p.rx + f.z * p.rz, f.x * p.fx + f.z * p.fz), grip: car.gripScale,
     };
+  }
+
+  /** 輔助駕駛看到的現場 */
+  private scenery(): Situation {
+    const { car, level, env, world } = this.session!;
+    const { x, z } = car.position;
+    const q = level.road.nearest(x, z, this.roadIndex);
+    const { road, def } = level;
+    const t = this.target;
+    const lanes = road.w.lanes;
+    // 快下交流道、快到服務區：先靠外側
+    const rest = t && def.motorway ? t.s - def.motorway.leg.from - q.sample.s : Infinity;
+    // 服務區、交流道要自己開進去
+    if (t && !t.then && rest < 400 && this.copilot.mode === 'auto') this.copilot.off(`快到${t.name}了，換你開`);
+    return {
+      car, world, level, traffic: this.traffic, box: this.playerCar(car), road: this.roadCar(car, q), input: this.input.drive, hour: env.hour,
+      limit: def.motorway ? this.limitAt(q.sample.s) : 50, wish: lanes && rest < 2500 ? lanes.length - 1 : null, style: this.settings.pilot, aeb: this.settings.aeb,
+    };
+  }
+
+  private assist(mode: 'auto' | 'cruise'): void {
+    if (this.session && !this.foot && this.state !== 'title') this.copilot.toggle(mode, this.scenery());
   }
 
   /** 車流的喇叭聲、行人與車互相看得到 */
@@ -1764,10 +1828,17 @@ export class Game {
     root.quaternion.copy(this.rot);
     this.turntable.root.visible = this.garage;
     if (this.garage) {
-      this.orbit += dt * 0.45;
+      // 車子固定不動，按住右鍵（觸控滑動、右類比）才轉
+      if (!this.studio) {
+        const { x: turn, y: up, zoom } = this.input.spin;
+        this.orbit += turn;
+        this.tilt.pitch = clamp(this.tilt.pitch + up, -0.1, 0.75);
+        this.tilt.zoom = clamp(this.tilt.zoom * (1 + zoom * 0.1), 0.45, 1.25);
+      }
       const st = this.stage;
-      const at = st ? { fx: Math.sin(st.yaw), fz: Math.cos(st.yaw) } : level.road.at(this.roadIndex);
-      const [x, y, z] = st ? st.at.toArray() : level.road.point(this.roadIndex, level.road.w.spawn);
+      const spot = this.state === 'paused' ? START_INDEX : this.roadIndex; // 車子在家裡的車庫：展示台放在門外的路上
+      const at = st ? { fx: Math.sin(st.yaw), fz: Math.cos(st.yaw) } : level.road.at(spot);
+      const [x, y, z] = st ? st.at.toArray() : level.road.point(spot, level.road.w.spawn);
       this.turntable.root.position.set(x, y + 0.06, z);
       root.position.set(x, y + 0.06 + Turntable.HEIGHT - groundOf(this.visual.car), z);
       root.quaternion.setFromAxisAngle(new Vector3(0, 1, 0), Math.atan2(at.fx, at.fz) + 1.2 + this.orbit);
@@ -1784,9 +1855,15 @@ export class Game {
     this.visual.wheelTurn = this.input.drive.direct ? (this.settings.input.wheel.lock * Math.PI) / 360 : null;
     this.visual.update(this.garage ? dt : time, car, this.lights);
     if (this.foot) this.walkFrame(running ? dt : 0, alpha);
+    if (this.foot && this.garage) this.foot.person.root.visible = false; // 下車走動時換車：自己先退開
     const here = this.me;
-    const eyes = this.visual.driver?.driver.eyeNow;
-    if (eyes) this.chase.eye.set(eyes.x, eyes.y + bodyBase(this.visual.car), eyes.z); // 鏡頭跟著頭
+    const driver = this.visual.driver?.driver;
+    if (driver) {
+      // 鏡頭跟著頭；個子矮的墊高到看得見路
+      const { car: spec } = this.visual;
+      const [eyes, rest] = [driver.eyeNow, driver.eye.y + bodyBase(spec)];
+      this.chase.eye.set(eyes.x, eyes.y + bodyBase(spec) + eyeLevel(spec, rest) - rest, eyes.z);
+    }
     s.lamps.update(this.visual.headlights, env.mist, env.light.night);
     if (level instanceof CityLevel) level.setNight(env.light.night);
     this.traffic?.look(this.chase.camera);
@@ -1805,8 +1882,12 @@ export class Game {
     else if (this.garage && this.studio) this.studio.update(dt, this.input.spin, this.chase.camera, this.chase.camera.aspect < 1);
     else if (this.garage) {
       const st = this.stage;
-      const [x, y, z] = st ? [st.at.x + Math.sin(st.yaw) * 7.5, st.at.y, st.at.z + Math.cos(st.yaw) * 7.5] : level.road.point(this.roadIndex + 5, 0.8);
-      this.chase.showcase(this.pos, new Vector3(x, y + 1.65, z));
+      const [x, y, z] = st ? [st.at.x + Math.sin(st.yaw) * 7.5, st.at.y, st.at.z + Math.cos(st.yaw) * 7.5] : level.road.point((this.state === 'paused' ? START_INDEX : this.roadIndex) + 5, 0.8);
+      const eye = new Vector3(x, y + 1.65, z);
+      const far = Math.hypot(eye.x - this.pos.x, eye.z - this.pos.z);
+      const k = Math.cos(this.tilt.pitch);
+      eye.set(this.pos.x + (eye.x - this.pos.x) * k, eye.y + Math.sin(this.tilt.pitch) * far, this.pos.z + (eye.z - this.pos.z) * k);
+      this.chase.showcase(this.pos, eye, this.tilt.zoom);
     } else if (this.state === 'title') {
       this.orbit += dt * 0.12;
       this.chase.orbit(this.pos, this.rot, this.orbit);
@@ -1853,7 +1934,7 @@ export class Game {
     this.hud.update(car, {
       device: this.input.device, input: this.settings.input, manual: this.settings.transmission === 'manual',
       altitude, place: this.timerText(at) + km, hour: env.hour, lights: this.lights, song: this.unit.nowPlaying, cockpit: this.chase.cockpit && !this.foot,
-      foot: this.foot && this.foot.near,
+      foot: this.foot && this.foot.near, pilot: this.copilot.label, saving: this.copilot.saving,
     });
     this.touch.update({ driving: running, manual: this.settings.transmission === 'manual', clutch: this.settings.clutch === 'manual', awd: !!car.car.drive.awd, foot: this.foot && this.foot.near });
     this.scan.update(cam, innerWidth, innerHeight);

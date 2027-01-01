@@ -122,6 +122,11 @@ export class CityLevel extends Level {
     return this.people ? [this.people.root] : [];
   }
 
+  override vacate(on: boolean): void {
+    super.vacate(on);
+    (this.stream as CityStream | null)?.vacate(on);
+  }
+
   setNight(night: number): void {
     this.night = night;
     (this.stream as CityStream | null)?.setNight(night);
@@ -197,10 +202,13 @@ export class CityLevel extends Level {
     return q;
   }
 
+  /** 車頭方向：重新規劃時盡量不叫人迴轉 */
+  heading: number | undefined = undefined;
+
   /** 重新規劃路線；回傳是否成功 */
   navigate(goal: CityLevel['goal'], from: { x: number; y: number; z: number }): boolean {
     try {
-      const plan = planRoute(this.world.city, this.world.home, from, goal?.to ?? null);
+      const plan = planRoute(this.world.city, this.world.home, { yaw: this.heading, ...from }, goal?.to ?? null);
       // 目的地就在旁邊：補點，路線才畫得出來
       while (plan.points.length < 4) {
         const [a, b] = plan.points.slice(-2);
@@ -211,6 +219,8 @@ export class CityLevel extends Level {
       this.world.turns = plan.turns;
       this.world.gate = plan.gate;
       this.world.pass = plan.pass;
+      this.world.steps = plan.steps;
+      this.world.finish = plan.finish;
       this.road = new RoadPath(plan.points, false);
       return true;
     } catch {

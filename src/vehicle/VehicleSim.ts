@@ -370,6 +370,7 @@ export class VehicleSim {
     if (this.scrape) drag.addScaledVector(this.velocity, (-SCRAPE_DRAG * this.scrape * dt) / Math.max(v, 1));
     this.body.applyImpulse(drag, true);
     if (this.car.warmup) this.heat(axle.brake, dt);
+    this.righting(dt);
     this.escWork = 0;
     if (this.options.esc !== 'off' && this.speed > 3 && this.wheels.some((w) => w.grounded)) this.stabilise(right, dt);
   }
@@ -391,6 +392,18 @@ export class VehicleSim {
     const damp = ((sport ? 0.35 : this.handbrake > 0.1 ? 0.5 : 1.6) + over * (sport ? 6 : 9)) * (this.car.stability ?? 1);
     const inertia = this.car.mass * (this.car.wheelBase / 2) ** 2 * this.car.yawInertia;
     this.body.applyTorqueImpulse(this.up.clone().multiplyScalar(slide * damp * inertia * dt), true);
+  }
+
+  /** 防翻車：側傾超過 12 度（勾到路緣石、擦到護欄）才把車身拉回來，平常過彎完全不受影響。已經翻過去的不救 */
+  private righting(dt: number): void {
+    const axis = this.fwd;
+    const roll = new Vector3(0, 1, 0).cross(this.up).dot(axis); // 正弦；橫坡最多也只有幾度
+    const spin = this.angvel.dot(axis);
+    if (this.uprightness < 0.35) return;
+    const on = smoothstep(0.2, 0.45, Math.abs(roll)) * (this.options.esc === 'off' ? 0.5 : 1);
+    if (!on) return;
+    const inertia = this.car.mass * 0.55;
+    this.body.applyTorqueImpulse(axis.clone().multiplyScalar(-(roll * 46 + spin * 9) * on * inertia * dt), true);
   }
 
   /** 驅動輪的平均值，預設是轉速 */

@@ -49,7 +49,7 @@ PIECE = opt('--piece')
 if PIECE:
     W = dict(BASES[WHO]); kind, _, what = PIECE.partition('-')
     if kind == 'hair': W['style'] = what
-    if kind == 'fit' and what != 'own': W |= dict(outfit=what) | (dict(suit=ZONES) if what == 'pilot' else {}) | (dict(shoes=(1.9, 1.85, 1.8)) if what == 'street' else {})
+    if kind == 'fit' and what not in ('own', 'base'): W |= dict(outfit=what) | (dict(suit=ZONES) if what == 'pilot' else {}) | (dict(shoes=(1.9, 1.85, 1.8)) if what == 'street' else {})
 else: W = PEOPLE[WHO]
 
 
@@ -242,17 +242,19 @@ def build():
         if W['outfit'] == 'pilot' and not PIECE:      # 手套直接畫在手上
             glove = np.array(W['suit']['side'], np.float32); uv = full.data.uv_layers.active.data; hs = [p for p in full.data.polygons if abs(p.center.x) > marks.elbow[0]]; P, hit = O.bake(full, hs, {i: tuple(uv[i].uv) for p in hs for i in p.loop_indices}, 1024, []); a = np.asarray(skin_im.resize((2048, 2048)), np.float32) / 255; _, on = O.gloves(marks, P, hit, np.zeros((1024, 1024, 3), np.float32)); on = np.asarray(Image.fromarray(on.astype(np.float32)).resize((2048, 2048), Image.BILINEAR))[..., None]; lum = a.mean(2, keepdims=True); skin_im = Image.fromarray((np.clip(a * (1 - on) + glove * np.clip(lum / .9, .6, 1.05) * on, 0, 1) * 255).astype(np.uint8))
         bpy.data.objects.remove(full); cover = [cloth, shoes]
+    elif PIECE == 'fit-base':      # 只有皮膚與鞋子：衣服在遊戲裡由這個網格長出來（src/driver/wardrobe）
+        bpy.data.objects.remove(cloth); cloth = None
     else: atlas(cloth, 'cloth', own, SIZE, 'mask'); cover = [cloth, shoes]
     body.data.materials.append(material('skin', save(skin_im, 'skin', SIZE), 'blend' if PIECE else None)); body.data.polygons.foreach_set('material_index', [0] * len(body.data.polygons))
     if W.get('outfit'): tuck(body, *cover)
     if extra_hair: locks.style(hair, extra_hair, rig, [cloth, body], say)
     if PIECE: say('膚色', np.round(np.median(np.asarray(skin_im if kind == 'fit' else picture(fs), np.float32)[..., :3].reshape(-1, 3), 0) / 255, 3))
     for o, n in ((body, 'body'), (face, 'face'), (hair, 'hair')): o.name = o.data.name = 'human_' + n
-    for o in (body, face, hair, cloth, shoes):
+    for o in [q for q in (body, face, hair, cloth, shoes) if q]:
         used = sorted({p.material_index for p in o.data.polygons}); mats = [o.data.materials[i] for i in used]; idx = [used.index(p.material_index) for p in o.data.polygons]; o.data.materials.clear()
         for m in mats: o.data.materials.append(m)
         o.data.polygons.foreach_set('material_index', idx); o.data.polygons.foreach_set('use_smooth', [True] * len(o.data.polygons))
-    say('面數', {o.name: sum(len(p.vertices) - 2 for p in o.data.polygons) for o in (body, face, hair, cloth, shoes)})
+    say('面數', {o.name: sum(len(p.vertices) - 2 for p in o.data.polygons) for o in (body, face, hair, cloth, shoes) if o})
 
 
 build()

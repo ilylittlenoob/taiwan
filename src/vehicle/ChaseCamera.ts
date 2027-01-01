@@ -97,17 +97,17 @@ export class ChaseCamera {
   }
 
   /** 車庫：站在前方路面上看展示台，車子偏畫面右側，左邊留給選單 */
-  showcase(pos: Vector3, eye: Vector3): void {
+  showcase(pos: Vector3, eye: Vector3, zoom = 1): void {
     const cam = this.camera;
     cam.position.copy(eye);
     const d = Math.hypot(pos.x - eye.x, pos.z - eye.z);
     // 視野高度依寬高比調整，窄視窗也看得到整台車
-    const width = Math.max(8.6, 5.8 + 2.4 * cam.aspect);
+    const width = Math.max(8.6, 5.8 + 2.4 * cam.aspect) * zoom;
     const shift = width * 0.19;
     const [fx, fz] = [(pos.x - eye.x) / d, (pos.z - eye.z) / d];
     cam.up.set(0, 1, 0);
     cam.lookAt(pos.x + fz * shift, pos.y + 0.2, pos.z - fx * shift);
-    cam.fov = (2 * Math.atan(width / 2 / cam.aspect / d) * 180) / Math.PI;
+    cam.fov = (2 * Math.atan(width / 2 / cam.aspect / eye.distanceTo(pos)) * 180) / Math.PI;
     cam.updateProjectionMatrix();
   }
 
@@ -164,7 +164,10 @@ export class ChaseCamera {
       this.look = damp(this.look, c.settings.apex ? clamp(slide, -0.6, 0.6) * 0.8 : 0, 4, dt);
       const head = this.eye.clone().add(this.sway);
       cam.position.copy(head).applyQuaternion(rot).add(pos);
+      // 人的頭會自己保持水平：車身側傾只帶一半，不然壓到路緣石就像要翻車
       cam.up.set(0, 1, 0).applyQuaternion(rot);
+      cam.up.y += 0.9;
+      cam.up.normalize();
       // 自己轉頭時就不再自動看彎內
       const apex = this.back ? 0 : this.look * (1 - smoothstep(0.05, 0.5, Math.hypot(headX, headY)));
       cam.lookAt(gaze(headX + apex, headY, 0.075).multiplyScalar(10).add(head).applyQuaternion(rot).add(pos));

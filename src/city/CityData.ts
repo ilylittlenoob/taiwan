@@ -134,8 +134,13 @@ export interface Pad {
   half: number;
 }
 
+/** 起步就要迴轉的代價（秒） */
+const UTURN = 90;
+
 export interface Near {
   edge: Edge;
+  /** 車頭朝哪個方向：要迴轉的路線多算 90 秒，能繞一圈就不迴轉 */
+  facing?: 1 | -1;
   /** 沿路段的里程與路面高度 */
   s: number;
   x: number;
@@ -523,8 +528,8 @@ export class City {
       prev.set(node, { edge, forward, node: at });
       heap.push(c, node);
     };
-    push(start.b, (start.length - from.s) * slow(start), start, true, -1);
-    if (!start.oneway) push(start.a, from.s * slow(start), start, false, -1);
+    push(start.b, (start.length - from.s) * slow(start) + (from.facing === -1 ? UTURN : 0), start, true, -1);
+    if (!start.oneway) push(start.a, from.s * slow(start) + (from.facing === 1 ? UTURN : 0), start, false, -1);
     const done = new Set<number>();
     for (let q = heap.pop(); q; q = heap.pop()) {
       const [c, n] = q;

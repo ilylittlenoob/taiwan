@@ -67,6 +67,8 @@ export class InputManager {
   readonly walk = { x: 0, y: 0, run: false };
   /** 「角色」頁：拖曳（左右鍵都可以）、右類比轉動人物，滾輪或兩指縮放 */
   studio = false;
+  /** 車庫：只有右鍵拖曳（觸控是一指滑動）、右類比才會轉動車子 */
+  showroom = false;
   readonly spin = { x: 0, y: 0, zoom: 0 };
   private wheelTurn = 0;
   private readonly pinch = new Map<number, { x: number; y: number }>();
@@ -105,7 +107,7 @@ export class InputManager {
     target.addEventListener('pointermove', (e) => {
       if (e.pointerType === 'touch') {
         // 觸控的 movementX 各家瀏覽器不一致，自己算
-        if (this.studio && this.pinch.has(e.pointerId)) {
+        if (this.turning && this.pinch.has(e.pointerId)) {
           const spread = () => { const [a, b] = [...this.pinch.values()]; return b ? Math.hypot(a.x - b.x, a.y - b.y) : 0; };
           const was = spread();
           this.pinch.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -127,7 +129,7 @@ export class InputManager {
     target.addEventListener('pointerdown', (e) => {
       if (e.pointerType !== 'touch') return void (this.dragging = !this.freeCamera && (e.button === 2 || (this.studio && !(e.target as Element | null)?.closest?.('li, .menu-body, button'))));
       this.onTouch();
-      if (this.studio && !(e.target as Element | null)?.closest?.('.menu')) this.pinch.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.turning && !(e.target as Element | null)?.closest?.('.menu')) this.pinch.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if ((e.target as Element | null)?.id === 'view') this.finger = { id: e.pointerId, x: e.clientX, y: e.clientY };
     });
     const lift = (e: PointerEvent) => {
@@ -135,7 +137,7 @@ export class InputManager {
       if (this.finger?.id === e.pointerId) this.finger = null;
     };
     target.addEventListener('wheel', (e) => {
-      if (this.studio && !(e.target as Element | null)?.closest?.('.menu ul, .menu-body')) this.wheelTurn += Math.sign(e.deltaY);
+      if (this.turning && !(e.target as Element | null)?.closest?.('.menu ul, .menu-body')) this.wheelTurn += Math.sign(e.deltaY);
     }, { passive: true });
     target.addEventListener('pointerup', lift);
     target.addEventListener('pointercancel', lift);
@@ -254,13 +256,18 @@ export class InputManager {
   private updateSpin(dt: number): void {
     const s = this.spin;
     s.x = s.y = s.zoom = 0;
-    if (!this.studio) return;
+    if (!this.turning) return;
     const { axes } = this.gamepad;
     const stick = lookCurve(axes[2] ?? 0, -(axes[3] ?? 0), this.settings.look.deadzone);
     s.x = this.mouse.x * 0.008 + stick.x * 2.6 * dt;
     s.y = this.mouse.y * 0.005 - stick.y * 1.6 * dt;
     s.zoom = this.wheelTurn;
     this.mouse.x = this.mouse.y = this.wheelTurn = 0;
+  }
+
+  /** 展示台上的東西可以轉 */
+  private get turning(): boolean {
+    return this.studio || this.showroom;
   }
 
   get lookX(): number {

@@ -5,6 +5,7 @@ import { GROUPS, type GroupVolumes } from '../audio/groups';
 import { OUTPUT_MODES, type OutputMode } from '../audio/spatial';
 import { CARS, DEFAULT_CAR } from '../vehicle/cars';
 import { decodeLook, PRESETS } from '../driver/look';
+import { PILOT_STYLES, type PilotStyle } from '../nav/pilot';
 import { COUNTER_LEVELS, ESC_MODES, type CounterLevel, type EscMode } from '../vehicle/VehicleSim';
 import { CUSTOM, customOptions, type CustomGraphics, type CustomKey, type QualityId } from './quality';
 import { RESOLUTION_MODES, type ResolutionMode } from './resolution';
@@ -40,6 +41,10 @@ export interface GameSettings {
   showFps: boolean;
   /** 駕駛時的導航小地圖 */
   navMap: boolean;
+  /** 自動駕駛的風格 */
+  pilot: PilotStyle;
+  /** 自動緊急煞車 */
+  aeb: boolean;
   /** 天氣與時間 */
   sky: SkySettings;
 }
@@ -65,6 +70,8 @@ export const defaultSettings = (): GameSettings => ({
   dynamicResolution: false,
   showFps: false,
   navMap: true,
+  pilot: 'normal',
+  aeb: false,
   sky: defaultSky(),
 });
 
@@ -79,6 +86,7 @@ const CHOICES: Partial<Record<keyof GameSettings, readonly string[]>> = {
   output: OUTPUT_MODES,
   resolution: RESOLUTION_MODES,
   quality: ['low', 'medium', 'high', 'ultra'],
+  pilot: Object.keys(PILOT_STYLES),
 };
 
 /** 把存檔併入預設值。型別或範圍不對的欄位一律丟棄，舊版或壞掉的存檔才不會讓遊戲開不起來。 */

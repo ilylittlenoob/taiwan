@@ -171,9 +171,22 @@ export class CityStream {
           if (s) o.visible = Math.hypot(s.center.x - at.x, s.center.z - at.z) < this.near + s.radius;
         }
     }
-    this.parked.update(camera, () => this.cars(), this.props?.broken);
+    if (this.vacant) this.vacate(true); // 剛載入的街區也要收
+    else this.parked.update(camera, () => this.cars(), this.props?.broken);
     this.work.run();
     for (const t of this.tiles.values()) if (t.signals && this.distance(t, at.x, at.z) < 500) t.signals.update(this.time, this.hour, camera);
+  }
+
+  private vacant = false;
+  /** 展示車輛與角色時，路邊停的汽車與機車先不畫 */
+  vacate(on: boolean): void {
+    this.vacant = on;
+    this.parked.root.visible = !on;
+    for (const t of this.tiles.values())
+      for (const o of t.detail?.children ?? []) {
+        const tag = o.userData.prop as PropTag | undefined;
+        if (tag?.model || tag?.kind === 'scooter') o.layers.set(on ? 31 : 0);
+      }
   }
 
   /** 現在幾點：半夜小路口改閃光號誌 */

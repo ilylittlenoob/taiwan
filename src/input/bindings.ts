@@ -3,7 +3,7 @@ import { defaultWheel, type WheelSettings } from './WheelSource';
 export type DeviceKind = 'keyboard' | 'xbox' | 'ps' | 'touch' | 'wheel';
 
 /** 按一下觸發一次的動作。 */
-export type PressAction = 'camera' | 'pause' | 'reset' | 'shiftUp' | 'shiftDown' | 'lights' | 'diff' | 'window' | 'unit' | 'volumeUp' | 'volumeDown' | 'trackNext' | 'trackPrev' | 'teleport' | 'exit';
+export type PressAction = 'camera' | 'pause' | 'reset' | 'shiftUp' | 'shiftDown' | 'lights' | 'diff' | 'window' | 'unit' | 'volumeUp' | 'volumeDown' | 'trackNext' | 'trackPrev' | 'teleport' | 'exit' | 'pilot' | 'cruise';
 export type KeyAction = 'throttle' | 'brake' | 'clutch' | 'steerLeft' | 'steerRight' | 'handbrake' | 'lookBack' | PressAction;
 export type PadAction = 'throttle' | 'brake' | 'clutch' | 'handbrake' | 'lookBack' | PressAction;
 
@@ -60,6 +60,8 @@ export const defaultKeys = (): KeyBindings => ({
   trackPrev: ['BracketLeft'],
   teleport: ['KeyT'],
   exit: ['KeyF'],
+  pilot: ['KeyG'],
+  cruise: ['KeyH'],
 });
 
 /** 沒有指定按鈕 */
@@ -87,6 +89,8 @@ export const defaultPad = (): PadBindings => ({
   trackPrev: 14,
   teleport: UNBOUND, // 在暫停選單
   exit: UNBOUND, // 沒有指定時是長按視角鍵
+  pilot: UNBOUND, // 在暫停選單
+  cruise: UNBOUND,
 });
 
 /** 視角操作 */

@@ -192,6 +192,29 @@ def split_lower(m, b, doors):
         if k: doors[k].append(low)
 
 
+def with_doors(loose, doors):
+    """貼在車側的零件（塗裝、號碼、把手、飾條）沿門縫切開，門上的那一段跟著車門轉"""
+    lo, hi = np.min(DOOR, 0), np.max(DOOR, 0); out = []
+    for o in loose:
+        bpy.context.view_layer.update(); W = o.matrix_world; P = np.array([UNG(W @ v.co) for v in o.data.vertices]) if o.type == 'MESH' and len(o.data.vertices) else None
+        if P is None or o.name.startswith('side_skirt') or np.abs(P[:, 0]).min() < .45 or P[:, 2].max() < lo[0] or P[:, 2].min() > hi[0] or P[:, 1].max() < lo[1] or P[:, 1].min() > hi[1]: out.append(o); continue
+        k = 'L' if P[:, 0].mean() > 0 else 'R'; on = [inside((p[2], p[1]), DOOR) for p in P]
+        if all(on): doors[k].append(o); continue
+        if not any(on): out.append(o); continue
+        a, z = P.min(0), P.max(0); apply_transform(o); door = copy(o, o.name.split('.')[0] + '_door')
+        for q, keep in ((o, False), (door, True)):
+            bm = bmesh.new(); bm.from_mesh(q.data)
+            for i in range(len(DOOR)):
+                (z0, y0), (z1, y1) = DOOR[i - 1], DOOR[i]
+                if max(z0, z1) < a[2] or min(z0, z1) > z[2] or max(y0, y1) < a[1] or min(y0, y1) > z[1] or math.dist((z0, y0), (z1, y1)) < 1e-5: continue
+                c, n = Vector(G((0, y0, z0))), Vector(G((0, z1 - z0, y0 - y1)))
+                bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=c, plane_no=n.normalized())
+            bad = [f for f in bm.faces if inside(tuple(UNG(f.calc_center_median())[j] for j in (2, 1)), DOOR) != keep]; bmesh.ops.delete(bm, geom=bad, context='FACES'); bm.to_mesh(q.data); bm.free(); shade(q)
+        if o.data.polygons: out.append(o)
+        if door.data.polygons: doors[k].append(door)
+    return out
+
+
 # ── 燈組與開口 ──
 def lamp_parts(m, b, q, s, back=False):
     """燈槽裡的零件。parts：('lens', x, y, r) 投射燈、('bulb', …) 圓形反射燈、('fill', 材質, 輪廓)、('line', 材質, 折線, 寬)、('ring', 材質, x, y, r)、('ribs', 材質, 輪廓, 間隔)"""
@@ -517,6 +540,7 @@ def build():
     put_calipers(m, SPEC, T.get('calname', ''), min(.150, S['rim']['radius'] - .062)); put_wheels(m, SPEC, lambda r: base_wheel(m, r) if T.get('parts') else wheel(m, r)); say('外觀零件')
     if '--no-cabin' not in ARGV: cabin(sys.modules['__main__'], m, b, doors); say('內裝')
     if T.get('two'): split_lower(m, b, doors)
+    loose = with_doors(loose, doors)
     assemble(m, b, loose, doors, HINGE or (feature(SPEC, 'mid', 'x')(D0) - .05, .60, D0 - .02))
     if T.get('parts'): T['parts'].outside(sys.modules['__main__'], m, b, T); pick = {**T['parts'].SHOW, **dict((k, int(v)) for k, v in (q.split('=') for q in opt('--pick', '').split(',') if q))}; T['parts'].show(pick); bpy.context.view_layer.update() if not opt('--shots') else show_rims(pick.get('rim', 1))
     return m, b
@@ -536,7 +560,7 @@ def wiper_ends(m, b):
 
 
 def opened():
-    for k, s in (('L', 1), ('R', -1)): bpy.data.objects[f'door_{k}_hinge'].rotation_euler = (0, 0, s * math.radians(58))
+    for k, s in (('L', 1), ('R', -1)): bpy.data.objects[f'door_{k}_hinge'].rotation_euler = (math.radians(-58), 0, 0) if HINGE else (0, 0, s * math.radians(58))
 
 
 ex, ey, ez = EYE(sys.modules['__main__'])

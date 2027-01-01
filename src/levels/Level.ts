@@ -117,6 +117,11 @@ export class Level {
   get net(): StreetNet | null {
     return null;
   }
+  /** 車庫與角色頁：把這個關卡的行人、路邊的車收起來 */
+  vacate(on: boolean): void {
+    for (const o of this.movers) o.visible = !on;
+  }
+
   /** 關卡裡會動的東西：烘焙陰影時要避開 */
   get movers(): Object3D[] {
     return this.landmarks ? [this.landmarks.life.movers] : [];

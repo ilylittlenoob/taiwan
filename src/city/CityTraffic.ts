@@ -1,6 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
-import { approach, clamp, rng } from '../core/math';
+import { approach, clamp, lerp, rng } from '../core/math';
 import { Crowd, someone, type CrowdLook, type Extra } from '../crowd/Crowd';
 import { Scooters } from '../crowd/Scooters';
 import { BARRIER_GROUP, groups } from '../levels/RoadCollision';
@@ -11,9 +11,9 @@ import { approachSpeed, avoid, BRAKE_LIMIT, COMFORT, CORNER, cornerSpeed, idm, m
 import { Fleet, type FleetLook, type Pose } from '../traffic/Fleet';
 import { MODELS, paintOf, pickModel, type ModelId } from '../traffic/models';
 import { density, type VehicleKind } from '../traffic/Traffic';
-import type { City, Edge } from './CityData';
+import { dirAt, type City, type Edge } from './CityData';
 import { SCOOTER_PAINT } from './CityStream';
-import { lightOf } from './junctions';
+import { lightOf, turnOf } from './junctions';
 import { bend, conflict, exits, halfAt, laneAt, laneOffset, lanesForTurn, onCurve, onLeg, planCurve, usable, type Curve, type Leg, type Spot } from './lanePath';
 import { parkable } from './tile';
 
@@ -206,6 +206,12 @@ export class CityTraffic {
   /** 生成與收掉的距離；畫質低時車少，範圍也小 */
   private readonly far: number;
 
+  /** 自動駕駛：玩家的車登記成一台「影子」，和其他車用同一套判斷，實際怎麼開由 nav/pilot.ts 照著它的路徑做 */
+  pilot: CityVehicle | null = null;
+  /** 影子和車子分開太遠（被撞開、玩家自己開走），要重新上車 */
+  adrift = false;
+  private way: { steps: Leg[]; at: number; finish: { edge: Edge; s: number } | null } | null = null;
+
   constructor(
     private readonly city: City,
     private readonly world: RAPIER.World,
@@ -223,6 +229,123 @@ export class CityTraffic {
     this.glow.frustumCulled = false;
     this.glow.setColorAt(0, new THREE.Color());
     this.root.add(this.fleet.root, this.crowd.root, this.bikes.root, this.glow);
+  }
+
+  /** 自動駕駛開始：車子要在路上、方向要對。steps 是導航路線（null 就沿著路一直開），finish 是停下來的地方 */
+  board(p: PlayerCar, steps: Leg[] | null, finish: { edge: Edge; s: number } | null): '' | 'off' | 'wrong' {
+    const old = this.pilot;
+    this.pilot = null;
+    const { city } = this;
+    const yaw = p.yaw ?? 0;
+    const facing = (q: { dx: number; dz: number }) => Math.sin(yaw) * q.dx + Math.cos(yaw) * q.dz;
+    // 路口中間好幾條路重疊：先找導航會走的、方向相同的
+    const on = new Set(steps?.map((l) => l.edge));
+    const fits = (e: Edge, q: { dx: number; dz: number }) => (steps?.some((l) => l.edge === e && facing(q) * (l.forward ? 1 : -1) > 0.3) ?? false);
+    let q = on.size ? city.nearest(p.x, p.z, p.y, 14, (e) => on.has(e)) : null;
+    if (!q || q.distance > q.half + 1.5 || !fits(q.edge, q)) q = city.nearest(p.x, p.z, p.y, 14);
+    if (!q || q.distance > q.half + 1.5) return 'off';
+    const { edge } = q;
+    const forward = facing(q) >= 0;
+    if (!forward && edge.oneway) return 'wrong';
+    const leg = { edge, forward };
+    const s = forward ? q.s : edge.length - q.s;
+    const off = ((p.x - q.x) * -q.dz + (p.z - q.z) * q.dx) * (forward ? 1 : -1);
+    let lane = 0;
+    for (let k = 1; k < usable(edge); k++) if (Math.abs(laneAt(city, leg, s, k, false) - off) < Math.abs(laneAt(city, leg, s, lane, false) - off)) lane = k;
+    this.way = steps && { steps, at: 0, finish };
+    this.adrift = false;
+    this.pilot = {
+      id: 0, scooter: false, kind: 'car', model: 'sedan', length: p.length ?? 4.5, width: p.width ?? 1.85, color: new THREE.Color(),
+      leg, s, curve: null, u: 0, plan: [], holds: [], lane, laneTo: lane, side: off - laneAt(city, leg, s, lane, false), sideTo: 0, v: p.v, a: old?.a ?? 0, slant: 0, mire: 0, want: 0,
+      rate: 1, nerve: old?.nerve ?? 1, wait: 0, blocked: 0, honked: Infinity, detour: null, braking: false, stunned: 0, hazard: false, off: null, signal: 0, signalTime: 0, think: 0, lanesAt: 1, paused: null, near: false, skip: 0,
+      crash: { free: false } as Crash, rider: null, rides: null,
+      pose: { x: p.x, y: p.y, z: p.z, yaw }, grade: 0, path: new Float32Array(POINTS * STRIDE), points: 0, why: '', target: 0, ttc: 99, pinned: 0, blocker: null, jam: null, reverse: 0, granted: 0, yields: 0,
+    };
+    return '';
+  }
+
+  /** 影子跟著真正的車走，再用它的位置判斷接下來怎麼開 */
+  private guide(v: CityVehicle, h: number): void {
+    const p = this.player;
+    // 判斷時不可以把玩家自己當成障礙
+    this.player = { x: 1e7, y: -999, z: 1e7, v: 0, yaw: 0 };
+    try {
+      if (v.think <= 0) {
+        v.think += 0.1;
+        this.decide(v, 0.1);
+        v.reverse = 0;
+      }
+      v.think -= h;
+      const { a } = v;
+      // 急彎轉不過來、偏離路徑了：慢下來，轉回去再加速
+      const wide = Math.abs((p.z - v.pose.z) * Math.sin(v.pose.yaw) - (p.x - v.pose.x) * Math.cos(v.pose.yaw));
+      const want = wide > 0.6 ? Math.min(v.want, (lerp(6, 2.2, clamp((wide - 0.6) / 1.2, 0, 1)) - p.v) * 1.5) : v.want;
+      const keep = v.want;
+      v.v = p.v;
+      v.a = v.want = 0;
+      this.move(v, h);
+      // 煞車要快、放開要慢，乘客才不會點頭
+      v.a = approach(a, want, h * (want < a ? 30 : 6));
+      v.want = keep;
+      v.v = p.v;
+    } finally {
+      this.player = p;
+    }
+    const { pose } = v;
+    const [s, c] = [Math.sin(pose.yaw), Math.cos(pose.yaw)];
+    const [dx, dz] = [p.x - pose.x, p.z - pose.z];
+    const along = dx * s + dz * c;
+    if (Math.abs(along) > 9 || Math.abs(dz * s - dx * c) > 4 || Math.abs(p.y - pose.y) > 4) {
+      this.adrift = true;
+      return;
+    }
+    if (v.curve) v.u = Math.max(0, v.u + along);
+    else v.s = Math.max(0, v.s + along * v.rate);
+  }
+
+  /** 自動駕駛：導航的下一條路 */
+  private follow(from: Leg, v: CityVehicle): ReturnType<typeof exits>[number] | null {
+    const { way, city } = this;
+    const list = exits(city, from);
+    const node = from.forward ? from.edge.b : from.edge.a;
+    const straight = (to: Leg) => ({ to, kind: 'straight' as const, zone: null });
+    if (way) {
+      const k = way.steps.findIndex((l, i) => i >= way.at && l.edge === from.edge && l.forward === from.forward);
+      if (k >= 0) {
+        if (from === v.leg) way.at = k;
+        if (k === way.steps.length - 1 && way.finish) return null;
+        for (let j = k + 1; j < way.steps.length && j < k + 7; j++) {
+          const to = way.steps[j];
+          const pick = list.find((x) => x.to.edge === to.edge && x.to.forward === to.forward);
+          if (pick) return pick;
+          if (j === k + 1 && (to.edge.cls === 0 || from.edge.cls === 0)) return straight(to);
+        }
+        const to = way.steps[k + 1];
+        if (to) return { to, kind: turnOf(dirAt(from.edge, from.forward, true), dirAt(to.edge, to.forward, false)), zone: city.zones.get(node) ?? null };
+      }
+    }
+    return (from.edge.cls === 0 ? this.onward(from) : null) ?? this.choose(from, v.laneTo, v, false) ?? this.onward(from);
+  }
+
+  /** 接上國道、沿著國道主線往前；沒有就回傳 null */
+  private onward(from: Leg): ReturnType<typeof exits>[number] | null {
+    const { city } = this;
+    const node = from.forward ? from.edge.b : from.edge.a;
+    const next = city.links[node].map((id) => city.edges[id]).find((e) => e !== from.edge && e.cls === 0 && e.a === node);
+    return next ? { to: { edge: next, forward: true }, kind: 'straight', zone: null } : null;
+  }
+
+  /** 自動駕駛：要先換到哪些車道。匝道分出去的地方要先靠過去 */
+  private berth(from: Leg, c: Curve, n: number): [number, number] {
+    if (c.kind !== 'straight' || usable(c.to.edge) >= n) return lanesForTurn(from, c.kind, n);
+    const q = onLeg(this.city, c.to, c.b0, laneAt(this.city, c.to, c.b0, 0, false));
+    let [best, near] = [0, Infinity];
+    for (let k = 0; k < n; k++) {
+      const p = onLeg(this.city, from, c.a0, laneAt(this.city, from, c.a0, k, false));
+      const d = Math.abs((q.z - p.z) * Math.sin(p.yaw) - (q.x - p.x) * Math.cos(p.yaw));
+      if (d < near) [best, near] = [k, d];
+    }
+    return [best, best];
   }
 
   /** 這台車被撞到了。回傳撞擊改變的速度（m/s） */
@@ -308,6 +431,7 @@ export class CityTraffic {
         this.remove(v);
       }
     }
+    if (this.pilot && !this.adrift && dt > 0) this.guide(this.pilot, dt);
   }
 
   /** o 一路擋回 v：大家互相等 */
@@ -453,7 +577,8 @@ export class CityTraffic {
     const { player } = this;
     this.extend(v);
     const limit = BRAKE_LIMIT[v.kind] * this.grip;
-    const accel = ACCEL[v.kind];
+    const pilot = v === this.pilot;
+    const accel = ACCEL[v.kind] * (pilot ? 1.25 * Math.max(1, v.nerve) : 1);
     const edge = v.leg.edge;
     this.trace(v, clamp((v.v * v.v) / 5.5 + v.v * 1.3 + 14, 18, 110));
     const { path, points } = v;
@@ -462,12 +587,15 @@ export class CityTraffic {
     // 速限、彎道、下一條路的速限
     let top = (edge.limit / 3.6) * v.nerve;
     v.why = '巡航';
-    const corner = CORNER[v.kind] * Math.min(1, this.grip * 1.15);
+    const corner = CORNER[v.kind] * Math.min(1, this.grip * 1.15) * (pilot ? Math.max(1, v.nerve) : 1);
+    // 自動駕駛看前後各 4 m 的平均：路段相接的小轉折不用每次都減速
+    const wide = pilot ? Math.max(1, Math.ceil(4 / path[STRIDE + 4])) : 1;
     for (let i = 1; i < points - 1; i++) {
       const k = i * STRIDE;
-      const w = Math.abs(Math.atan2(Math.sin(path[k + 3 + STRIDE] - path[k + 3 - STRIDE]), Math.cos(path[k + 3 + STRIDE] - path[k + 3 - STRIDE])));
+      const [p, q] = [Math.max(0, i - wide) * STRIDE, Math.min(points - 1, i + wide) * STRIDE];
+      const w = Math.abs(Math.atan2(Math.sin(path[q + 3] - path[p + 3]), Math.cos(path[q + 3] - path[p + 3])));
       if (w < 0.03) continue;
-      const c = approachSpeed(Math.max(2.2, cornerSpeed((path[k + 4 + STRIDE] - path[k + 4 - STRIDE]) / w, corner)), path[k + 4] - 1);
+      const c = approachSpeed(Math.max(2.2, cornerSpeed((path[q + 4] - path[p + 4]) / w, corner)), path[k + 4] - 1);
       if (c < top) [top, v.why] = [c, '過彎減速'];
     }
     let base = v.curve ? v.curve.length - v.u + (v.curve.after?.length ?? 0) - v.curve.b0 : -v.s;
@@ -530,6 +658,8 @@ export class CityTraffic {
       if (still) [fixed, v.why] = [mine, '等玩家'];
       v.blocker = null;
     }
+    // 自動駕駛：前車不是等紅燈卻一直不動，就當成障礙物，看能不能繞過去
+    if (pilot && lead && v.wait > 40 && lead.wait > 40 && lead.why !== '紅燈') fixed = this.box(lead);
     let a = idm(v.v, Math.max(top, 0.5), gap, v.v - vo, accel, COMFORT, space, v.scooter ? 0.9 : 1.1);
     if (v.v > top) a = Math.min(a, -clamp((v.v - top) * 1.3, 0.15, 3.2));
     const close = v.v - vo;
@@ -539,9 +669,12 @@ export class CityTraffic {
     }
 
     // ── 路口：要拿到通行權才進去 ──
-    const halt = (d: number, why: string) => {
+    const halt = (to: number, why: string) => {
+      // 真正的車煞車有一點延遲，多留一些
+      const d = pilot ? Math.max(0.05, to - 0.7) : to;
       const need = (v.v * v.v) / (2 * Math.max(0.15, d - 0.25));
-      const b = Math.min(idm(v.v, Math.max(top, 0.5), d, v.v, accel, COMFORT, 0.35, 0.5), need > 1.9 ? -need : Infinity);
+      // 已經停在線前了：不用一點一點往前挪
+      const b = pilot && v.v < 0.3 && to < 2.5 ? -1 : Math.min(idm(v.v, Math.max(top, 0.5), d, v.v, accel, COMFORT, 0.35, 0.5), need > 1.9 ? -need : Infinity);
       if (b >= a) return;
       a = b;
       v.why = why;
@@ -582,12 +715,16 @@ export class CityTraffic {
       }
       base = start + c.length + (c.after?.length ?? 0) - c.b0;
     }
-    if (!v.plan.length && !v.curve) halt(Math.max(0.05, edge.length - v.s - v.length / 2 - 1), '路的盡頭');
+    const finish = pilot ? this.way?.finish : null;
+    if (finish && (v.plan.at(-1)?.to ?? v.leg).edge === finish.edge) {
+      const from = v.curve ? v.curve.length - v.u + (v.curve.after?.length ?? 0) - v.curve.b0 : -v.s;
+      halt(Math.max(0.05, v.plan.reduce((d, c) => d + c.a0 + c.length + (c.after?.length ?? 0) - c.b0, from) + finish.s - 1), '抵達目的地');
+    } else if (!v.plan.length && !v.curve) halt(Math.max(0.05, edge.length - v.s - v.length / 2 - 1), '路的盡頭');
 
     // ── 預測玩家與行人 ──
     v.ttc = 99;
-    if (v.near) {
-      a = Math.min(a, this.foresee(v, mine, limit));
+    if (v.near || pilot) {
+      if (!pilot) a = Math.min(a, this.foresee(v, mine, limit));
       for (const w of this.walkers()) {
         if (Math.abs(w.x - v.pose.x) + Math.abs(w.z - v.pose.z) > reach * 1.4) continue;
         for (const t of [0, 0.8, 1.7, 2.6]) {
@@ -653,7 +790,7 @@ export class CityTraffic {
     }
     const rank = this.rank(c, light);
     const arrive = (Math.max(0, d) + c.length + v.length) / Math.max(4.5, v.v) + (v.wait > 12 ? 0.2 : 1);
-    for (const o of this.vehicles) {
+    for (const o of this.pilot && !this.adrift ? [...this.vehicles, this.pilot] : this.vehicles) {
       if (o === v || o.crash.free) continue;
       for (const q of o.holds) {
         if (q.zone !== c.zone) continue;
@@ -813,8 +950,9 @@ export class CityTraffic {
     v.lanesAt = 0.6 + this.r() * 0.7;
     const n = usable(e);
     if (n < 2 || room < 10 + v.v * 3 || !ahead || v.holds.includes(ahead)) return;
-    const [lo, hi] = lanesForTurn(v.leg, ahead.kind, n);
-    const near = ahead.a0 - v.s < 140;
+    const pilot = v === this.pilot;
+    const [lo, hi] = pilot ? this.berth(v.leg, ahead, n) : lanesForTurn(v.leg, ahead.kind, n);
+    const near = ahead.a0 - v.s < (pilot ? 140 + v.v * 12 : 140);
     const must = near && (v.lane < lo || v.lane > hi);
     for (const to of must ? [v.lane + Math.sign(v.lane < lo ? 1 : -1)] : [v.lane - 1, v.lane + 1]) {
       if (to < 0 || to > n - 1 || (near && !must && (to < lo || to > hi))) continue;
@@ -826,7 +964,7 @@ export class CityTraffic {
       }
     }
     // 換不過去：改走這個車道可以走的方向
-    if (must && ahead.a0 - v.s < 30) this.reroute(v);
+    if (must && !pilot && ahead.a0 - v.s < 30) this.reroute(v);
   }
 
   private worth(v: CityVehicle, to: number, now: { gap: number; vo: number; top: number }, bias: number): boolean {
@@ -916,7 +1054,7 @@ export class CityTraffic {
       return;
     }
     // 繞不過去：看有沒有別的路可以走
-    if (v.blocked > 20 && v.plan[0] && v.plan[0].line - v.s < 14) {
+    if (v !== this.pilot && v.blocked > 20 && v.plan[0] && v.plan[0].line - v.s < 14) {
       v.blocked = PATIENCE;
       this.reroute(v);
     }
@@ -996,7 +1134,7 @@ export class CityTraffic {
       }
       const c = v.plan[0];
       const end = c?.a0 ?? v.leg.edge.length;
-      const line = c?.zone && c.approach && v.s + v.length / 2 <= c.line;
+      const line = v !== this.pilot && c?.zone && c.approach && v.s + v.length / 2 <= c.line;
       v.s += left * v.rate;
       if (line && v.s + v.length / 2 > c.line && this.light(c) === 'red') {
         // 慢慢往前挪的車停在線上就好
@@ -1016,7 +1154,7 @@ export class CityTraffic {
         v.v = v.a = 0;
         break;
       }
-      if (c.zone && !v.holds.includes(c)) {
+      if (c.zone && !v.holds.includes(c) && v !== this.pilot) {
         [v.s, v.v, v.a] = [end, 0, 0];
         break;
       }
@@ -1070,7 +1208,7 @@ export class CityTraffic {
 
   /** 低速時最後一道：這一步會擦到旁邊的車就不移動。速度快的時候煞不住是真的會撞上 */
   private squeeze(v: CityVehicle, was: { curve: Curve | null; edge: Edge; s: number; u: number; side: number; lane: number; slant: number }): void {
-    if (v.v > 5 || v.v === 0 || was.curve !== v.curve || was.edge !== v.leg.edge) return;
+    if (v === this.pilot || v.v > 5 || v.v === 0 || was.curve !== v.curve || was.edge !== v.leg.edge) return;
     const old = this.box(v);
     const near = this.vehicles.filter((o) => o !== v && Math.abs(o.pose.x - old.x) + Math.abs(o.pose.z - old.z) < 18 && Math.abs(o.pose.y - v.pose.y) < 2.5);
     if (!near.length) return;
@@ -1190,7 +1328,9 @@ export class CityTraffic {
       const from = last?.to ?? v.leg;
       if (v.plan.length && far + from.edge.length > need) break;
       const lane = last ? last.laneOut : v.laneTo;
-      const pick = this.choose(from, lane, v, from.edge.length - (last ? last.b0 : v.s) < 60);
+      let pick = v === this.pilot ? this.follow(from, v) : this.choose(from, lane, v, from.edge.length - (last ? last.b0 : v.s) < 60);
+      // 匝道只接國道主線：開上去，不要停在匝道尾端擋住後面的車
+      pick ??= this.onward(from);
       if (!pick) break;
       const c = planCurve(this.city, from, pick, lane, v.scooter, v.id % 3);
       v.plan.push(c);

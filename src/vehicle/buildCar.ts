@@ -66,6 +66,9 @@ export function eyePosition(car: CarSpec): { x: number; y: number; z: number } {
   return { x: 0.36, y: groundOf(car) + Math.min(belt + 0.24, roof - 0.13), z: s.cowl - 0.76 };
 }
 
+/** 車內視角的眼睛高度：個子矮的角色也要看得到路，不低於這台車設計的高度（等於幫他墊高座椅） */
+export const eyeLevel = (car: CarSpec, y: number): number => Math.max(y, eyePosition(car).y + 0.01);
+
 /** 引擎蓋視角的鏡頭：擋風玻璃底部前面、引擎蓋上方；看後方時在車頂後緣上方。車室高的車（玄武）也不會跑進車廂 */
 export function hoodPosition(car: CarSpec): { front: [number, number, number]; back: [number, number, number] } {
   const s = car.shape;

@@ -370,7 +370,7 @@ export class CarVisual {
       const swing = smoothstep(0, 1, open);
       if (n && cabin.doors === 'swing') n.rotation.y = -side * 1.08 * swing;
       // 剪刀門：先往外推一點點離開門框，再往上掀
-      else if (n) n.rotation.set(-1.05 * swing, 0, -side * 0.16 * smoothstep(0, 0.25, open));
+      else if (n) n.rotation.set(1.05 * swing, 0, -side * 0.16 * smoothstep(0, 0.25, open));
     }
     const v = Math.abs(sim.speed);
     const up = v > 22 ? 1 : v < 14 ? 0 : this.wingUp > 0.5 ? 1 : 0;

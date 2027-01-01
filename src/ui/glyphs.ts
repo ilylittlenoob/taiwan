@@ -70,6 +70,8 @@ export function promptsHtml(device: DeviceKind, s: InputSettings, manual: boolea
     [glyph(device, 'lights', s), '車燈'],
     [glyph(device, 'camera', s), '視角'],
     [exitGlyph(device, s), '下車'],
+    [glyph(device, 'pilot', s), '自動駕駛'],
+    [glyph(device, 'cruise', s), '定速跟車'],
     ...(device === 'keyboard' || wheel ? [] : ([[face('stick', 'R'), '轉視角']] as [string, string][])),
     [glyph(device, 'reset', s), device !== 'keyboard' && !wheel && s.pad.reset < 0 ? '長按：回到路上' : '回到路上'],
     [glyph(device, 'pause', s), '暫停'],
