@@ -97,10 +97,10 @@ def front_wing(m, b):
 
 def rear_wing(m, b):
     out = []
-    st = lambda y, z, c, a, t, dy: [(0, y - dy, z, c * 1.05, a, t), (.25, y - dy * .7, z, c, a, t), (.44, y, z, c * .97, a * .9, t), (.535, y + .020, z, c * .9, a * .7, t)]
+    st = lambda y, z, c, a, t, dy, w=.535: [(0, y - dy, z, c * 1.05, a, t), (.25, y - dy * .7, z, c, a, t), (w - .095, y, z, c * .97, a * .9, t), (w, y + .020, z, c * .9, a * .7, t)]
     sp = lambda s: [(-x, *q) for x, *q in s[:0:-1]] + s
     out.append(foil('rear_wing', sp(st(.800, -2.085, .250, 13, .12, .030)), m.carbon))
-    out.append(foil('rear_flap', sp(st(.882, -2.290, .140, 33, .11, .014)), m.second))
+    out.append(foil('rear_flap', sp(st(.882, -2.290, .140, 33, .11, .014, .512)), m.second))
     out.append(foil('beam_wing', sp([(0, .400, -2.06, .14, 14, .11), (.25, .405, -2.06, .14, 14, .11), (.50, .425, -2.07, .13, 12, .11)]), m.carbon))
     out.append(foil('beam_wing', sp([(0, .452, -2.165, .11, 30, .11), (.25, .457, -2.165, .11, 30, .11), (.50, .475, -2.17, .10, 26, .11)]), m.carbon))
     # 端板：上緣向內捲進主翼，下緣收到擴散器
@@ -279,7 +279,7 @@ def details(m, b):
     add(sheet('shark_fin', [[(0, S.top(0, z) - .010 + (hh(z) + .010) * q, z - .05 * q) for q in (0, .5, 1)] for z in zs], m.second, .005))
     # 號碼與車名：虛構
     add(decal(b, '08', .17, (0, 1.72), 'y', m.decal, turn=math.pi)) ; 
-    for s in (1, -1): add(decal(b, 'APEX F', .115, (.02, .500), 'x', m.decal, s)); add(decal(b, '08', .15, (-1.16, .74), 'x', m.decal2, s))
+    for s in (1, -1): add(decal(b, 'APEX F', .115, (.02, .500), 'x', m.decal, s)); add(decal(b, '08', .125, (-1.345, .715), 'x', m.decal2, s))
     return out
 
 
