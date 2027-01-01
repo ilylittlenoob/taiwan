@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 
 /**
  * 讀取內政部 20 m DTM（TWD97 TM2，EPSG:3826）。
@@ -140,11 +141,26 @@ export function sampleDtm(tiles, x, y) {
   return NaN;
 }
 
+/** 官方 DTM 缺的那一塊（tools/world/fill-gap.mjs 產生）：範圍外回傳 NaN */
+function readGap(file) {
+  const b = zlib.gunzipSync(fs.readFileSync(file));
+  const [x0, y0, cell, nx, ny] = new Int32Array(b.buffer.slice(b.byteOffset, b.byteOffset + 20));
+  const z = new Int16Array(b.buffer.slice(b.byteOffset + 20, b.byteOffset + b.length));
+  return (x, y) => {
+    const [u, v] = [(x - x0) / cell, (y - y0) / cell];
+    const [i, j] = [Math.floor(u), Math.floor(v)];
+    if (i < 0 || j < 0 || i >= nx - 1 || j >= ny - 1) return NaN;
+    const [fu, fv, k] = [u - i, v - j, j * nx + i];
+    return ((z[k] * (1 - fu) + z[k + 1] * fu) * (1 - fv) + (z[k + nx] * (1 - fu) + z[k + nx + 1] * fu) * fv) / 8;
+  };
+}
+
 /**
  * 大範圍用：GeoTIFF 只在需要時讀 10 km × 10 km 的區塊（最多快取 cache 塊），全島 DTM 不必整個載入記憶體。
  * 先 await ensure(box)，之後 sample(x, y) 就是同步的。不是 GeoTIFF 時退回 loadDtm。
  */
-export async function openDtm(dir, cache = 48) {
+export async function openDtm(dir, cache = 48, gapFile = 'data/dtm-gap.bin.gz') {
+  const gap = gapFile && /dtm/.test(dir) && fs.existsSync(gapFile) ? readGap(gapFile) : null;
   const files = fs.existsSync(dir) ? fs.readdirSync(dir, { recursive: true }) : [];
   const tif = files.find((f) => /\.tiff?$/i.test(f));
   if (!tif) {
@@ -180,9 +196,10 @@ export async function openDtm(dir, cache = 48) {
     },
     sample(x, y) {
       const t = blocks.get(key(Math.floor(x / BLOCK), Math.floor(y / BLOCK)));
-      if (t === null) return NaN; // 整塊在檔案範圍外（海）
+      if (t === null) return gap ? gap(x, y) : NaN; // 整塊在檔案範圍外（海）
       if (!t) throw new Error(`DTM 區塊 (${x.toFixed(0)}, ${y.toFixed(0)}) 還沒讀入`);
-      return sampleDtm([t], x, y);
+      const h = sampleDtm([t], x, y);
+      return gap && Number.isNaN(h) ? gap(x, y) : h;
     },
   };
 }

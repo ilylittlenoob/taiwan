@@ -259,12 +259,16 @@ export class Traffic {
   board(p: RoadPlayer): '' | 'off' | 'wrong' {
     this.pilot = null;
     if (Math.abs(p.offset) > this.road.w.rail + 0.5) return 'off';
-    if (Math.abs(p.skew ?? 0) > 1.2) return 'wrong';
-    const pos = clamp((p.offset - this.lanes[0]) / this.gapLane, 0, this.lanes.length - 1);
+    // 山路兩個方向都能開，國道只有一個方向
+    const w = Math.abs(Math.atan2(Math.sin(p.skew ?? 0), Math.cos(p.skew ?? 0)));
+    const dir = this.hill && w > Math.PI - 1.2 ? -1 : 1;
+    if (dir > 0 && w > 1.2) return 'wrong';
+    const off = p.offset * dir;
+    const pos = clamp((off - this.lanes[0]) / this.gapLane, 0, this.lanes.length - 1);
     const lane = this.lanes.length > 1 ? Math.round(pos) : 0;
     this.pilot = {
-      id: 0, kind: 'car', model: 'sedan', dir: 1, s: p.s, v: p.v, v0: 20, lane, pos: lane, target: lane, signal: 0, signalTime: 0, exiting: false, exitAt: 0, stunned: 0, braking: false, aside: false, hazard: false,
-      at: { x: 0, y: 0, z: 0, yaw: 0 }, color: new THREE.Color(), crash: { free: false } as Crash, think: 1, side: p.offset - this.lanes[0] - lane * this.gapLane, sideTo: 0, detour: null, blocked: 0, honked: Infinity, a: 0, near: true, why: '', aim: 20, ttc: 99,
+      id: 0, kind: 'car', model: 'sedan', dir, s: p.s, v: p.v, v0: 20, lane, pos: lane, target: lane, signal: 0, signalTime: 0, exiting: false, exitAt: 0, stunned: 0, braking: false, aside: false, hazard: false,
+      at: { x: 0, y: 0, z: 0, yaw: 0 }, color: new THREE.Color(), crash: { free: false } as Crash, think: 1, side: off - this.lanes[0] - lane * this.gapLane, sideTo: 0, detour: null, blocked: 0, honked: Infinity, a: 0, near: true, why: '', aim: 20, ttc: 99,
     };
     return '';
   }
@@ -276,21 +280,22 @@ export class Traffic {
   /** 影子跟著真正的車走，再判斷接下來怎麼開 */
   private guide(v: Vehicle, p: RoadPlayer, dt: number): void {
     const { me, person } = this;
+    const { dir } = v;
     const length = this.road.length;
     v.s = p.s;
-    v.v = Math.max(0, p.along ?? p.v);
+    v.v = Math.max(0, p.along === undefined ? p.v : p.along * dir);
     // 判斷時不可以把玩家自己當成障礙
     this.me = { s: -1e9, off: 0, vs: 0, vo: 0, hl: 1, hw: 1, still: false };
     this.person = null;
-    const list = this.vehicles.filter((o) => o.dir === 1 && !o.aside);
+    const list = this.vehicles.filter((o) => o.dir === dir && !o.aside);
     list.push(v);
-    list.sort((a, b) => a.s - b.s);
+    list.sort((a, b) => dir * (a.s - b.s));
     const was = v.v;
     this.drive(v, list, list.indexOf(v), dt);
     this.me = me;
     this.person = person;
     // 路的盡頭：停下來
-    const rest = length - v.s - 24;
+    const rest = (dir > 0 ? length - v.s : v.s) - 24;
     if (!this.road.closed && !this.def.motorway && rest < (was * was) / 4 + 5) {
       const need = -(was * was) / (2 * Math.max(0.5, rest));
       if (need < v.a && need < -1.5) [v.a, v.why] = [Math.max(need, -6), '路的盡頭'];
@@ -304,8 +309,8 @@ export class Traffic {
       const t = d / Math.max(2, was);
       const pos = way && v.signalTime > 1.5 ? v.pos + Math.sign(way) * Math.min(Math.abs(way), t / 3) : v.pos;
       const shift = Math.min(1.4, Math.max(1, was) * 0.45) * t;
-      const s = this.road.closed ? (v.s + d) % length : v.s + d;
-      const q = this.pose({ s, dir: 1, pos, target: pos, signalTime: 0, side: v.side + clamp(v.sideTo - v.side, -shift, shift) });
+      const s = this.road.closed ? (v.s + dir * d + length) % length : v.s + dir * d;
+      const q = this.pose({ s, dir, pos, target: pos, signalTime: 0, side: v.side + clamp(v.sideTo - v.side, -shift, shift) });
       this.path.set([q.x, q.y, q.z, q.yaw, d], i * 5);
     }
   }

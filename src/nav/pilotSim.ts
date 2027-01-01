@@ -140,7 +140,8 @@ export async function pilotCity(def: LevelDefinition, load: TileLoader, o: { fro
 }
 
 /** 山路、國道：沿一條路開 */
-export async function pilotRoad(level: Level, o: { s: number; seconds: number; limit: number; car?: string; hour?: number; style?: PilotStyle; traffic?: boolean; wish?: number; each?: (t: number, car: VehicleSim, p: Copilot) => void }): Promise<PilotRun> {
+export async function pilotRoad(level: Level, o: { s: number; seconds: number; limit: number; car?: string; hour?: number; style?: PilotStyle; traffic?: boolean; wish?: number; /** 反方向：往里程小的那頭開（山路） */ back?: boolean; each?: (t: number, car: VehicleSim, p: Copilot) => void }): Promise<PilotRun> {
+  const dir = o.back ? -1 : 1;
   await RAPIER.init();
   const { road, def } = level;
   const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
@@ -152,9 +153,9 @@ export async function pilotRoad(level: Level, o: { s: number; seconds: number; l
   const car = new VehicleSim(world, carById(o.car ?? DEFAULT_CAR));
   let index = Math.round((o.s / road.length) * road.segments);
   const p0 = road.at(index);
-  const [x, y, z] = road.point(index, road.w.spawn);
+  const [x, y, z] = road.point(index, road.w.spawn * dir);
   world.step();
-  car.place(x, y, z, Math.atan2(p0.fx, p0.fz));
+  car.place(x, y, z, Math.atan2(p0.fx * dir, p0.fz * dir));
   const traffic = o.traffic === false ? null : new Traffic(road, def, world, 1);
   const out = blank();
   const pilot = new Copilot((t) => out.notes.push(t), () => {});
@@ -190,9 +191,9 @@ export async function pilotRoad(level: Level, o: { s: number; seconds: number; l
     wait = car.speed < 0.3 ? wait + DT : 0;
     out.wait = Math.max(out.wait, wait);
     const r = where();
-    out.metres = r.s - o.s;
+    out.metres = (r.s - o.s) * dir;
     const g = traffic?.pilot;
-    if (g) out.off = Math.max(out.off, Math.abs(r.offset - ((road.w.lanes ?? [1.75])[0] + g.pos * 3.75 + g.side)));
+    if (g) out.off = Math.max(out.off, Math.abs(r.offset * dir - ((road.w.lanes ?? [1.75])[0] + g.pos * 3.75 + g.side)));
     if (traffic && i % 6 === 0) {
       const b = eyes(car).box;
       for (const v of traffic.vehicles) {

@@ -54,6 +54,28 @@ const height = (x, y) => {
   return g ? heightIn(g, x - Math.floor(x / CHUNK) * CHUNK, y - Math.floor(y / CHUNK) * CHUNK) : NaN;
 };
 
+// ── 陸地上的缺口：沒有高度、又不和外海相連的地方（2 平方公里以下是潟湖與河口） ──
+{
+  const [x0, y0, step, nx, ny] = [140000, 2410000, 500, 440, 800];
+  const mark = new Uint8Array(nx * ny);
+  for (let k = 0; k < nx * ny; k++) mark[k] = Number.isNaN(height(x0 + (k % nx) * step + 250, y0 + Math.floor(k / nx) * step + 250)) ? 1 : 0;
+  const flood = (s) => {
+    const list = [s];
+    mark[s] = 2;
+    for (const k of list) for (const q of [k % nx ? k - 1 : -1, k % nx < nx - 1 ? k + 1 : -1, k - nx, k + nx]) if (mark[q] === 1) {
+      mark[q] = 2;
+      list.push(q);
+    }
+    return list;
+  };
+  flood(0);
+  for (let k = 0; k < nx * ny; k++) {
+    if (mark[k] !== 1) continue;
+    const hole = flood(k);
+    if (hole.length >= 8) red('缺口', `(${x0 + (k % nx) * step}, ${y0 + Math.floor(k / nx) * step}) 附近有 ${hole.length / 4} 平方公里沒有地形`);
+  }
+}
+
 // ── 路網：斷點 ──
 const net = readNetwork(await inflate(fs.readFileSync('public/world/roads/main.bin')));
 const deg = (n) => net.at[n + 1] - net.at[n];

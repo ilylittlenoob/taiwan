@@ -1,6 +1,6 @@
 // 自動駕駛模擬（不用畫面）：真正的車輛物理、街道、車流與號誌
 // 用法：npm run sim-pilot -- --city hsinchu --from x,z --to x,z [--car id] [--seconds 600] [--hour 10] [--style calm|normal|brisk]
-//       npm run sim-pilot -- --level wuling|highway [--at 公尺] [--limit 50] [--no-traffic]
+//       npm run sim-pilot -- --level wuling|trip-lanyang-3|highway-n1s-0 [--at 公尺] [--back 往回開] [--limit 50] [--no-traffic]
 import { createServer } from 'vite';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,7 +17,7 @@ Object.assign(globalThis, { Path2D: class { moveTo() {} lineTo() {} } });
 const server = await createServer({ server: { middlewareMode: true, hmr: false, ws: false, watch: null }, appType: 'custom', logLevel: 'error', optimizeDeps: { noDiscovery: true, include: [] } });
 const load = (p) => server.ssrLoadModule(p);
 await load('/tests/setup.ts').catch(() => {});
-const { LEVELS, loadLevel } = await load('/src/levels/registry.ts');
+const { LEVELS, loadLevel, loadById } = await load('/src/levels/registry.ts');
 const { pilotCity, pilotRoad } = await load('/src/nav/pilotSim.ts');
 const common = { car: arg('car', undefined), hour: Number(arg('hour', 10)), style: arg('style', 'normal'), seconds: Number(arg('seconds', 600)) };
 const t0 = performance.now();
@@ -25,8 +25,8 @@ let r;
 const road = arg('level', null);
 if (road) {
   const { Level } = await load('/src/levels/Level.ts');
-  const level = new Level(await loadLevel(LEVELS.find((l) => l.id === road)));
-  r = await pilotRoad(level, { ...common, s: Number(arg('at', 200)), limit: Number(arg('limit', road === 'highway' ? 110 : 50)), traffic: !process.argv.includes('--no-traffic') });
+  const level = new Level(await loadById(road));
+  r = await pilotRoad(level, { ...common, back: process.argv.includes('--back'), s: Number(arg('at', 200)), limit: Number(arg('limit', road === 'highway' ? 110 : 50)), traffic: !process.argv.includes('--no-traffic') });
 } else {
   const id = arg('city', 'hsinchu');
   const point = (k) => arg(k, null)?.split(',').map(Number) ?? null;

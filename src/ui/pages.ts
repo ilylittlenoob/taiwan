@@ -565,7 +565,7 @@ function aboutPage(): MenuPage {
       <p>出發地點的地址查詢：<a href="https://nominatim.openstreetmap.org/" target="_blank" rel="noreferrer">Nominatim</a>，© OpenStreetMap contributors（ODbL）。只有按下「搜尋」、而且遊戲內建的門牌找不到時才會連線。</p>
       <p>地形高程：內政部地政司 20m DTM（政府資料開放授權條款第1版）</p>
       <p>各城市與國道兩旁的道路、建築與土地使用：Overture Maps Foundation、© OpenStreetMap contributors（ODbL）；部分建築輪廓與樓高來自 Zenodo 8174931（CC BY 4.0）；地表覆蓋來自 ESA WorldCover（CC BY 4.0）</p>
-      <p>城市地形與樓高：內政部 20 公尺網格數值地形模型 DTM、DSM（2026 年版，政府資料開放授權條款第 1 版）；範圍外：NASA SRTM（公有領域）</p>
+      <p>城市地形與樓高：內政部 20 公尺網格數值地形模型 DTM、DSM（2026 年版，政府資料開放授權條款第 1 版）；範圍外：NASA SRTM（公有領域）；大雪山北側官方資料空白處：Mapzen／AWS Terrain Tiles（SRTM 等公開高程，USGS 提供）</p>
       <p>門牌：臺北市、新北市、桃園市、臺中市、彰化縣、臺南市、高雄市、屏東縣、新竹市、新竹縣、苗栗縣政府門牌資料，由 OpenAddresses 與 Overture Maps 整理（CC BY 4.0）；地點名稱：Overture Maps（CDLA-Permissive-2.0）</p>
       <p>即時天氣：<a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Weather data by Open-Meteo.com</a>（CC BY 4.0）</p>
       <h3>YouTube</h3>

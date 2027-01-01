@@ -39,4 +39,12 @@ describe('自動駕駛', () => {
     expect(r.metres).toBeGreaterThan(1800);
     expect(r.off).toBeLessThan(0.9);
   }, 300000);
+
+  it('山路往回開：靠右、會車，方向相反也一樣', async () => {
+    const level = new Level(await loadLevel(LEVELS.find((l) => l.id === 'wuling')!));
+    const r = await pilotRoad(level, { s: 4200, seconds: 240, limit: 50, back: true });
+    expect([r.walls, r.contact]).toEqual([0, 0]);
+    expect(r.metres).toBeGreaterThan(1800);
+    expect(r.off).toBeLessThan(0.9);
+  }, 300000);
 });

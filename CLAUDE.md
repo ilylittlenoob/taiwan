@@ -17,7 +17,7 @@
 - **全島底層**（`tools/world/`，遷移計畫在 `docs/台灣地圖遷移計畫.md`）：資料一律是 TWD97 TM2（EPSG:3826）公尺，放在 `public/world/`
   1. `python3 tools/fetch-overture.py taiwan 119.9,21.85,122.1,25.35 transportation/segment divisions/division_area`（不提交）
   2. `python3 tools/world/counties.py`：每個縣市有哪些 1 km 區塊；`python3 tools/world/build-roads.py`（約 1 分鐘）：全島單一路網 `roads/main.bin`（國道到鄉道），全部道路在 `data/world/roads.npz`（不提交）
-  3. `node tools/world/build-terrain.mjs [--county 宜蘭縣] [--chunks 278_2670] [--part k/4]`：地形區塊，四份平行約半分鐘。主要道路附近 20 m，其他 100 m
+  3. `node tools/world/build-terrain.mjs [--county 宜蘭縣] [--chunks 278_2670] [--part k/4]`：地形區塊，四份平行約半分鐘。主要道路附近 20 m，其他 100 m。官方 DTM 在大雪山北側缺 156 平方公里，由 `data/dtm-gap.bin.gz`（已提交，`node tools/world/fill-gap.mjs` 產生）補上
   4. `node tools/world/build-trip.mjs [lanyang]`：由路網與地形產生可以開的山路 `trips/<代號>.json`；改了之後 `npm run scan -- --level trip-lanyang`（13 段，可用 `trip-lanyang-3` 只掃一段；自動駕駛一段約 8 分鐘）
   5. `node tools/world/scan.mjs [--verbose]`：接縫、斷點、環島路線、和舊關卡的高度差，紅色要是 0（約 10 秒）
 - **城市關卡**（hsinchu、taipei＝臺北＋新北、taoyuan、taichung、tainan、kaohsiung）全部的設定在 `src/city/cities.json`：原點（TM2）、範圍、起點、地名、自動駕駛路線、地標，與路網的修正（`shift` 挪動、`drop` 拿掉、`lift` 抬高、`merge` 接起兩個節點、`flat` 把陡坡上的岔路口拉平）。遊戲與工具讀同一份。產生一個城市（都可帶城市代號，省略就是 hsinchu）：
