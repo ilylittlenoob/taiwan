@@ -296,7 +296,9 @@ export class Powertrain {
       const first = Math.abs(this.gear) === 1;
       const hold = idle * 1.12 + (first ? pedal * e.redline * (e.turbos ? 0.62 : 0.4) * Math.max(0.5, 1 - this.launch / 2.2) : 0) / RPM;
       if (gearbox < hold) {
-        this.locked = this.locked && gearbox > idle * 0.95;
+        // 一檔慢速時重踩油門：讓離合器再滑一點，引擎才不會卡在怠速附近、渦輪沒有增壓
+        const lug = first && pedal > 0.6 ? lerp(idle * 0.95, hold, 0.75 * smoothstep(0.6, 0.9, pedal)) : idle * 0.95;
+        this.locked = this.locked && gearbox > lug;
         if (!this.locked) grip = pedal > 0.03 || this.omega < gearbox ? clamp(torque + (this.omega - hold) * e.inertia * 9, 0, grip) : 0;
       }
     }

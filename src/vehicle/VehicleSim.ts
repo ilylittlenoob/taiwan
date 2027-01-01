@@ -25,6 +25,9 @@ export interface Wheel {
   alpha: number;
   /** 胎面相對路面的滑動速度（m/s） */
   slideSpeed: number;
+  /** 地面給輪胎的縱向、側向力（N），診斷與畫面用 */
+  fx: number;
+  fy: number;
   readonly contact: Vector3;
   readonly normal: Vector3;
 }
@@ -63,8 +66,11 @@ interface Contact {
 
 const RAY_LIFT = 0.3;
 const UP = new Vector3(0, 1, 0);
-/** 低於此速度時滑移率改用固定分母，避免除以零 */
+/** 低於此速度（約 11 km/h）改用低速輪胎模型：滑移率的分母平順地收斂到一半，不會除以零，也沒有接縫 */
 const SLIP_FLOOR = 3;
+const slipBase = (v: number) => (Math.abs(v) >= SLIP_FLOOR ? Math.abs(v) : (SLIP_FLOOR + (v * v) / SLIP_FLOOR) / 2);
+/** 低速急彎（約 22 km/h 以下）：差速器放行內外輪本來就該有的轉速差，到 40 km/h 逐漸恢復原本的鎖定 */
+const DIFF_FREE = [6, 11];
 /** 縱向抓地峰值的滑移率 */
 const PEAK_SLIP = 0.1;
 const WHEEL_INERTIA = 0.9;
@@ -126,6 +132,8 @@ export class VehicleSim {
   private readonly spring: [number, number];
   private readonly damper: [number, number];
   private handbrake = 0;
+  /** 上一步驅動輪接地點的行進速度（m/s） */
+  private drivenGround = 0;
   /** 上一步的側向加速度，用來分辨「正常過彎」和「車尾正在甩出」 */
   private lateral = 0;
   private readonly fwd = new Vector3();
@@ -166,6 +174,8 @@ export class VehicleSim {
       slip: 0,
       alpha: 0,
       slideSpeed: 0,
+      fx: 0,
+      fy: 0,
       contact: new Vector3(),
       normal: new Vector3(0, 1, 0),
     }));
@@ -317,6 +327,9 @@ export class VehicleSim {
 
     // 先用同一時刻的狀態算完所有力，再一起施加
     const contacts = this.wheels.map((w, i) => this.suspension(w, i));
+    // 騰空的輪子沒有接地速度，用車速代替
+    const ground = new Map(this.wheels.map((w, i) => [w, w.grounded ? contacts[i].vLong : this.speed]));
+    this.drivenGround = this.drivenSpeed((w) => ground.get(w)!);
     this.spinWheels(contacts, axle, dt);
     const parked = axle.accel < 0.02 && this.velocity.length() < 0.4;
     const forces = this.wheels.map((w, i) => this.tireForce(w, contacts[i], parked, dt));
@@ -362,9 +375,9 @@ export class VehicleSim {
     this.body.applyTorqueImpulse(this.up.clone().multiplyScalar(slide * damp * inertia * dt), true);
   }
 
-  /** 驅動輪的平均轉速 */
-  private drivenSpeed(): number {
-    const [a, b, c, d] = this.wheels.map((w) => w.angularVelocity);
+  /** 驅動輪的平均值，預設是轉速 */
+  private drivenSpeed(of = (w: Wheel) => w.angularVelocity): number {
+    const [a, b, c, d] = this.wheels.map(of);
     const type = this.car.drive.type;
     if (type === 'AWD') {
       const f = this.frontShare;
@@ -383,9 +396,13 @@ export class VehicleSim {
     if (this.options.esc !== 'off') {
       // 循跡控制：驅動輪空轉時收掉部分動力；運動模式容許明顯打滑
       const sport = this.options.esc === 'sport';
-      const v = Math.max(Math.abs(this.speed), SLIP_FLOOR);
-      const spin = (Math.abs(driven) * this.car.wheelRadius - Math.abs(this.speed)) / v;
-      traction = sport ? lerp(1, 0.3, clamp((spin - 0.35) / 0.4, 0, 1)) : lerp(1, 0.12, clamp((spin - 0.09) / 0.16, 0, 1));
+      // 和驅動輪「自己的」行進速度比：打滿方向盤時前輪走的圈比車身大，拿車速比會誤判成空轉
+      const spin = (Math.abs(driven) * this.car.wheelRadius - Math.abs(this.drivenGround)) / slipBase(this.speed);
+      // 低速放寬；任何時候都只降低動力，不會切斷
+      const slow = 1 - smoothstep(4, 11, Math.abs(this.speed));
+      traction = sport
+        ? lerp(1, 0.35, clamp((spin - 0.35) / 0.4, 0, 1))
+        : lerp(1, lerp(0.2, 0.45, slow), clamp((spin - lerp(0.09, 0.2, slow)) / lerp(0.16, 0.4, slow), 0, 1));
     }
     const out = p.step({
       throttle: input.throttle, brake: input.brake, clutch: input.clutch, driven, speed: this.speed, traction,
@@ -475,7 +492,7 @@ export class VehicleSim {
         w.normal.copy(hit.normal as Vector3);
       } else {
         w.compression = 0;
-        w.load = 0;
+        w.load = w.fx = w.fy = 0;
         w.slip = 0;
         w.slideSpeed = 0;
       }
@@ -483,11 +500,19 @@ export class VehicleSim {
     }
   }
 
+  /** 阿克曼轉向：內側前輪轉得比外側多，兩輪繞同一個圓心；甩尾時兩輪平行 */
+  private ackermann(w: Wheel): number {
+    const a = this.steerAngle;
+    const tan = Math.tan(a);
+    const own = Math.atan(tan / (1 + (Math.sign(w.mount.x) * (this.car.track / 2) * tan) / this.car.wheelBase));
+    return lerp(own, a, Math.max(this.sliding, smoothstep(DIFF_FREE[0], DIFF_FREE[1], Math.abs(this.speed))));
+  }
+
   /** 計算懸吊負載，並回傳接地點在輪胎座標系的速度。 */
   private suspension(w: Wheel, i: number): Contact {
     const heading = this.fwd.clone();
     // 右轉時輪子繞車頂軸轉負角度；四輪轉向的後輪同向轉一點
-    if (w.front) heading.applyAxisAngle(this.up, -this.steerAngle);
+    if (w.front) heading.applyAxisAngle(this.up, -this.ackermann(w));
     else if (this.rearAngle) heading.applyAxisAngle(this.up, -this.rearAngle);
     if (!w.grounded) return { heading, side: new Vector3(), vLong: 0, vLat: 0 };
 
@@ -516,7 +541,7 @@ export class VehicleSim {
 
   /** 合成滑移：縱向與側向共用同一份抓地力。 */
   private slipOf(w: Wheel, c: Contact) {
-    const vd = Math.max(Math.abs(c.vLong), SLIP_FLOOR);
+    const vd = slipBase(c.vLong);
     const kappa = (w.angularVelocity * this.car.wheelRadius - c.vLong) / vd;
     const tan = c.vLat / vd;
     const { peakFront, peakRear, falloff } = this.car.tire;
@@ -579,9 +604,13 @@ export class VehicleSim {
     });
 
     const [fl, fr, rl, rr] = this.wheels;
-    // 限滑差速器：把兩側轉速拉近，扭力上限為 lock
+    // 限滑差速器：把兩側轉速拉近，扭力上限為 lock。
+    // 低速急彎時外側輪本來就該轉得比較快，只對「多出來的」空轉上鎖，不然外側輪會被倒著拖、把車頭推出去；
+    // 速度快、甩尾或拉手煞車時恢復原本的鎖定，甩尾的手感不變
+    const free = (1 - smoothstep(DIFF_FREE[0], DIFF_FREE[1], Math.abs(this.speed))) * (1 - this.sliding) * (1 - clamp(handbrake, 0, 1));
+    const roll = new Map(this.wheels.map((w, i) => [w, w.grounded ? (contacts[i].vLong / r) * free : 0]));
     const couple = (a: Wheel[], b: Wheel[], lock: number) => {
-      const mean = (g: Wheel[]) => g.reduce((s, w) => s + w.angularVelocity, 0) / g.length;
+      const mean = (g: Wheel[]) => g.reduce((s, w) => s + w.angularVelocity - roll.get(w)!, 0) / g.length;
       const diff = mean(a) - mean(b);
       const move = Math.min(Math.abs(diff) / 2, (lock * dt) / (WHEEL_INERTIA * a.length)) * Math.sign(diff);
       for (const w of a) w.angularVelocity -= move;
@@ -617,6 +646,8 @@ export class VehicleSim {
       w.slideSpeed = Math.hypot(w.angularVelocity * this.car.wheelRadius - c.vLong, c.vLat);
       w.slip = clamp((s.rho - 1.1) / 2, 0, 1) * clamp(w.slideSpeed / 1.5, 0, 1);
     }
+    w.fx = fx;
+    w.fy = fy;
     return new Vector3().addScaledVector(w.normal, w.load).addScaledVector(c.heading, fx).addScaledVector(c.side, fy);
   }
 }
