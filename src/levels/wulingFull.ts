@@ -129,6 +129,8 @@ export function buildWulingFull(data: WulingFullRoad, chunks: Map<string, Uint16
       { name: '昆陽—武嶺', s: places.kunyang.s },
     ],
     buildings: data.buildings,
+    // 自由駕駛時翻過武嶺接著往大禹嶺開（src/world/trip.ts 的第一段前 3 km 和這裡重疊）
+    leg: { index: 0, count: 1, from: 0, prev: null, next: { id: 'trip-lanyang-0', at: road.length - 1400 } },
     modes: WULING_FULL_MODES,
   };
 }

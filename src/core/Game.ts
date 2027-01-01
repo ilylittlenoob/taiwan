@@ -8,7 +8,7 @@ import { GameAudio } from '../audio/GameAudio';
 import { installAtmosphere } from '../env/atmosphere';
 import { Environment } from '../env/Environment';
 import { SkyControl, type SkySettings } from '../env/SkyControl';
-import { mountainStation, stationAt, type Station } from '../env/stations';
+import { mountainStation, roadStation, stationAt, type Station } from '../env/stations';
 import { WeatherService } from '../env/WeatherService';
 import { Headlights } from '../env/Headlights';
 import { neutralInput } from '../input/bindings';
@@ -23,7 +23,7 @@ import type { Place } from '../city/search';
 import { Finder, HOME_RANGE, scout, type Here } from '../nav/Finder';
 import { lastExit, MOUNTAIN, planJourney, routeLength, TOWN, type Final, type Hop, type Plan, type Spot } from '../nav/journey';
 import { entrance, loadTown, type RouteGoal } from '../levels/cities';
-import { legId, loadById } from '../levels/registry';
+import { legId, loadById, tripEntry } from '../levels/registry';
 import { loadHighwayOptions, loadHighwaySave, MotorwayTrip, saveHighway, saveHighwayOptions, type HighwaySave } from './MotorwayTrip';
 import { HIGHWAY_MODES, legAt, loadLeg, ROUTES } from '../levels/highway';
 import { Traffic, type RoadPlayer } from '../traffic/Traffic';
@@ -35,7 +35,7 @@ import { TouchControls } from '../ui/TouchControls';
 import type { MenuItem, MenuPage } from '../ui/Menu';
 import { TANK } from '../vehicle/CarStatus';
 import type { Lot } from '../levels/types';
-import { kmAt, type LevelMode } from '../levels/types';
+import { kmAt, routeAt, type LevelDefinition, type LevelMode } from '../levels/types';
 import { clock, dropSave, RouteTimer, type RunPlan } from './RouteTimer';
 import { Atlas, FAR, HIDE, NoMap, toEN, toLatLng, type EN, type Target } from '../nav/atlas';
 import { cityLanding, headingOf, roadLanding, type Landing } from '../nav/spawn';
@@ -92,6 +92,17 @@ const NEAREST: Place = { name: '最近的國道', at: [NaN, NaN] };
 /** 短版武嶺關卡的起點（鳶峰）在台14甲全程的里程 */
 const YUANFENG = MOUNTAIN.find((m) => m.name === '鳶峰')!.s;
 const RECENT = 'taiwan-mountain-roads-recent';
+/** 下一段路：換段點（目前這段的里程）、該不該準備、到了沒 */
+interface Joint {
+  id: string;
+  transfer: boolean;
+  at: number;
+  near: boolean;
+  now: boolean;
+}
+/** 換段用：區域座標 (0, 0) 在全島座標的哪裡（x 向東、z 向南） */
+const seamOrigin = (def: LevelDefinition): [number, number] => (def.motorway ? def.motorway.leg.origin : [def.origin![0], -def.origin![1]]);
+
 const START_INDEX = 8;
 /** 主畫面一律是晴朗的早上；開始駕駛就換回玩家的設定 */
 const MORNING: SkySettings = { weather: '晴', time: 'custom', hour: 9, speed: 0 };
@@ -430,7 +441,7 @@ export class Game {
     await this.loadCar();
     const params = new URLSearchParams(location.search);
     const id = params.get('level');
-    const entry = LEVELS.find((l) => l.id === id) ?? LEVELS[0];
+    const entry = LEVELS.find((l) => l.id === id) ?? (id?.startsWith('trip-') ? tripEntry(id) : LEVELS[0]);
     await this.load(entry, entry.modes[0]);
     this.showTitle();
     // 掃描報告的「在遊戲中開啟」：?level=<id>&at=<里程公尺>&scan=1
@@ -1084,7 +1095,7 @@ export class Game {
       if (this.stuckTime > 1.5) this.resetCar();
       return;
     }
-    if (!this.finished && !road.closed && q.index >= road.samples.length - FINISH_MARGIN) {
+    if (!this.finished && !road.closed && !(level.def.leg?.next && (!this.timer || this.timer.plan.free)) && q.index >= road.samples.length - FINISH_MARGIN) {
       this.finished = true;
       this.hud.toast(`抵達終點：${level.def.name}`);
     }
@@ -1483,7 +1494,7 @@ export class Game {
     const o = def.city?.city.info.origin;
     const place = o ? stationAt(o.x + x, o.y - z)
       : def.motorway ? stationAt(250000 + def.motorway.leg.origin[0] + x, 2650000 - def.motorway.leg.origin[1] - z)
-        : def.neon ? stationAt(247000, 2744000) : mountainStation((def.baseAltitude ?? 3000) + y);
+        : def.neon ? stationAt(247000, 2744000) : def.leg ? roadStation(def.origin![0] + x, def.origin![1] - z, (def.baseAltitude ?? 0) + y) : mountainStation((def.baseAltitude ?? 3000) + y);
     this.weather.move(place);
     return place;
   }
@@ -2007,15 +2018,13 @@ export class Game {
    */
   private legs(at: number): void {
     const s = this.session!;
-    const leg = s.level.def.motorway?.leg;
-    if (!leg) return;
-    const road = s.level.road;
-    const last = leg.index + 1 >= leg.count;
-    // 路線終點：國1 高雄端接國3 北上、國3 汐止端接國1 南下（經國10／國88、國1 汐止段，畫面上直接接過去）
-    const end = road.length - (END_MARGIN + 20) * (road.length / road.segments);
-    if (!this.nextLeg && (last ? at > end - 3000 : at > leg.handoff - 3000)) {
-      const id = last ? legId(LOOP[leg.route] ?? leg.route, 0) : legId(leg.route, leg.index + 1);
-      const next: NonNullable<Game['nextLeg']> = (this.nextLeg = { id, level: null, delta: [0, 0], transfer: last, tick: 0, warm: false });
+    const { def, road } = s.level;
+    const joint = def.motorway ? this.motorwayJoint(at) : this.roadJoint(at);
+    // 中途掉頭：另一個方向準備好的那一段不要了
+    if (this.nextLeg && joint && joint.id !== this.nextLeg.id) this.dropLeg();
+    if (!this.nextLeg && joint?.near) {
+      const { id, transfer } = joint;
+      const next: NonNullable<Game['nextLeg']> = (this.nextLeg = { id, level: null, delta: [0, 0], transfer, tick: 0, warm: false });
       void loadById(id)
         .then((def) => {
           if (this.nextLeg !== next || this.session !== s) return;
@@ -2036,11 +2045,11 @@ export class Game {
                 later(step);
                 return;
               }
-              const o = def.motorway!.leg.origin;
-              next.delta = [o[0] - leg.origin[0], o[1] - leg.origin[1]];
+              const [a, b] = [seamOrigin(s.level.def), seamOrigin(def)];
+              next.delta = [b[0] - a[0], b[1] - a[1]];
               // 換段點在新一段的座標；先接上物理，之後每幾步預建一點
-              const p = level.road.point(next.transfer ? START_INDEX + 10 : level.road.nearestS(leg.handoff + leg.from - def.motorway!.leg.from), 0);
-              next.at = [p[0], p[2]];
+              const p = next.transfer ? level.road.point(START_INDEX + 10, 0) : road.point(road.nearestS(joint.at), 0);
+              next.at = next.transfer ? [p[0], p[2]] : [p[0] - next.delta[0], p[2] - next.delta[1]];
               level.physics(s.world);
               next.level = level;
             };
@@ -2062,8 +2071,48 @@ export class Game {
         void compiled.then(() => (next.upload = list));
       }
     } else if (next?.upload?.length && next.level && ++next.tick % 4 === 0) this.upload(next.upload, next.level);
-    if (next?.level && next.transfer && at >= end) this.transfer(next.level);
-    else if (next?.level && !next.transfer && at >= leg.handoff) this.swapLeg(next.level, next.delta);
+    if (!next?.level || !joint?.now || joint.id !== next.id) return;
+    // 還沒建好就先繼續開，重疊的路還有一公里多，等好了再換，那一幀不會卡
+    if (!next.warm && !next.transfer && Math.min(at, road.length - at) > 150) return;
+    if (next.transfer) this.transfer(next.level);
+    else this.swapLeg(next.level, next.delta);
+  }
+
+  /** 國道的下一段：near 該開始準備了，now 到了換段點 */
+  private motorwayJoint(at: number): Joint {
+    const { def, road } = this.session!.level;
+    const leg = def.motorway!.leg;
+    const last = leg.index + 1 >= leg.count;
+    // 路線終點：國1 高雄端接國3 北上、國3 汐止端接國1 南下（經國10／國88、國1 汐止段，畫面上直接接過去）
+    const end = road.length - (END_MARGIN + 20) * (road.length / road.segments);
+    return last
+      ? { id: legId(LOOP[leg.route] ?? leg.route, 0), transfer: true, at: end, near: at > end - 3000, now: at >= end }
+      : { id: legId(leg.route, leg.index + 1), transfer: false, at: leg.handoff, near: at > leg.handoff - 3000, now: at >= leg.handoff };
+  }
+
+  /** 雙向的長路線：往前、往回都接得下去。計時挑戰中不換 */
+  private roadJoint(at: number): Joint | null {
+    const { level, car } = this.session!;
+    const { leg } = level.def;
+    if (!leg || (this.timer && !this.timer.plan.free) || this.target?.route === level.def.id) return null; // 導航的目的地在這一段裡就不換
+    const p = level.road.at(this.roadIndex);
+    const v = car.velocity;
+    const along = v.x * p.fx + v.z * p.fz;
+    const ready = this.nextLeg?.id;
+    // 停著或很慢時維持原本的判斷
+    const ahead = Math.abs(along) > 2 ? along > 0 : ready ? ready === leg.next?.id : !leg.prev || at > leg.prev.at + 3000;
+    const to = ahead ? leg.next : leg.prev;
+    if (!to) return null;
+    const rest = ahead ? to.at - at : at - to.at;
+    return { id: to.id, transfer: false, at: to.at, near: rest < 3000, now: rest <= 0 };
+  }
+
+  private dropLeg(): void {
+    if (this.nextLeg?.level) {
+      this.scene.remove(this.nextLeg.level.root);
+      this.nextLeg.level.clear();
+    }
+    this.nextLeg = null;
   }
 
   /** 換段前先編譯新一段的 shader、上傳貼圖，換段那一幀才不會卡 */
@@ -2157,7 +2206,7 @@ export class Game {
     const s = this.session!;
     const old = s.level;
     this.nextLeg = null;
-    const ds = old.def.motorway!.leg.from - level.def.motorway!.leg.from;
+    const was = old.road.at(this.roadIndex).s;
     this.scene.remove(old.root);
     old.clear();
     s.level = level;
@@ -2178,7 +2227,15 @@ export class Game {
     this.roadIndex = level.road.nearest(s.car.position.x, s.car.position.z).index;
     this.map.setRoad(level.road);
     this.audio.setStreams(level.streams);
-    if (this.traffic instanceof Traffic) this.traffic.rebase(level.road, level.def, ds);
+    if (this.traffic instanceof Traffic) this.traffic.rebase(level.road, level.def, level.road.at(this.roadIndex).s - was);
+    if (level.def.leg) {
+      // 從選單重新選同一條路時要回到起點，所以目前這一段算是另一個關卡
+      s.entry = { ...s.entry, id: level.def.id, name: level.def.name, stops: undefined };
+      this.timer = null;
+      this.target = null;
+      this.finished = false;
+      this.navRoad = this.firstRoad = level.road;
+    }
   }
 
 /** 國道：門架收費、測速照相 */
@@ -2443,7 +2500,7 @@ export class Game {
       ].filter(Boolean).join('　');
     const street = level.place(this.me.x, this.me.z);
     if (street !== null) return street;
-    return def.kmStart === undefined ? `${(at / 1000).toFixed(1)} km` : `${def.route ?? ''} ${kmAt(def, at).toFixed(1)}K`;
+    return def.kmStart === undefined ? `${(at / 1000).toFixed(1)} km` : `${routeAt(def, at)} ${kmAt(def, at).toFixed(1)}K`;
   }
 
   private updateSound(dt: number, at: number, running: boolean): void {
@@ -2491,7 +2548,7 @@ export class Game {
     const road = this.session?.level.road;
     // 從檢查點出發：停在檢查點前 25 m
     if (timer && road && timer.plan.from > 0) this.roadIndex = Math.round(((timer.startS - 25) / road.length) * road.segments);
-    else this.roadIndex = START_INDEX;
+    else this.roadIndex = road && this.session!.level.def.start ? road.nearestS(this.session!.level.def.start) : START_INDEX;
     this.resetCar(true);
     const level = this.session?.level;
     if (level instanceof CityLevel && level.home) {

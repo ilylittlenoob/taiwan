@@ -60,6 +60,7 @@ export interface ScanResult {
   route?: string;
   kmStart?: number;
   /** 里程對照（國道、全程） */
+  roads?: LevelDefinition['roads'];
   kms?: [number, number][];
   length: number;
   issues: Issue[];
@@ -135,6 +136,8 @@ export function scanLevel(def: LevelDefinition, opts: ScanOptions = {}): ScanRes
   for (let i = 0; i < road.segments; i++)
     for (const t of [0, 0.5]) {
       const s = (i + t) * ds;
+      // 接著下一段的路：斷頭的幾公尺在換段點一公里外，車子到不了，旁邊的山坡不為它整地
+      if ((def.leg?.prev && s < 6) || (def.leg?.next && s > road.length - 6)) continue;
       for (const off of offsets) {
         const a = road.point(i, off);
         const b = road.point(i + 1, off);
@@ -280,6 +283,7 @@ export function scanLevel(def: LevelDefinition, opts: ScanOptions = {}): ScanRes
     route: def.route,
     kmStart: def.kmStart,
     kms: def.kms,
+    roads: def.roads,
     length: road.length,
     issues: found.list(),
     path,

@@ -1,7 +1,7 @@
 import { clamp } from '../core/math';
 import type { RoadPath } from './RoadPath';
 import type { TerrainField } from './TerrainField';
-import { sAtKm, type LevelDefinition, type Lot } from './types';
+import { routeAt, sAtKm, type LevelDefinition, type Lot } from './types';
 
 /** 路邊設施的自動配置規則。純計算，畫面由 RoadMesh 與 Props 負責。 */
 
@@ -202,9 +202,12 @@ export function planProps(
   const props: RoadProp[] = [];
 
   /** 位置被占用時往駕駛來向挪，確保標誌之間至少 14 m */
+  const ends = [...(level.tunnels ?? []).map(([a, b]) => [a - 40, b + 40]), ...(level.bridges ?? []).map(([a, b]) => [a - 20, b + 20])];
+  const per = road.length / road.segments;
   const place = (p: RoadProp) => {
     for (let i = p.index, tries = 0; tries < 30; i -= p.facing, tries++) {
       if (i < 6 || i > n - 7) return;
+      if (ends.some(([a, b]) => i * per >= a && i * per <= b)) continue; // 隧道與橋上沒有路肩可以立牌子
       if (props.some((o) => o.side === p.side && Math.abs(o.index - i) < 7)) continue;
       props.push({ ...p, index: i });
       return;
@@ -214,7 +217,14 @@ export function planProps(
   if (signs.summit) place({ kind: 'summit', index: n - 12, side: 1, facing: 1 });
 
   // 里程牌與登山口的位置固定，優先放
-  if (level.kmStart !== undefined)
+  for (const r of level.roads ?? []) {
+    const [a, b] = [r.kms[0][1], r.kms[r.kms.length - 1][1]];
+    for (let km = Math.ceil(Math.min(a, b)); km <= Math.max(a, b); km++) {
+      const s = sAtKm(r, km);
+      if (km >= 0 && s > r.from && s < r.to) place({ kind: 'km', index: Math.round(s / per), side: 1, facing: 1, text: String(km) });
+    }
+  }
+  if (level.kmStart !== undefined && !level.roads)
     for (let km = Math.ceil(level.kmStart); sAtKm(level, km) < road.length; km++)
       place({ kind: 'km', index: Math.round((sAtKm(level, km) / road.length) * road.segments), side: 1, facing: 1, text: String(km) });
   for (const t of level.trailheads ?? [])
@@ -256,9 +266,10 @@ export function planProps(
     });
   }
 
+  const routeText = (i: number) => (level.roads ? routeAt(level, i * per).replace('台', '') : signs.route);
   place({ kind: 'speed', index: 22, side: 1, facing: 1, text: String(signs.speedLimit) });
-  for (let i = 45; i < n - 30; i += 300) place({ kind: 'route', index: i, side: 1, facing: 1, text: signs.route });
-  for (let i = n - 60; i > 30; i -= 300) place({ kind: 'route', index: i, side: -1, facing: -1, text: signs.route });
+  for (let i = 45; i < n - 30; i += 300) place({ kind: 'route', index: i, side: 1, facing: 1, text: routeText(i) });
+  for (let i = n - 60; i > 30; i -= 300) place({ kind: 'route', index: i, side: -1, facing: -1, text: routeText(i) });
 
   if (signs.altitudeStep) {
     const alt = (i: number) => road.at(i).y + (level.baseAltitude ?? 0);

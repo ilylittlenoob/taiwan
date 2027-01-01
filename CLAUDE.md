@@ -14,6 +14,12 @@
 - `node tools/build-wuling-full.mjs [--refresh] [--range a-b]`：台14甲全程（霧社→武嶺）。`road.json`（道路、里程對照、地名、檢查點、OSM 建築）、`chunks/x_z.bin`（500 m 區塊，20 m 網格）、`far.bin`（100 m 遠景）；`--range` 只重算某段公里數的區塊
 - `node tools/fetch-highway.mjs [--refresh]` 下載國道 OSM 到 `data/osm/highway-*.json`；`node tools/build-highway.mjs [--route n1s|n3n] [--range a-b] [--no-terrain]` 產生 `public/levels/highway/`：國1 南下、國3 北上各一條（單一行車方向），交流道（以出口編號校正里程）、服務區、ETC 門架、測速、橋梁、隧道、隔音牆、匝道；1 km 近景區塊、10 km 遠景區塊。OSM 主線的缺口（缺 ref、標錯 ref 的路段）列在工具的 `PATCH`；縱坡限制 5%。DTM 用 `openDtm` 分塊讀取，不會整個全島載入
 
+- **全島底層**（`tools/world/`，遷移計畫在 `docs/台灣地圖遷移計畫.md`）：資料一律是 TWD97 TM2（EPSG:3826）公尺，放在 `public/world/`
+  1. `python3 tools/fetch-overture.py taiwan 119.9,21.85,122.1,25.35 transportation/segment divisions/division_area`（不提交）
+  2. `python3 tools/world/counties.py`：每個縣市有哪些 1 km 區塊；`python3 tools/world/build-roads.py`（約 1 分鐘）：全島單一路網 `roads/main.bin`（國道到鄉道），全部道路在 `data/world/roads.npz`（不提交）
+  3. `node tools/world/build-terrain.mjs [--county 宜蘭縣] [--chunks 278_2670] [--part k/4]`：地形區塊，四份平行約半分鐘。主要道路附近 20 m，其他 100 m
+  4. `node tools/world/build-trip.mjs [lanyang]`：由路網與地形產生可以開的山路 `trips/<代號>.json`；改了之後 `npm run scan -- --level trip-lanyang`（13 段，可用 `trip-lanyang-3` 只掃一段；自動駕駛一段約 8 分鐘）
+  5. `node tools/world/scan.mjs [--verbose]`：接縫、斷點、環島路線、和舊關卡的高度差，紅色要是 0（約 10 秒）
 - **城市關卡**（hsinchu、taipei＝臺北＋新北、taoyuan、taichung、tainan、kaohsiung）全部的設定在 `src/city/cities.json`：原點（TM2）、範圍、起點、地名、自動駕駛路線、地標，與路網的修正（`shift` 挪動、`drop` 拿掉、`lift` 抬高、`merge` 接起兩個節點、`flat` 把陡坡上的岔路口拉平）。遊戲與工具讀同一份。產生一個城市（都可帶城市代號，省略就是 hsinchu）：
   1. `python3 tools/fetch-overture.py <城市> <範圍>`：Overture 的道路、建築、土地使用、門牌、地點 → `data/overture/<城市>/`（不提交）
   2. `node tools/crop-dtm.mjs <城市>`：由 `data/dtm/`、`data/dsm/`（內政部 20 m，全島或分幅，解壓到子資料夾）裁出 `data/<城市>-dtm.bin.gz`（已提交，平常不用重跑）
@@ -80,6 +86,10 @@
 | 全島導航：任何城市、國道、山路之間都能導航（新竹→台北、台北→台中、高雄→武嶺…），自動接國道、下交流道、換城市地圖；搜尋涵蓋六個城市；「快轉到交流道前」 | 完成，待試玩。國6、台14（霧峰→霧社）沒有地圖，直接接過去 |
 | 導航：車機導航頁輸入地址、路名、地點（各城市的門牌，國道與山路選前方的交流道、服務區、景點）；駕駛畫面的小地圖、中控台螢幕、車機都有轉彎箭頭、距離、預估時間；抵達、結束導航、偏離重新規劃 | 完成，待試玩 |
 | 快速傳送、選擇出發地點：全螢幕地圖（點選、拖圖釘、搜尋地址、常用與最近地點）、車道與方向預覽、返回上一個位置、重置到最近道路、下載還沒有地圖的區域（只有本機開發伺服器） | 完成，待試玩（搖桿以模擬訊號測過；下載的區域建築較少，因為 OSM 的輪廓不全） |
+| 無縫台灣地圖：全島地形區塊、單一路網、掃描 | 底層完成（紅 0） |
+| 武嶺 → 大禹嶺 → 梨山 → 思源埡口 → 宜蘭市（149 km，和台14甲全程接在一起，往回開也可以，沒有載入畫面） | 道路與地形完成，待試玩；景點、建築、河川還沒做 |
+| 台中 → 國3 → 國6 → 埔里 → 霧社；宜蘭、花蓮、台東全縣；南迴 | 未開始 |
+| 台14甲景點重做（`docs/台14甲景點確認清單.md`） | 等使用者確認座標與照片，先做武嶺 |
 | 服務區建築內部（加油車道、換車車庫） | 進行中（`levels/serviceArea.ts` 配置寫好，還沒接上） |
 | 四台原創賽博龐克車（夜刃、赤雷、風城、玄武）：Blender 腳本建模、四級精細度、剪刀門／一般車門、主動尾翼、會動的儀表螢幕與類比指針、全息地圖、底盤燈、可升降懸吊、混合動力 | 完成，待使用者看圖與試玩後修改 |
 | 其他十三台車改用 Blender 重做（外觀、內裝、指針儀表、四級精細度；掀燈、可動尾翼）；四台原創車減面後的破碎反光一起修好 | 完成，待試玩。AI 車流沒有重做 |
@@ -178,6 +188,7 @@ src/
     home.ts HomeModel.ts  家的配置與外觀參數（HOME_STYLE）
     kit.ts landmarks.ts LandmarkModels.ts  共用材質與模型、地標
     boxes.ts           方塊建築（國道兩旁共用）、新竹天際線 Skyline
+  world/               全島底層（純計算）：chunks.ts 1 km 區塊的格式、network.ts 單一路網與找路、trips.ts 地點與環島路線、trip.ts 把路線切成一段一段的關卡
   neon/                「新竹 2087」（獨立地圖，和 city/ 的新竹互不影響，只共用路網與車流的程式）
     layout.ts plan.ts    路網、基地、整區的配置（純計算，`planNeon(精細度)`）；buildings.ts modules.ts structures.ts 建築、立面模組、城門與高架；shops.ts 一樓的未來風店面（門面形狀、室內零件、立體投影 `ghost`）；megatower.ts 大條道路旁的超高大樓（基地在 `layout.ts` 的 `landmarks` 先留）
     mesh.ts kit.ts       網格產生器；招牌、燈管等零件，擺零件的同時登記光源與碰撞體
@@ -277,6 +288,7 @@ tests/
 - **驅動模組**（`cars/types.ts`）：`drive.awd.active` 電子分配（後輪打滑或要求的驅動力超過後輪抓地時把扭力移到前輪，`rate` 為分配速度）、`drive.awd.modes` 自訂驅動模式名稱與前輪分配（`rwd: true` 為兩驅）、`rearSteer` 四輪轉向、`dct` 雙離合（換檔不切斷動力）、`electric` 單速電動、`hybrid` 混合動力（曲線是總輸出）、`suspension.lift` 依驅動模式升降車高、`auto` 設定成自排時改用的另一組變速箱。各模組的行為在 `tests/modules.test.ts`。
 - **隨機**一律用 `math.ts` 的固定種子亂數，場景每次要相同。
 - **新增關卡**＝新增一個 `LevelDefinition` 並加進 `LEVELS`（`registry.ts`），關卡專屬邏輯不要寫進 Game。開發時可用 `/?level=test` 指定標題畫面的關卡。
+- **雙向的長路線**（`def.leg`，`src/world/trip.ts`）：每段 12 km，前後重疊 3 km，`Game.roadJoint` 依行進方向在背景準備前一段或後一段，到 `at` 里程時 `swapLeg` 換過去。台14甲全程的尾端接 `trip-lanyang-0`，重疊的 3 km 沿用舊的路面，昆陽、武嶺的停車場兩邊要在同一個位置。計時挑戰與導航中不換段。途中換省道的里程、路線牌在 `def.roads`（`kmAt`、`routeAt`）。看 `tests/world.test.ts`。
 - **長路線**＝`LevelDefinition.stream`。建構函式都收 `Span`（取樣點範圍），分段建出來要和整條一起建完全相同：亂數以每組的起點當種子，不可跨段共用一個亂數。共用的材質與模型標 `userData.shared`，段落釋放時不 dispose。worker 會自己 `loadLevel` 再 `levelCore`，所以純計算的部分不可依賴主執行緒的狀態（例如 `ATMO`）。車子放到新位置前呼叫 `level.prepare(x, z)`。
 - **檢查點**：`LevelDefinition.checkpoints` 與 `LevelEntry.stops`（選單用）要一致；成績與存檔在 localStorage（`RouteTimer.ts`）。
 - **路邊設施不要手動擺**：改 `roadside.ts` 的規則，關卡資料只給參數。國道的設施在 `planMotorwayProps`，邊緣在 `planMotorwayEdges`。

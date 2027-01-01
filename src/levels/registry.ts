@@ -10,6 +10,7 @@ import { TEST_LEVEL } from './testTrack';
 import type { LevelDefinition, LevelMode } from './types';
 import { loadNeon } from '../neon';
 import { NEON_MODES } from '../neon/modes';
+import { loadTripLeg, TRIP_MODES } from '../world/trip';
 import { loadWuling, WULING_MODES } from './wuling';
 import { loadWulingFull, WULING_FULL_MODES } from './wulingFull';
 
@@ -35,7 +36,7 @@ export async function loadLevel(entry: LevelEntry): Promise<LevelDefinition> {
   const def = await entry.load();
   try {
     // 國道的分段用分段自己的 id（highway-n1s-3）
-    const res = await fetch(`${import.meta.env.BASE_URL}levels/${def.motorway || def.city ? def.id : entry.id}/fixes.json`);
+    const res = await fetch(`${import.meta.env.BASE_URL}levels/${def.motorway || def.city || def.leg ? def.id : entry.id}/fixes.json`);
     if (res.ok && res.headers.get('content-type')?.includes('json')) def.fixes = (await res.json()) as LevelDefinition['fixes'];
   } catch {
     // 沒有修正檔
@@ -58,6 +59,13 @@ export const LEVELS: LevelEntry[] = [
     modes: WULING_FULL_MODES,
     stops: ['霧社', '清境', '翠峰', '鳶峰', '昆陽', '武嶺'],
     load: loadWulingFull,
+  },
+  {
+    id: 'lanyang',
+    name: '武嶺 → 大禹嶺 → 梨山 → 宜蘭',
+    description: '台14甲、台8、台7甲、台7，149 公里真實道路與地形：下大禹嶺，沿中橫到梨山，翻過思源埡口，順著蘭陽溪到宜蘭市。途中沒有載入畫面，往回開可以一路回到霧社。',
+    modes: TRIP_MODES,
+    load: () => loadTripLeg('lanyang', 0),
   },
   {
     id: 'highway',
@@ -131,10 +139,17 @@ export interface LevelCore {
   corridor: Corridor | null;
 }
 
+/** 全島路網產生的山路中的一段：trip-<路線>-<段> */
+export function tripEntry(id: string): LevelEntry {
+  const [, trip, leg] = /^trip-(\w+)-(\d+)$/.exec(id)!;
+  return { id, name: LEVELS.find((l) => l.id === trip)?.name ?? trip, description: '', modes: TRIP_MODES, load: () => loadTripLeg(trip, Number(leg)) };
+}
+
 /** 依 id 讀取關卡；國道的每一段是 highway-<路線>-<段> */
 export async function loadById(id: string): Promise<LevelDefinition> {
   const leg = /^highway-(\w+)-(\d+)$/.exec(id);
   if (leg) return loadLevel({ id, name: '', description: '', modes: HIGHWAY_MODES, load: () => loadLeg(leg[1], Number(leg[2])) });
+  if (id.startsWith('trip-')) return loadLevel(tripEntry(id));
   const entry = LEVELS.find((l) => l.id === id);
   if (!entry) throw new Error(`沒有關卡 ${id}`);
   return loadLevel(entry);

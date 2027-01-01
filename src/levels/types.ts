@@ -100,6 +100,14 @@ export interface LevelDefinition {
   /** 里程對照 [s, 公里]，有值時取代 kmStart + s 的換算 */
   kms?: [number, number][];
   buildings?: Building[];
+  /** 途中換了省道的長路線：里程與路線牌依路段不同，優先於 kms、route */
+  roads?: RoadSection[];
+  /** 橋 [起, 訖] 里程（公尺）：底下不填土、立橋墩 */
+  bridges?: [number, number][];
+  /** 前後接著別的關卡，開過去不用載入畫面 */
+  leg?: LegInfo;
+  /** 從這個里程出發；省略就是路的起點 */
+  start?: number;
   /** 國道：多車道單向、中央分隔與隔音牆、交流道與設施，以及換段資訊 */
   motorway?: MotorwayInfo;
   /** 山路：有雙向來車 */
@@ -116,6 +124,24 @@ export interface LevelDefinition {
   fixes?: LevelFixes;
 }
 
+/** 一條路上由哪裡到哪裡是哪條省道；里程各算各的，可以遞減 */
+export interface RoadSection {
+  ref: string;
+  from: number;
+  to: number;
+  kms: [number, number][];
+}
+
+/** 長路線的換段資訊（浮動原點）：開到 at 里程就換成那一段 */
+export interface LegInfo {
+  index: number;
+  count: number;
+  /** 這一段的里程 0 在整條路線上的里程 */
+  from: number;
+  prev: { id: string; at: number } | null;
+  next: { id: string; at: number } | null;
+}
+
 export interface LevelFixes {
   /** 加深切削的路段：里程與長度（公尺） */
   cuts: { s: number; length: number }[];
@@ -123,9 +149,14 @@ export interface LevelFixes {
   props: Record<string, number>;
 }
 
+/** 里程 s 在哪條省道上 */
+export const sectionAt = (def: Pick<LevelDefinition, 'roads'>, s: number): RoadSection | null => def.roads?.find((r) => s < r.to) ?? def.roads?.at(-1) ?? null;
+/** 目前的路線編號 */
+export const routeAt = (def: Pick<LevelDefinition, 'roads' | 'route'>, s: number): string => sectionAt(def, s)?.ref ?? def.route ?? '';
+
 /** 里程 s（公尺）換成公里數；有里程對照表時用表內插（真實里程牌不一定等距） */
-export function kmAt(def: Pick<LevelDefinition, 'kmStart' | 'kms'>, s: number): number {
-  const t = def.kms;
+export function kmAt(def: Pick<LevelDefinition, 'kmStart' | 'kms' | 'roads'>, s: number): number {
+  const t = sectionAt(def, s)?.kms ?? def.kms;
   if (!t?.length) return (def.kmStart ?? 0) + s / 1000;
   let i = 0;
   while (i < t.length - 2 && t[i + 1][0] < s) i++;

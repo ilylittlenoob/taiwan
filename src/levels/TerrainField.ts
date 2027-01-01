@@ -37,7 +37,7 @@ export class TerrainField {
 
   constructor(
     private readonly road: RoadPath,
-    def: Pick<LevelDefinition, 'macro' | 'terrain' | 'lots' | 'motorway' | 'tunnels'>,
+    def: Pick<LevelDefinition, 'macro' | 'terrain' | 'lots' | 'motorway' | 'tunnels' | 'bridges'>,
   ) {
     const macro = (this.macro = def.macro!);
     this.deck = elevated(road, def, macro);
@@ -144,10 +144,10 @@ function inTunnels(road: RoadPath, tunnels: [number, number][] = []): Uint8Array
 }
 
 /** 國道的橋梁裡，橋面離原地形 3 m 以上的取樣點（前後各多算 6 點，橋台處也不填土） */
-function elevated(road: RoadPath, def: Pick<LevelDefinition, 'motorway'>, macro: (x: number, z: number) => number): Uint8Array {
+function elevated(road: RoadPath, def: Pick<LevelDefinition, 'motorway' | 'bridges'>, macro: (x: number, z: number) => number): Uint8Array {
   const n = road.samples.length;
   const out = new Uint8Array(n);
-  const bridges = def.motorway?.bridges;
+  const bridges = def.motorway?.bridges ?? def.bridges?.map(([from, to]) => ({ from, to }));
   if (!bridges?.length) return out;
   const per = road.length / road.segments;
   const raw = new Uint8Array(n);

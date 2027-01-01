@@ -180,6 +180,7 @@ export async function openDtm(dir, cache = 48) {
     },
     sample(x, y) {
       const t = blocks.get(key(Math.floor(x / BLOCK), Math.floor(y / BLOCK)));
+      if (t === null) return NaN; // 整塊在檔案範圍外（海）
       if (!t) throw new Error(`DTM 區塊 (${x.toFixed(0)}, ${y.toFixed(0)}) 還沒讀入`);
       return sampleDtm([t], x, y);
     },

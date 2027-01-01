@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Level, LEVELS, loadLevel, type LevelEntry } from '../Level';
 import { HIGHWAY_MODES, legCount, legId, loadLeg } from '../highway';
+import { legCountOf, loadTripLeg, TRIP_MODES } from '../../world/trip';
 import { citySetup } from '../../city/landmarks';
 import type { CityTileData } from '../../city/CityData';
 import { bridgeLines, expressways } from '../../city/bridges';
@@ -122,6 +123,13 @@ export async function main(argv: string[]): Promise<number> {
   const want = arg('level') || 'all';
   localFetch();
   let entries = want === 'all' ? LEVELS : LEVELS.filter((l) => l.id === want);
+  // 全島路網的山路：--level trip-lanyang（整條）或 trip-lanyang-3
+  const trip = /^trip-(\w+?)(?:-(\d+))?$/.exec(want);
+  if (trip) {
+    const count = await legCountOf(trip[1]);
+    const legs = trip[2] === undefined ? [...Array(count).keys()] : [Number(trip[2])];
+    entries = legs.map((k) => ({ id: `trip-${trip[1]}-${k}`, name: `${trip[1]} 第 ${k + 1}／${count} 段`, description: '', modes: TRIP_MODES, load: () => loadTripLeg(trip[1], k) }));
+  }
   // 國道的分段：--level highway-n1s（整條）或 highway-n1s-3（第 4 段）
   const leg = /^highway-(\w+?)(?:-(\d+))?$/.exec(want);
   if (!entries.length && leg) {

@@ -18,3 +18,5 @@ data/models/
 data/human/
 data/anime/
 data/osm/lanes-*.json
+# 可以重新產生（tools/world/build-roads.py）
+/data/world
