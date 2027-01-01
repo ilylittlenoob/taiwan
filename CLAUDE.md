@@ -23,8 +23,10 @@
   6. `python3 tools/build-address.py <城市>`：導航搜尋用的門牌與地點 `address.txt`、`places.txt`
   7. `python3 tools/build-nocar.py <城市>`：禁止汽車的路段 `nocar.json`（傳送時避開）。**重跑 4 之後一定要再跑**（測試會比對路段數）
   8. `node tools/build-walks.mjs <城市> …`：人行道，寫進 `roads.json` 的 `walks`（1～3.5 分鐘，可以三個城市平行）。**重跑 4、5 之後一定要再跑**，不然整座城市沒有人行道、也沒有行人
-  9. `npm run scan -- --level <城市>`（很久，可用 `--no-drive --part k/n` 平行、`--drive-only`）紅色要是 0
+  9. `python3 tools/fetch-lanes.py <城市>`（Overpass，常忙線，可重跑）下載車道數、速限、轉向車道與轉向限制 → `data/osm/lanes-<城市>.json`（不提交）；`node tools/build-lanes.mjs <城市>` 寫進 `roads.json` 的 `traffic`。**重跑 4 之後一定要再跑 build-lanes**；沒有資料的路依等級與路寬推估
+  10. `npm run scan -- --level <城市>`（很久，可用 `--no-drive --part k/n` 平行、`--drive-only`）紅色要是 0
   樓高＝DSM − DTM，量不到的小房子跟鄰屋，再不行才依地區推估
+- `npm run sim-traffic -- --city <城市> [--minutes 30] [--player parked|drive|none] [--hour 8]`：市區車流模擬（Node），統計互撞、撞上停著的玩家、闖紅燈、卡死、逆向；`--road hill|highway` 是台14甲與國道，`--player parked|drive|wrong|weave`。改 `junctions.ts`、`lanePath.ts`、`CityTraffic.ts`、`Traffic.ts` 後要跑：「撞上停著的玩家」「闖紅燈」「逆向」要是 0，互撞 30 分鐘在個位數。遊戲裡按 F6 看每台車的路徑、TTC、目標速度與決策
 - 「新竹 2087」有兩個關卡：`hsinchu-2087` 是整個新竹市＋竹北市（資料在 `public/levels/neon/`，和城市關卡同一套工具，代號 `neon`：`fetch-overture`、`crop-dtm` 用新竹的資料，接著 `build-city.py neon` → `bake-city.mjs neon` → `infill.py neon` → `build-nocar.py neon` → `build-walks.mjs neon`；只改 `shift` 時從 `bake-city` 開始，後三步一定要重跑），`hsinchu-2087-street` 是手工安排的東門街（`node tools/fetch-neon.mjs` 產生 `src/neon/roads.json`，已提交）。真實的只有街道與房屋輪廓，高度、外觀、招牌、光源都由 `src/neon/` 在執行時產生。掃描：`npm run scan -- --level hsinchu-2087`（靜態檢查分三份約 5 分鐘，另有五條自動駕駛）、`--level hsinchu-2087-street`
 - `node tools/fetch-region.mjs <緯度> <經度>`：下載還沒有地圖的地方（Overpass，半徑 2 km），`tools/region.py` 轉成 Overture 的欄位後沿用城市的建置工具，存到 `data/regions/region-…/`（不提交、不打包）。遊戲裡「下載此區域」經由 `vite.config.ts` 的 `/__regions` 執行它；缺 DTM 時用平地並標示「地形非真實」
 - `node tools/crop-dsm.mjs`：由 `data/dsm/`（全島一個 tif 或各縣市分幅）算出國道兩側建築的實測高度 `data/highway-dsm.bin.gz`（已提交）。可以分批：這次沒涵蓋的格子保留原有內容。全線 419／419 格都是實測；重跑後要再跑 `build-scenery.py`
@@ -87,6 +89,9 @@
 | 新地圖「新竹 2087」：東門城前 200 公尺的一條街與圓環（迎曦門、騎樓店面、空橋、高架、空中交通、行人撐傘、招牌光源、濕路面倒影；深夜小雨、黃昏雨後、深夜暴雨、黎明濃霧） | 第一段完成，待使用者看圖確認後再擴大（紅 0）。未在真機量過 fps |
 | 「新竹 2087」擴大到整個新竹市與竹北市（19.5 × 19.5 km）：真實街道、房屋輪廓全部改成未來風，車子附近才換成有騎樓與店面的精細版；行人、飛行車、四種時段；原本的東門街保留為另一個關卡 | 完成，待試玩（紅 0）。沒有做頭前溪、車站等地標的專屬造型 |
 | 城市與 2087 的正規人行道（緣石、地磚、導盲磚、轉角、巷口的行人穿越線），行人只走人行道；低畫質的車輛模型不再穿模 | 完成，待試玩 |
+| 低速急彎全油門不加速（差速器、循跡控制、一檔離合器） | 完成，待試玩。`tests/lowspeed.test.ts` 每台車 0～30 km/h × 方向盤 0／50／100% |
+| 台灣交通系統：車道層級路網、同步號誌（黃燈、全紅、左轉箭頭、行人倒數、深夜閃光、連續綠燈）、IDM＋MOBIL、機車鑽車縫與兩段式左轉、依碰撞時間閃避玩家、山路對向車、F6 面板 | 完成，待試玩 |
+| 四台新車：Apex F、Zero Custom（改裝系統）、Dirt Hunter、Volt X | 進行中，一次一台，每台等使用者確認 |
 | 改車與賺錢 | 未開始 |
 | 天氣與時間：十種天氣、Open-Meteo 即時同步（十四個固定觀測點）、台灣現在時間、自訂時刻、時間流速到 600 倍；真實的太陽、月亮（月相）、星空；路面逐漸濕、乾、積雪；雷雨 | 完成，待試玩 |
 | 玩法：限時、撞擊扣分、過彎加分；對向來車、機車、落石 | 未開始 |
@@ -163,6 +168,7 @@ src/
     walks.ts stroll.ts walkPlan.ts  人行道的形狀、行人怎麼走、哪裡有人行道（後者只給 tools/build-walks.mjs 用）
     CityPeople.ts      人行道上的行人（2087 也用）
     CityLevel.ts CityTraffic.ts navMap.ts cityScan.ts  關卡、市區車流、導航地圖、掃描
+    junctions.ts lanePath.ts crosswalk.ts SignalLights.ts trafficSim.ts  路口與號誌時相、車道與過路口的曲線、行人過馬路、燈、車流模擬
     home.ts HomeModel.ts  家的配置與外觀參數（HOME_STYLE）
     kit.ts landmarks.ts LandmarkModels.ts  共用材質與模型、地標
     boxes.ts           方塊建築（國道兩旁共用）、新竹天際線 Skyline
@@ -214,6 +220,9 @@ tests/
 - **跨城市導航**：`src/nav/journey.ts`（純計算）由最後的目的地決定這張地圖上要開到哪裡（`Hop`），`Game.follow` 每次換地圖都重算，`Game.connect` 在接點換地圖。城市與國道的接點在 `src/nav/links.json`，改了路網、`cities.json` 的 `joins`（被地圖邊界切斷的匝道）或國道後要跑 `node tools/build-links.mjs`。從國道哪裡下去由 `scoutWorker.ts` 在背景算（要載入整座城市的街道，不可在主執行緒）；換到城市後車子還在國道上，路線經過的國道路段在 `CityWorld.pass`，不會又跳回國道關卡。搜尋在 `Finder.ts`。`tests/journey.test.ts` 檢查三十種城市組合。
 - **導航**：目的地離家 60 m 內一律當作「家」，不可顯示地址，也不可存進最近的目的地。車機導航輸入的文字不可送到任何網站。目的地在路的中間：`planRoute` 算到那裡為止（`tests/city.test.ts`）。
 - **傳送**：所有傳送（出發地點、快速傳送、返回、重置）都走 `Game.spawnAt(lat, lng, heading?, 選項)` 或它底下的 `travel`，不可自己搬車。出生點由 `nav/spawn.ts` 決定（車道中央、行車方向、離路口 15 m、避開橋、隧道、國道主線與禁止汽車的路，`special` 才放行），路面碰撞體載入後才放車，15 秒（`Budget`）沒好就回原位。改路網、`spawn.ts` 後看 `tests/spawn.test.ts`（30 個出生點用真正的車輛物理）。
+- **號誌與路口**：`city/junctions.ts`（純計算）把靠得近的節點併成一個路口（`Junction`），時相、全紅、左轉箭頭、行人綠燈、幹道連續綠燈都由 `lightOf`、`walkOf` 算，燈（`SignalLights.ts`）、車流、行人（`crosswalk.ts`）讀同一份，不可各自計時。路口裡面的短路段（`inner`）不設燈號，進來的車才不會停在路口中間。`Zone` 是車子要一次通過的一塊，沒有號誌的岔路口也有。看 `tests/trafficSim.test.ts`。
+- **車道**：橫向位置一律用 `lanePath.ts` 的 `laneAt`（各處的路寬與左邊界不同）。對向的單行道畫得太近、或前面接成一條路時，`Edge.left`、`lefts` 把內側車道往右縮，不然兩個方向會對撞；標線（`tile.ts`）也讀它。停止線 `planCurve` 會再退到不擋橫向車道的地方。
+- **市區車流**（`CityTraffic.ts`）：進路口要先拿到通行權（`request`、`holds`），出口塞住不進去；拿到才走，所以不會在路口裡相撞。玩家是 `PlayerCar`，和一般車一樣被偵測（`foresee` 算 TTC，門檻在 `traffic/drive.ts` 的 `TTC`），煞車不超過 `BRAKE_LIMIT`。停著的玩家：按喇叭、等、`around` 借道繞過。150 m 內才有剛體，更遠的四步動一次。車子只在看不到的地方出現與收掉（`seen`）。
 - **地址查詢**：只有「選擇出發地點／快速傳送」按下「搜尋」時才會送到 Nominatim（內建門牌找不到才送），不可邊打字邊查，每秒最多一次，結果存快取；換別家就實作 `Geocoder` 並改 `StartMap` 的 `Chain`。搜尋與最近地點只存在 localStorage，不進存檔；家附近（`HIDE`）的一律不存，只顯示「家」。
 - **天氣**：場景一律讀 `env.preset`（每幀會變），不要讀 `mode.env`（關卡原本的設定）。天氣服務只能送 `stations.ts` 的固定座標。加法混色的 ShaderMaterial 不可寫入 alpha，畫面會出現暗斑。
 - **DTM 保留路堤、不含橋面**：從路堤下穿過的路，`build-city.py` 用兩側地面的高度（箱涵）；橋頭凹陷會填平。改這些規則後要重跑 `bake-city.mjs` 與新竹掃描（靜態＋六條自動駕駛）。
@@ -255,7 +264,7 @@ tests/
 - **國道的橋與隧道**：高架段（`TerrainField.deck`）地形不墊高，橋墩由 `Bridges.ts` 依路廊高度擺；隧道（`TerrainField.tunnel`）山體保留在隧道上方，國道用 `tunnelBores` 雙孔。服務區是 `Lot`（kind 'service'），那一側的護欄改成 'open'，停車場地面用 `lotSurfaces`（畫面與碰撞同一份）。國道各段的修正檔在 `public/levels/highway-<路線>-<段>/fixes.json`。
 - **撞擊**：車流平常是運動學，`src/traffic/Crash.ts` 在快撞上時換成動態剛體，讓 Rapier 依質量（`MASS`）交換動量，兩邊都會彈開；撞開後由 `tumble` 換算回里程，後車會停下來，站得好好的就開回車道。機車連人帶車飛出去（`throwRider`）。會動的碎片用 `DEBRIS_GROUP`，靜態碰撞體的篩選一律用 `SOLID`。街上的東西由 `Breakables` 在車子靠近時才建碰撞體，撞斷後從實例網格拿掉並記在 `broken`；新增撞得斷的東西＝`CityStream.spots` 給 `kind`，再到 `BODY` 填尺寸與質量。武嶺與國道的樹在護欄外，碰不到。看 `tests/crash.test.ts`。
 - **換地圖不可跳載入畫面**：城市→國道（`Game.gateway`、`enterHighway`）、國道→城市（`enterCity`）都先由 `Ahead` 在背景準備，換過去時車子用 `VehicleSim.move` 搬到新的物理世界，天空與鏡頭延續（`Game.enter`）。還沒準備好就繼續開，快到地圖邊緣才退回載入畫面。背景要做的重工作一律寫成 generator 分步做，一步不可超過幾十毫秒。
-- **國道玩法**：`MotorwayTrip`（純計算、有測試）管通行費、罰單、守法模式扣分與存檔格式；油量用 `CarStatus.floor`（國道開油量系統時為 0）。車流在 `src/traffic/Traffic.ts`（車款的尺寸、比例在 `models.ts`，外型由 Blender 建；`Fleet.ts` 依距離換三級精細度）：IDM 跟車、沒有物理（運動學碰撞體），換段用 `rebase`、換路線用 `reset`；行為看 `tests/traffic.test.ts`。
+- **國道玩法**（山路的雙向車流也是 `Traffic.ts`，關卡填 `traffic: true` 就有，可在設定關掉）：`MotorwayTrip`（純計算、有測試）管通行費、罰單、守法模式扣分與存檔格式；油量用 `CarStatus.floor`（國道開油量系統時為 0）。車流在 `src/traffic/Traffic.ts`（車款的尺寸、比例在 `models.ts`，外型由 Blender 建；`Fleet.ts` 依距離換三級精細度）：IDM 跟車、沒有物理（運動學碰撞體），換段用 `rebase`、換路線用 `reset`；行為看 `tests/traffic.test.ts`。
 - **國道換段不可卡**：下一段用 `Level.steps` 分成好幾個工作建，`Level.warm` 每幾步預建換段點附近一段，最後用 `Game.upload` 分批以真材質畫到 64×64 的畫布（ANGLE 第一次真的畫才轉換頂點資料）。改這裡要在瀏覽器量換段那一幀（窗格要看得到）。
 - **國道的浮動原點**：`highway.ts` 把路線切成 24 km 一段（前後重疊 3 km），每段的座標原點在該段中心。開到換段點前 3 km 在背景建好下一段，到換段點時 `Game.swapLeg` 換掉關卡並用 `VehicleSim.shift`、`ChaseCamera.shift` 平移車子與鏡頭。跨段的資料（通行費、罰單）一律用路線里程 `leg.from + s`（`MotorwayTrip`）。
 - **地形高度**：路旁 26 m 內一律由 `Corridor` 決定，不要再直接讀 `TerrainField` 擺東西。地形網格在坡面底下壓低 1.6 m，近路網格 48 格、其他 16／8／4 格（都整除 48），相鄰網格邊界頂點對齊較粗的一邊，不會有接縫。地面碰撞體就是畫面上的路緣坡面網格（`Level.groundGeometries()`）。

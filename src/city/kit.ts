@@ -266,7 +266,8 @@ export class CityKit {
   readonly plants: THREE.Material;
   readonly props: THREE.Material;
   /** 路燈與號誌的燈面：顏色由 instanceColor 或頂點色決定，不受光 */
-  readonly bulbs = new THREE.MeshBasicMaterial({ vertexColors: true });
+  // 顏色由實例決定：沒有頂點顏色的形狀開 vertexColors 會變成全黑
+  readonly bulbs = new THREE.MeshBasicMaterial();
   readonly lampGlow = new THREE.MeshBasicMaterial({ color: 0xffd9a0 });
   /** 路燈照在地面的光暈：不算真的光源，貼著地面加亮 */
   readonly pool = new THREE.MeshBasicMaterial({ vertexColors: true, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -60 });

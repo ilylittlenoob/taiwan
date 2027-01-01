@@ -55,6 +55,8 @@ export interface CityVehicle {
   a: number;
   /** 橫移時車頭斜多少 */
   slant: number;
+  /** 在路口中間停了多久；倒車讓開也算 */
+  mire: number;
   /** 決定好的加速度，a 會在短時間內追上它 */
   want: number;
   /** 里程與實際移動距離的比例 */
@@ -143,6 +145,8 @@ const POINTS = 46;
 const STUCK = 150;
 /** 車道太窄，公車、貨車會車時過不去 */
 const slim = (e: Edge) => e.cls > 4 || (e.half - (e.oneway ? 0.5 + e.left : parkable(e) ? 2.5 : 0.4)) / usable(e) < 3;
+/** 機車側身可以擠過去的程度 */
+const SQUEEZE = -0.35;
 /** 兩台車貼得多近（公尺，負的是重疊） */
 const TOUCH = [0.03, 0, -0.03, -0.06, -0.12, -0.2, -0.3, -0.45];
 const STRIDE = 5;
@@ -295,9 +299,12 @@ export class CityTraffic {
       }
       if (!this.move(v, h)) continue;
       // 看不到的地方，在路口中間卡太久的先收掉，不要拖住整個路口
-      const mired = !!v.curve?.zone && v.wait > 45;
-      if ((d > this.far + 90 || mired || (v.wait > STUCK && !this.waiting(v))) && !this.seen(v.pose.x, v.pose.y, v.pose.z)) {
-        if (mired || v.wait > STUCK) this.stats.stuck++;
+      v.mire = v.curve?.zone && v.v < 0.5 ? v.mire + h : 0;
+      const mired = v.mire > 45;
+      // 開到死巷底：當作到家了
+      const home = v.why === '路的盡頭' && v.wait > 15;
+      if ((d > this.far + 90 || mired || home || (v.wait > STUCK && !this.waiting(v))) && !this.seen(v.pose.x, v.pose.y, v.pose.z)) {
+        if (mired || (v.wait > STUCK && !home)) this.stats.stuck++;
         this.remove(v);
       }
     }
@@ -482,8 +489,8 @@ export class CityTraffic {
       if (dx * dx + dz * dz > reach * reach) continue;
       const along = Math.cos(o.pose.yaw - v.pose.yaw);
       // 幾台互相擋住：不再多留空隙，貼著慢慢過
-      const tight = v.wait > 2 && v.v < 0.8 && !o.crash.free && this.circle(v, o);
-      const g = this.meets(v, this.box(o), o.pose.y, tight ? -0.04 : along < -0.5 ? 0.08 : v.scooter || o.scooter ? 0.15 : v.laneTo !== v.lane ? 0.5 : 0.25);
+      const tight = v.v < 0.8 && !o.crash.free && ((v.wait > 2 && this.circle(v, o)) || (v.mire > 8 && o.v < 0.2));
+      const g = this.meets(v, this.box(o), o.pose.y, tight ? (v.mire > 12 && (v.scooter || o.scooter) ? SQUEEZE : -0.04) : along < -0.5 ? 0.08 : v.scooter || o.scooter ? 0.15 : v.laneTo !== v.lane ? 0.5 : 0.25);
       // 斜斜開過來的車：照現在的速度會在同一個時間到同一個地方，後來的先讓
       if (g === null && Math.abs(Math.sin(o.pose.yaw - v.pose.yaw)) > 0.35 && o.v > 1.5 && v.v > 1.5 && v.id > o.id && !o.crash.free) {
         for (const t of [0.5, 1, 1.5]) {
@@ -877,7 +884,8 @@ export class CityTraffic {
     const lowest = -half + v.width / 2 + 0.2;
     const highest = half - v.width / 2 - (!e.oneway && parkable(e) ? 2.5 : 0.15);
     const pass = until - v.s + 4;
-    const list = [mid - need, mid + need].filter((x) => x >= lowest && x <= highest).sort((a, b) => Math.abs(a - now) - Math.abs(b - now));
+    // 有空間就離遠一點（彎道上才不會擦到），沒有再貼近
+    const list = [0.35, 0].flatMap((m) => [mid - need - m, mid + need + m]).filter((x) => x >= lowest && x <= highest).sort((a, b) => Math.sign(a - mid) * Math.sign(b - mid) > 0 ? 0 : Math.abs(a - now) - Math.abs(b - now));
     for (const x of list) {
       const borrow = !e.oneway && x - v.width / 2 < 0.1;
       // 等越久，能接受的空檔越小（對向的車看到也會慢下來）
@@ -1070,6 +1078,8 @@ export class CityTraffic {
     const room = near.map((o) => {
       const b = this.box(o);
       const now = TOUCH.find((m) => !overlaps(old, b, m)) ?? -1;
+      // 在路口中間卡久了，機車側身擠過去
+      if (v.mire > 12 && (v.scooter || o.scooter) && o.v < 0.3) return Math.min(now, SQUEEZE - 0.02);
       return v.wait > 5 ? Math.min(now, -0.06) : now;
     });
     const touch = () => {
@@ -1256,7 +1266,7 @@ export class CityTraffic {
     const paints = scooter ? SCOOTER_PAINT : PAINT;
     const v: CityVehicle = {
       id: this.next++, scooter, kind: scooter ? 'scooter' : look.kind, model, length: l, width: w, color: new THREE.Color(scooter ? paints[Math.floor(paint * paints.length)] : paintOf(model, paint, paints)),
-      leg, s, curve: null, u: 0, plan: [], holds: [], lane, laneTo: lane, side: 0, sideTo: 0, v: Math.min((edge.limit / 3.6) * 0.7, Math.sqrt(3 * Math.max(0, edge.length - s - 17))), a: 0, slant: 0, want: 0,
+      leg, s, curve: null, u: 0, plan: [], holds: [], lane, laneTo: lane, side: 0, sideTo: 0, v: Math.min((edge.limit / 3.6) * 0.7, Math.sqrt(3 * Math.max(0, edge.length - s - 17))), a: 0, slant: 0, mire: 0, want: 0,
       rate: 1, nerve, wait: 0, blocked: 0, honked: 0, detour: null, braking: false, stunned: 0, hazard: false, off: null, signal: 0, signalTime: 0, think: 0, lanesAt: this.r(), paused: null, near, skip: 0,
       crash, rider: null, rides: scooter ? { bike: this.looks() < 0.27 ? 'escooter' : 'scooter', driver: someone(this.looks, true), friend: this.looks() < 0.14 ? someone(this.looks, true) : null } : null,
       pose: { ...spot }, grade: 0, path: new Float32Array(POINTS * STRIDE), points: 0, why: '', target: 0, ttc: 99, pinned: 0, blocker: null, jam: null, reverse: 0, granted: 0, yields: 0,

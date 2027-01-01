@@ -188,6 +188,35 @@ export function lanesForTurn(leg: Leg, kind: Turn, n: number): [number, number] 
   return kind === 'left' ? [0, 0] : kind === 'right' ? [n - 1, n - 1] : [0, n - 1];
 }
 
+const backs = new WeakMap<City, Map<number, number>>();
+/** 斜斜交叉的路口，停止線的位置可能已經伸進橫向的車道：車頭最前面只能停到哪裡才不會擋到人 */
+function setBack(city: City, from: Leg, zone: Zone, line: number): number {
+  let known = backs.get(city);
+  if (!known) backs.set(city, (known = new Map()));
+  const k = from.edge.id * 2 + (from.forward ? 1 : 0);
+  const old = known.get(k);
+  if (old !== undefined) return old;
+  const near = new Set([...zone.nodes].flatMap((n) => city.links[n]));
+  const e = from.edge;
+  // 汽車的車道、靠右的機車
+  const lanes: [number, boolean][] = [[0, false], [usable(e) - 1, false], [0, true]];
+  const hit = (s: number) => lanes.some(([lane, scooter]) => {
+    const p = onLeg(city, from, s, laneAt(city, from, s, lane, scooter));
+    const [dx, dz] = [Math.sin(p.yaw), Math.cos(p.yaw)];
+    for (const id of near) {
+      const o = city.edges[id];
+      if (o === e || o.length < 6) continue;
+      const q = city.nearest(p.x, p.z, p.y, 12, (g) => g === o);
+      if (q && Math.abs(q.dx * dx + q.dz * dz) < 0.85 && q.distance < q.half + 0.4 && q.s > 0.5 && q.s < o.length - 0.5) return true;
+    }
+    return false;
+  });
+  let d = 0;
+  while (d < 12 && line - d > 7 && hit(line - d)) d += 1;
+  known.set(k, d ? line - d : Infinity);
+  return known.get(k)!;
+}
+
 /** 規劃經過路口的曲線。lane 是進路口時的車道；機車在大路口左轉走兩段式 */
 export function planCurve(city: City, from: Leg, pick: { to: Leg; kind: Turn; zone: Zone | null }, lane: number, scooter: boolean, slot = 0): Curve {
   const { to, kind, zone } = pick;
@@ -202,7 +231,8 @@ export function planCurve(city: City, from: Leg, pick: { to: Leg; kind: Turn; zo
   const q = onLeg(city, to, b0, laneAt(city, to, b0, laneOut, scooter));
   const c = clearance(city, from.edge, na);
   const room = from.edge.length - c;
-  const line = !zone ? Infinity : marked(city, from.edge, na) ? room - (!scooter && boxed(city, from.edge, na) ? 8.7 : 4.6) : room - 1.2; // 路口前的路段很短時是負的：停止線其實在更前面那一段
+  const mark = !zone ? Infinity : marked(city, from.edge, na) ? room - (!scooter && boxed(city, from.edge, na) ? 8.7 : 4.6) : room - 1.2; // 路口前的路段很短時是負的：停止線其實在更前面那一段
+  const line = zone && mark > 7 ? Math.min(mark, setBack(city, from, zone, room - (marked(city, from.edge, na) ? 4.6 : 1.2))) : mark;
   const base = { from, to, kind, zone, junction, approach, laneIn: lane, laneOut, a0, b0, line, after: null };
   const whole: Curve = { ...base, pts: new Float32Array(8), length: 0, sweep: new Float32Array(0) };
   if (scooter && kind === 'left' && junction && approach && approach.group >= 0 && from.edge.cls <= 4 && from.edge.half > 4.5) {

@@ -147,10 +147,10 @@ export class SignalLights {
       main.forEach((l, i) => {
         const k = l.replace('flash-', '') as keyof typeof COLOR;
         this.lamps.setMatrixAt(i, gone[i] || !on(l) ? none : this.at(m, i, ...(SIGNAL_LAMPS[k] as readonly [number, number, number])).scale(new THREE.Vector3(1, 1, 0.35)));
-        this.lamps.setColorAt(i, c.set(COLOR[k]).multiplyScalar(2.2));
+        this.lamps.setColorAt(i, c.set(COLOR[k]).multiplyScalar(1.5));
       });
       this.turning.forEach((i, k) => {
-        this.arrows!.setColorAt(k, c.set(COLOR.green).multiplyScalar(left[k] ? 2.2 : 0.03));
+        this.arrows!.setColorAt(k, c.set(COLOR.green).multiplyScalar(left[k] ? 1.5 : 0.03));
         if (gone[i]) this.arrows!.setMatrixAt(k, none);
       });
       for (const o of [this.lamps, this.arrows]) if (o) o.instanceMatrix.needsUpdate = o.instanceColor!.needsUpdate = true;
