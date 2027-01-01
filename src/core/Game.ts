@@ -60,6 +60,7 @@ import { pausePage, titlePage, type GameActions } from '../ui/pages';
 import { CarStatus } from '../vehicle/CarStatus';
 import { CarVisual } from '../vehicle/CarVisual';
 import { Smoke } from '../vehicle/Smoke';
+import { Sparks } from '../vehicle/Sparks';
 import { carScreens, type CarScreens } from '../ui/headunit/carScreens';
 import { eyePosition, hoodPosition, lampPosition } from '../vehicle/buildCar';
 import { carById, diffLabel, DIFF_MODES, groundOf } from '../vehicle/cars';
@@ -207,6 +208,7 @@ export class Game {
   private quality: Quality;
   private governor: ResolutionGovernor;
   private smoke: Smoke | null = null;
+  private sparks: Sparks | null = null;
   private probe: FpsProbe | null = null;
 
   private roadIndex = START_INDEX;
@@ -689,7 +691,9 @@ export class Game {
   private newSmoke(): void {
     this.smoke?.dispose();
     this.smoke = new Smoke(this.quality.particles);
-    this.scene.add(this.smoke.mesh);
+    this.sparks?.dispose();
+    this.sparks = new Sparks(this.quality.particles);
+    this.scene.add(this.smoke.mesh, this.sparks.mesh);
     this.session!.env.sun.movers = () => [this.visual.root, this.traffic?.root, ...(this.session?.level.movers ?? []), this.session?.level instanceof CityLevel ? this.session.level.props?.root : undefined];
   }
 
@@ -1160,6 +1164,7 @@ export class Game {
     this.prevRot.premultiply(spin);
     this.chase.shift(dx, dy, dz);
     this.smoke?.shift(dx, dy, dz);
+    this.sparks?.shift(dx, dy, dz);
     s.env.rebase(a.mode.env);
     this.map.setRoad(level.road);
     this.navRoad = this.firstRoad = level.road;
@@ -1597,6 +1602,7 @@ export class Game {
     this.visual.showParts(this.renderer.cockpit || !!this.photo);
     this.updateUnit(dt, at, inside);
     this.smoke?.update(running ? dt : 0, car, this.visual.tips(), env.ambient, Math.max(env.preset.wet, env.preset.rain), env.preset.snow > 0.05 ? 1 : 0.35);
+    this.sparks?.update(running ? dt : 0, car, groundOf(car.car));
     this.renderer.updateReflections(this.quality, root);
     this.renderer.before((gl, scene, camera) => level.reflect(gl, scene, camera));
     this.renderer.render(dt, running ? Math.abs(car.speed) : 0, cam.position.distanceTo(this.pos));
@@ -1842,6 +1848,7 @@ export class Game {
     }
     this.chase.shift(-dx, 0, -dz);
     this.smoke?.shift(-dx, 0, -dz);
+    this.sparks?.shift(-dx, 0, -dz);
     level.prepare(s.car.position.x, s.car.position.z);
     s.world.step(); // 更新新碰撞體的查詢結構
     this.roadIndex = level.road.nearest(s.car.position.x, s.car.position.z).index;

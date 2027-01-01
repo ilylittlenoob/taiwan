@@ -71,10 +71,14 @@ const SLIP_FLOOR = 3;
 const slipBase = (v: number) => (Math.abs(v) >= SLIP_FLOOR ? Math.abs(v) : (SLIP_FLOOR + (v * v) / SLIP_FLOOR) / 2);
 /** 低速急彎（約 22 km/h 以下）：差速器放行內外輪本來就該有的轉速差，到 40 km/h 逐漸恢復原本的鎖定 */
 const DIFF_FREE = [6, 11];
+/** 起步時輪胎與煞車的溫度 */
+const AIR = 24;
 /** 縱向抓地峰值的滑移率 */
 const PEAK_SLIP = 0.1;
 const WHEEL_INERTIA = 0.9;
 const ROLLING = 130;
+/** 底板磨地的摩擦係數 */
+const SCRAPE_DRAG = 0.22;
 /** 防鎖死：煞車時前後輪允許的滑移率 */
 const ABS_SLIP = [0.08, 0.07];
 
@@ -119,6 +123,12 @@ export class VehicleSim {
   braking = false;
   /** 路面抓地倍率，雨雪用 */
   gripScale = 1;
+
+  /** 胎面溫度（四輪）與前後煞車碟盤溫度（攝氏）；只有 CarSpec.warmup 的車會影響抓地與煞車 */
+  readonly tyreHeat = [AIR, AIR, AIR, AIR];
+  readonly brakeHeat = [AIR, AIR];
+  /** 底板磨地的力（N），0 是沒有碰到 */
+  scrape = 0;
 
   /** 四驅車的中央差速器模式 */
   diffMode: DiffMode = 'tarmac';
@@ -244,6 +254,7 @@ export class VehicleSim {
     this.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
     this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
     this.power.reset();
+    this.scrape = 0;
     this.steerAngle = this.handbrake = this.lateral = 0;
     for (const w of this.wheels) {
       w.angularVelocity = 0;
@@ -326,10 +337,12 @@ export class VehicleSim {
     this.castWheels();
 
     // 先用同一時刻的狀態算完所有力，再一起施加
+    this.scrape = 0;
     const contacts = this.wheels.map((w, i) => this.suspension(w, i));
     // 騰空的輪子沒有接地速度，用車速代替
     const ground = new Map(this.wheels.map((w, i) => [w, w.grounded ? contacts[i].vLong : this.speed]));
     this.drivenGround = this.drivenSpeed((w) => ground.get(w)!);
+    if (this.car.warmup) axle.brake *= this.brakeGrip();
     this.spinWheels(contacts, axle, dt);
     const parked = axle.accel < 0.02 && this.velocity.length() < 0.4;
     const forces = this.wheels.map((w, i) => this.tireForce(w, contacts[i], parked, dt));
@@ -351,7 +364,9 @@ export class VehicleSim {
     this.dragForce = k * v;
     const drag = this.velocity.clone().multiplyScalar(-k * dt);
     if (this.car.downforce) drag.addScaledVector(this.up, -this.car.downforce * this.speed ** 2 * dt);
+    if (this.scrape) drag.addScaledVector(this.velocity, (-SCRAPE_DRAG * this.scrape * dt) / Math.max(v, 1));
     this.body.applyImpulse(drag, true);
+    if (this.car.warmup) this.heat(axle.brake, dt);
     this.escWork = 0;
     if (this.options.esc !== 'off' && this.speed > 3 && this.wheels.some((w) => w.grounded)) this.stabilise(right, dt);
   }
@@ -524,6 +539,12 @@ export class VehicleSim {
     let load = w.compression * this.spring[axle] + closing * this.damper[axle] * (closing > 0 ? 0.85 : 1.2);
     load += (w.compression - this.wheels[i ^ 1].compression) * (w.front ? s.rollFront : s.rollRear);
     if (w.compression > 0.2) load += (w.compression - 0.2) * 110000; // 觸底緩衝
+    // 底板碰到路面：像很硬的止檔，同時產生摩擦
+    const low = this.car.floorGap === undefined ? 0 : w.compression - s.sag - this.car.floorGap;
+    if (low > 0) {
+      load += low * 420000;
+      this.scrape += low * 420000;
+    }
     w.load = clamp(load, 0, this.car.mass * 9.81 * 2);
 
     heading.addScaledVector(w.normal, -heading.dot(w.normal)).normalize();
@@ -536,7 +557,39 @@ export class VehicleSim {
     const sensitivity = clamp(1.06 - w.load * 0.000026, 0.8, 1.06);
     const { gripFront, gripRear, slickLoss } = this.car.tire;
     const surface = Math.max(0.15, 1 - (1 - this.gripScale) * slickLoss);
-    return w.load * surface * (w.front ? gripFront : gripRear) * sensitivity;
+    return w.load * surface * (w.front ? gripFront : gripRear) * sensitivity * this.tyreGrip(this.wheels.indexOf(w));
+  }
+
+  /** 胎溫造成的抓地比例：冷的時候硬、過熱時滑，中間是工作溫度 */
+  private tyreGrip(i: number): number {
+    const t = this.car.warmup;
+    if (!t) return 1;
+    const [lo, hi] = t.tyre;
+    const heat = this.tyreHeat[i];
+    return lerp(t.cold, 1, smoothstep(AIR, lo, heat)) * lerp(1, 0.8, smoothstep(hi, hi + 50, heat));
+  }
+
+  /** 煞車溫度造成的煞車力比例：碳纖維碟盤冷的時候咬不住，過熱會衰退 */
+  private brakeGrip(): number {
+    const [lo, hi] = this.car.warmup!.brake;
+    const one = (heat: number) => lerp(0.6, 1, smoothstep(AIR, lo, heat)) * lerp(1, 0.7, smoothstep(hi, hi + 280, heat));
+    const f = this.car.brake.front;
+    return one(this.brakeHeat[0]) * f + one(this.brakeHeat[1]) * (1 - f);
+  }
+
+  /** 胎面與碟盤的升溫、降溫 */
+  private heat(brake: number, dt: number): void {
+    const v = Math.abs(this.speed);
+    this.wheels.forEach((w, i) => {
+      // 滑動摩擦加上胎體反覆變形；車速越快散熱越好
+      const work = Math.hypot(w.fx, w.fy) * w.slideSpeed * 0.55 + w.load * v * 0.036;
+      this.tyreHeat[i] = clamp(this.tyreHeat[i] + ((work - (this.tyreHeat[i] - AIR) * (26 + v * 2.6)) / 6200) * dt, AIR, 190);
+    });
+    const { front } = this.car.brake;
+    const real = Math.min((brake / this.car.wheelRadius) * v, this.car.mass * 48 * v); // 輪胎抓不住的部分不會變成熱
+    [front, 1 - front].forEach((share, i) => {
+      this.brakeHeat[i] = clamp(this.brakeHeat[i] + ((real * share) / 3400 - (this.brakeHeat[i] - AIR) * (0.02 + v * 0.0011)) * dt, AIR, 1250);
+    });
   }
 
   /** 合成滑移：縱向與側向共用同一份抓地力。 */

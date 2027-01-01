@@ -47,7 +47,8 @@ describe('AI 車模型', () => {
     traffic.step(1 / 60, 8, { s: 2000, offset: 9, v: 27 });
     world.step();
     const { fleet } = traffic as unknown as { fleet: { lamps: THREE.InstancedMesh; models: Record<string, { lods: { lamp: THREE.InstancedBufferAttribute; mesh: THREE.InstancedMesh }[] }> } };
-    const v = traffic.vehicles[0];
+    // 玩家附近的車才有剛體
+    const v = [...traffic.vehicles].sort((a, b) => Math.abs(a.s - 2000) - Math.abs(b.s - 2000))[0];
     v.signal = 0;
     const t = v.crash.body.translation();
     const look = (night: boolean, braking: boolean, away: number) => {

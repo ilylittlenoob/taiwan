@@ -24,6 +24,8 @@ export interface DriverMounts {
   /** 踏板面的中心 */
   pedals: { clutch?: P3; brake: P3; throttle: P3 };
   footrest: P3;
+  /** 戴上車子附的全罩安全帽（模型的 helmet 節點），頭髮與臉收起來 */
+  helmet?: boolean;
   /** 車機螢幕 */
   unit?: P3;
 }

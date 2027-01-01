@@ -255,6 +255,12 @@ export class CarVisual {
       caliper?.position.copy(n.position);
       if (caliper) caliper.rotation.y = w.front ? -sim.steerAngle : 0;
       n.rotation.set(w.spin % (Math.PI * 2), w.front ? -sim.steerAngle : 0, 0, 'YXZ');
+      // 開放輪的懸吊臂：一端固定在車身，跟著輪子上下轉
+      const arm = this.nodes.get(WHEELS[i].replace('wheel', 'arms'));
+      if (arm) {
+        const reach = Math.abs(w.mount.x) - 0.15 - Math.abs(arm.position.x);
+        arm.rotation.z = Math.sign(w.mount.x) * Math.atan((n.position.y - groundOf(this.car) - this.car.wheelRadius) / reach);
+      }
     });
     const steering = this.nodes.get('steering_wheel');
     if (steering) steering.rotation.z = (sim.steerAngle / this.car.steer.max) * (this.wheelTurn ?? this.car.yoke ?? 4.2);
@@ -319,7 +325,7 @@ export class CarVisual {
 
   /** 儀表螢幕與第二螢幕（方向盤中央或全息投影）；沒有的車不做事 */
   get hasPano(): boolean {
-    return this.materials.has('pano_screen');
+    return this.materials.has('pano_screen') || this.materials.has('yoke_screen');
   }
 
   setPano(main: THREE.Texture, yoke: THREE.Texture, brightness: number): void {
@@ -379,6 +385,7 @@ export class CarVisual {
   private brakes(dt: number, sim: VehicleSim): void {
     const v = Math.abs(sim.speed);
     [0.68, 0.32].forEach((share, i) => {
+      if (this.car.warmup) return this.glow(i ? 'brake_disc_rear' : 'brake_disc', smoothstep(520, 1000, sim.brakeHeat[i]) * 3.2);
       const force = sim.braking ? this.car.mass * 7.5 * share : 0;
       this.heat[i] += ((force * v) / 13000) * dt - (this.heat[i] - 25) * (0.022 + v * 0.0011) * dt;
       this.glow(i ? 'brake_disc_rear' : 'brake_disc', smoothstep(400, 760, this.heat[i]) * 3.2);

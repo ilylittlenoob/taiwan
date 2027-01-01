@@ -21,6 +21,8 @@ export class DriverVisual {
   private readonly rig: Rig;
   private readonly heads: THREE.Mesh[] = [];
   private readonly lids: THREE.Mesh[] = [];
+  /** 全罩安全帽（車子附的），原點在兩眼中點 */
+  private readonly helmet: THREE.Object3D | null = null;
   private readonly parts: Record<string, THREE.Object3D | undefined> = {};
   private readonly rest = new Map<THREE.Object3D, THREE.Vector3>();
 
@@ -59,6 +61,8 @@ export class DriverVisual {
       if (ink?.morphTargetInfluences) this.lids.push(ink);
     }
     body.add(this.root);
+    this.helmet = (mounts.helmet && body.getObjectByName('helmet')) || null;
+    if (this.helmet) for (const m of this.heads) m.visible = false;
     for (const n of ['shift_lever', 'handbrake_lever', 'pedal_clutch', 'pedal_brake', 'pedal_throttle', 'seat_driver', 'steering_wheel']) {
       const o = (this.parts[n] = body.getObjectByName(n));
       if (o) this.rest.set(o, o.position.clone());
@@ -74,7 +78,8 @@ export class DriverVisual {
 
   /** 車內視角藏起自己的頭；其他視角與倒影看得到 */
   set headless(on: boolean) {
-    for (const m of this.heads) m.visible = !on;
+    if (this.helmet) this.helmet.visible = !on;
+    else for (const m of this.heads) m.visible = !on;
   }
 
   update(dt: number, input: DriverInput): void {
@@ -85,6 +90,10 @@ export class DriverVisual {
   private apply(): void {
     this.rig.apply();
     for (const m of this.lids) m.morphTargetInfluences![0] = this.driver.lid;
+    if (this.helmet) {
+      this.helmet.position.copy(this.rig.pos('eyeL')).add(this.rig.pos('eyeR')).multiplyScalar(0.5);
+      this.helmet.quaternion.copy(this.rig.turn('head'));
+    }
     const c = this.driver.controls;
     const p = this.parts;
     if (p.shift_lever) p.shift_lever.rotation.set(c.lever.z, 0, c.lever.x);

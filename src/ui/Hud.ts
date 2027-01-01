@@ -106,7 +106,12 @@ export class Hud {
     p.dial.classList.toggle('shift-now', car.rpm > this.car.engine.redline - 350);
     const h = Math.floor(s.hour);
     const time = `${String(h).padStart(2, '0')}:${String(Math.floor((s.hour - h) * 60)).padStart(2, '0')}`;
-    p.info.textContent = (s.song ? `${s.song}\n` : '') + [s.place, s.altitude === null ? '' : `海拔 ${Math.round(s.altitude)} m`, time, s.lights ? '車燈' : '', awd ? `${car.car.drive.awd?.modes ? '' : '差速器 '}${diffLabel(car.car, car.diffMode)}` : ''].filter(Boolean).join('　');
+    // 賽車的輪胎與煞車要暖到工作溫度，沒到之前要提醒
+    const w = car.car.warmup;
+    const state = (t: number, [lo, hi]: [number, number]) => `${Math.round(t)}°${t < lo * 0.85 ? '（冷）' : t > hi ? '（過熱）' : ''}`;
+    const mean = (a: readonly number[]) => a.reduce((x, y) => x + y, 0) / a.length;
+    const heat = w ? `胎溫 ${state(mean(car.tyreHeat), w.tyre)}　煞車 ${state(car.brakeHeat[0], w.brake)}\n` : '';
+    p.info.textContent = (s.song ? `${s.song}\n` : '') + heat + [s.place, s.altitude === null ? '' : `海拔 ${Math.round(s.altitude)} m`, time, s.lights ? '車燈' : '', awd ? `${car.car.drive.awd?.modes ? '' : '差速器 '}${diffLabel(car.car, car.diffMode)}` : ''].filter(Boolean).join('　');
     const key = s.device + s.manual + JSON.stringify(s.input.pad) + JSON.stringify(s.input.keys);
     if (key !== this.promptKey) {
       this.promptKey = key;

@@ -15,7 +15,7 @@ export interface CarScreens {
   dispose(): void;
 }
 
-export const carScreens = (kind: GlbCabin['screen']): CarScreens => (kind === 'jet' ? new PanoScreen() : kind === 'street' || kind === 'analog' ? new StreetScreen(kind) : kind === 'crt' ? new CrtScreen() : new MilScreen());
+export const carScreens = (kind: GlbCabin['screen']): CarScreens => (kind === 'jet' ? new PanoScreen() : kind === 'street' || kind === 'analog' ? new StreetScreen(kind) : kind === 'crt' ? new CrtScreen() : kind === 'formula' ? new FormulaScreen() : new MilScreen());
 
 const FONT = "'Noto Sans TC', 'Microsoft JhengHei UI', sans-serif";
 const RATE = 20;
@@ -122,6 +122,72 @@ class StreetScreen extends Panel {
       this.text(f.place || f.level, 18, 322, 24, DIM, 'left', 500, 250);
     }
     this.text(song ? `♪ ${song}` : `水 ${Math.round(f.status.coolant)}°　油 ${Math.round(f.status.oil)}°`, 18, 364, 26, DIM, 'left', 500, 348);
+  }
+}
+
+/** Apex F：方向盤上的螢幕。最上面是換檔燈，中央檔位，兩側車速、胎溫、煞車溫度、電池 */
+class FormulaScreen extends Panel {
+  readonly kind = 'formula';
+  constructor() {
+    super(640, 386);
+  }
+
+  /** 只有方向盤上這一塊 */
+  get second(): CanvasTexture {
+    return this.main.t;
+  }
+
+  protected draw(f: UnitFrame): void {
+    const g = this.main.g;
+    const { sim, spec } = f;
+    const [INK, DIM, LINE] = ['#f4f7fa', '#8795a3', '#26303a'];
+    this.clear('#05070a');
+    // 換檔燈：綠、紅、藍各五顆，由左往右亮，該換檔時整排閃
+    const k = clamp((sim.rpm / spec.engine.redline - 0.72) / 0.26, 0, 1);
+    const flash = k >= 1 && Math.floor(performance.now() / 55) % 2 === 0;
+    for (let i = 0; i < 15; i++) {
+      g.fillStyle = !flash && k * 15 > i ? (i < 5 ? '#2fe06c' : i < 10 ? '#ff3140' : '#3d8bff') : '#171d24';
+      g.beginPath();
+      g.arc(34 + i * 40.8, 26, 14, 0, Math.PI * 2);
+      g.fill();
+    }
+    g.strokeStyle = LINE;
+    g.lineWidth = 3;
+    g.strokeRect(222, 58, 196, 222);
+    this.text(gearOf(f), 320, 246, 218, k >= 1 ? '#3d8bff' : INK, 'center', 800);
+    this.text(speedOf(f), 204, 138, 92, INK, 'right', 700);
+    this.text('km/h', 204, 168, 26, DIM, 'right');
+    this.text(String(Math.round(sim.rpm / 10) * 10), 204, 236, 50, INK, 'right');
+    this.text('rpm', 204, 264, 26, DIM, 'right');
+    // 胎溫：四格照車子的位置排，顏色是溫度
+    const w = spec.warmup;
+    const tint = (t: number, [lo, hi]: [number, number]) => (t < lo * 0.85 ? '#3d8bff' : t > hi ? '#ff3140' : '#2fe06c');
+    for (let i = 0; i < 4; i++) {
+      const [x, y] = [440 + (i % 2) * 96, 62 + (i >> 1) * 66];
+      const t = f.status.tyres[i];
+      g.fillStyle = w ? tint(t, w.tyre) : DIM;
+      g.fillRect(x, y, 88, 58);
+      this.text(String(Math.round(t)), x + 44, y + 44, 42, '#05070a', 'center', 800);
+    }
+    if (w) {
+      this.text('煞車', 440, 226, 26, DIM);
+      this.text(`前 ${Math.round(sim.brakeHeat[0])}°`, 624, 226, 30, tint(sim.brakeHeat[0], w.brake), 'right');
+      this.text(`後 ${Math.round(sim.brakeHeat[1])}°`, 624, 264, 30, tint(sim.brakeHeat[1], w.brake), 'right');
+    }
+    // 下排：導航優先，沒有導航時顯示輸出與剩餘油量
+    g.fillStyle = LINE;
+    g.fillRect(16, 296, 608, 3);
+    if (f.guide) {
+      this.turn(f, 22, 308, 2.8, '#ffb02e');
+      this.text(metres(f.guide.distance), 108, 358, 50, INK, 'left', 700);
+      this.text(f.guide.text, 300, 354, 32, INK, 'left', 500, 320);
+    } else {
+      this.text('輸出', 20, 352, 26, DIM);
+      this.text(`${Math.round(this.kw)} kW`, 220, 356, 44, INK, 'right', 700);
+      this.text('油量', 340, 352, 26, DIM);
+      this.text(`${Math.round(f.status.level * 100)}%`, 500, 356, 44, f.status.level < 0.15 ? '#ff3140' : INK, 'right', 700);
+      this.text(clock(f.hour), 624, 354, 32, DIM, 'right');
+    }
   }
 }
 

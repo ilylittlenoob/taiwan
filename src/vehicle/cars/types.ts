@@ -76,6 +76,13 @@ export interface CarSpec {
   aero: { cd: number; area: number };
   /** 空力下壓力 N/(m/s)²，讓高速彎更穩 */
   downforce?: number;
+  /**
+   * 選用：輪胎與煞車要暖到工作溫度（賽車）。cold 是常溫時剩下的抓地比例；
+   * tyre、brake 是工作溫度的範圍（攝氏），低於或高於都會變差。沒有填的車不受溫度影響。
+   */
+  warmup?: { cold: number; tyre: [number, number]; brake: [number, number] };
+  /** 選用：底板離地的高度（公尺），被壓到底會磨地、冒火花並拖慢車速 */
+  floorGap?: number;
   /** 車身穩定輔助的強度倍率，預設 1 */
   stability?: number;
 
@@ -103,10 +110,10 @@ export interface CarSpec {
 
 /** Blender 車款的座艙（glbCar.ts、ui/headunit/carScreens.ts） */
 export interface GlbCabin {
-  /** 儀表螢幕的版面：弧形全景、類比儀表中間的小方塊、映像管、軍規多螢幕；analog 是一般車的指針儀表（有些車中間有小螢幕） */
-  screen: 'jet' | 'street' | 'crt' | 'mil' | 'analog';
-  /** 車門：剪刀門往上掀，或一般往外開 */
-  doors: 'scissor' | 'swing';
+  /** 儀表螢幕的版面：弧形全景、類比儀表中間的小方塊、映像管、軍規多螢幕；analog 是一般車的指針儀表（有些車中間有小螢幕）；formula 只有方向盤上的螢幕 */
+  screen: 'jet' | 'street' | 'crt' | 'mil' | 'analog' | 'formula';
+  /** 車門：剪刀門往上掀，或一般往外開；單座賽車沒有車門、玻璃與雨刷 */
+  doors: 'scissor' | 'swing' | 'none';
   /** 儀表與氣氛燈照亮車內：線性顏色、三個發光點（y 是離地高度）、車室範圍 [半寬, 後, 前] */
   glow: { color: [number, number, number]; at: [number, number, number][]; room: [number, number, number] };
   /** 底盤燈的顏色（線性），照在車子底下的路面 */

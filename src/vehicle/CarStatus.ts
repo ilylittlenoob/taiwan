@@ -64,6 +64,7 @@ export class CarStatus {
     this.oil += ((this.coolant + 6 + kw * 0.09 + car.rpm * 0.0011 - this.oil) / 70) * dt;
 
     car.wheels.forEach((w, i) => {
+      if (spec.warmup) return void (this.tyres[i] = car.tyreHeat[i]); // 真的會影響抓地的胎溫
       const slide = w.load * w.slideSpeed * 1.1; // 瓦
       const roll = w.load * v * 0.012;
       // 只算胎面表層，熱得快也涼得快
