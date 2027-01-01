@@ -501,3 +501,20 @@ i.red { background: #e8402f; } i.yellow { background: #f0b400; }
 /* F6：AI 車的路線與判斷 */
 .traffic-debug { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 18; }
 .traffic-debug[hidden] { display: none; }
+.dyno { display: block; width: min(300px, 100%); margin: 0 auto; }
+.dyno .web { fill: none; stroke: rgb(233 236 231 / 0.18); stroke-width: 0.8; }
+.dyno text { fill: #e9ece7; font-size: 10px; opacity: 0.8; }
+.dyno polyline { fill: none; stroke-width: 2; stroke-linejoin: round; }
+.dyno .ps { stroke: var(--amber); }
+.dyno .nm { stroke: #6fc3ff; }
+.dyno .old { stroke-dasharray: 3 3; opacity: 0.55; stroke-width: 1.4; }
+.dyno-key { display: flex; flex-wrap: wrap; gap: 2px 14px; justify-content: center; margin: 2px 0 0; font-size: 12px; line-height: 1.5; opacity: 0.9; }
+.dyno-key .ps { color: var(--amber); }
+.dyno-key .nm { color: #6fc3ff; }
+.specs.tune dd:first-of-type { grid-column: auto; }
+.specs.tune small { font-weight: 700; }
+.specs.tune .up { color: #7be08f; }
+.specs.tune .down { color: #ff8a7a; }
+.tune-warn { margin: 0 14px 8px; padding: 0 0 0 1.1em; list-style: disc; color: #ffc27a; line-height: 1.4; font-size: 13px; }
+.tune-warn li { display: list-item; margin: 0; padding: 0; font-size: inherit; }
+.share code { user-select: all; overflow-wrap: anywhere; color: var(--amber); }

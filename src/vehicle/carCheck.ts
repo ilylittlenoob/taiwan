@@ -5,6 +5,8 @@ import { MODEL_LIST, MODELS } from '../traffic/models';
 import { checkDriver } from '../driver/check';
 import { buildCar } from './buildCar';
 import { CARS, groundOf, type CarSpec } from './cars';
+import { checkPairs, checkWheels, dressed } from './custom/check';
+import { FIELDS, randomBuild } from './custom/parts';
 import { modelPath, parseGlbCar } from './glbCar';
 
 /**
@@ -54,7 +56,7 @@ export function stubCanvas(): void {
 }
 
 /** 外殼：輪胎與內裝不可穿過的面 */
-const SHELL = /^(body_shell|door_[LR]|(windshield|rear_glass|(door|quarter)_glass_[LR]|rear_window_[LR])|rear_door_[LR]|roof_skin|t_top_[LR]|rear_lower|fuel_door|body_upper|body_lower|front_bumper|rear_bumper|side_skirt|arch_lip|hood|rear_deck|cowl_panel|shoulder|roof|door_window|pillar|b_pillar|c_pillar|windshield|hatch_glass|soft_top|headliner)$/;
+const SHELL = /^(body_shell|door_[LR]|(windshield|rear_glass|(door|quarter)_glass_[LR]|rear_window_[LR])|rear_door_[LR]|roof_skin|t_top_[LR]|rear_lower|fuel_door|body_upper|body_lower|front_bumper|rear_bumper|side_skirt|arch_lip|hood|rear_deck|cowl_panel|shoulder|roof|door_window|pillar|b_pillar|c_pillar|windshield|hatch_glass|soft_top|headliner|p_\w+_(front|rear|hood|roof)\d)$/;
 /** 開放輪的賽車：前後翼、底板、端板也要離輪胎夠遠 */
 const OPEN_SHELL = /^(body_shell|engine_fin|nose_tip|pod_side_[LR]|ext_(carbon|paint_(upper|lower)))$/;
 /** 內裝：不可穿出外殼 */
@@ -228,9 +230,35 @@ function generated(car: CarSpec): THREE.Object3D {
   return buildCar(car);
 }
 
+/** 改裝車：零件兩兩搭配、500 種亂數組合的輪子，再挑幾組完整檢查 */
+async function checkZero(car: CarSpec, read: (file: string) => Promise<Uint8Array>): Promise<CarIssue[]> {
+  const out: CarIssue[] = [];
+  const red = (kind: CarIssue['kind'], part: string, detail: string) => out.push({ car: car.id, level: 'red', kind, part, detail });
+  for (const lod of (process.env.ZLOD ?? '0,1,2,3').split(',').map(Number)) {
+    const raw = await read(modelPath(car, lod));
+    const model = await parseGlbCar(car, raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer);
+    // 零件檢查用的座標：y = 0 是地面，車身在原本的高度
+    model.getObjectByName('glb_body')!.position.y = groundOf(car);
+    placeWheels(model, car);
+    for (const i of checkPairs(model)) red('model', i.part, `第 ${lod} 級：${i.detail}`);
+    // 每一級各 500 種（亂數種子不同，總共 2000 種）
+    for (const i of checkWheels(model, 500, 2087 + lod).issues) red('wheel', i.part, `第 ${lod} 級：${i.detail}`);
+    // 每種零件都至少出現一次的幾組，跑一般車的全部檢查
+    for (let k = 0; k < 8; k++) {
+      const b = { ...randomBuild(() => 0.5), ...Object.fromEntries(FIELDS.filter((f) => f.page === 'body' || f.page === 'cabin' || f.key === 'rim').map((f) => [f.key, k % f.options!.length])), ride: 3, et: 10, engine: 0, tyreWidth: 4 };
+      const d = dressed(model, b);
+      const tag = (i: CarIssue): CarIssue => ({ ...i, detail: `第 ${k + 1} 套零件，${i.detail}` });
+      out.push(...checkCar(d.car, d.model).map(tag), ...checkGlb(d.car, d.model, lod).map(tag));
+      if (lod === 2 && k < 6) for (const i of await checkDriver(d.model, d.car.driver!, d.car.gears.length, d.car.shiftTime, read)) out.push(tag({ car: car.id, kind: 'driver', ...i }));
+    }
+  }
+  return out;
+}
+
 /** Blender 的車四級都檢查；read 讀 public/ 下的檔案（Node） */
 export async function checkFull(car: CarSpec, read: (file: string) => Promise<Uint8Array>): Promise<CarIssue[]> {
   if (!car.modelUrl) return checkCar(car);
+  if (car.custom) return checkZero(car, read);
   const out: CarIssue[] = [];
   for (const lod of [0, 1, 2, 3]) {
     const raw = await read(modelPath(car, lod));
@@ -245,7 +273,7 @@ export async function checkFull(car: CarSpec, read: (file: string) => Promise<Ui
 function checkGlb(car: CarSpec, model: THREE.Object3D, lod: number): CarIssue[] {
   const issues: CarIssue[] = [];
   const add = (part: string, detail: string, level: CarIssue['level'] = 'red') => issues.push({ car: car.id, level, kind: 'model', part, detail: `第 ${lod} 級：${detail}` });
-  const extra = { jet: ['wing', 'yoke_screen'], street: ['needle_rpm', 'needle_speed', 'needle_boost', 'needle_oil', 'needle_volt', 'ground_glow'], volt: ['wing', 'ground_glow'], crt: [], mil: ['holo_screen'], analog: ['needle_rpm', 'needle_speed'], formula: ['yoke_screen', 'helmet', 'arms_FL', 'arms_FR', 'arms_RL', 'arms_RR'] }[car.cabin!.screen];
+  const extra = { jet: ['wing', 'yoke_screen'], street: ['needle_rpm', 'needle_speed', 'needle_boost', 'needle_oil', 'needle_volt', 'ground_glow'], volt: car.custom ? [] : ['wing', 'ground_glow'], race: [], crt: [], mil: ['holo_screen'], analog: ['needle_rpm', 'needle_speed'], formula: ['yoke_screen', 'helmet', 'arms_FL', 'arms_FR', 'arms_RL', 'arms_RR'] }[car.cabin!.screen];
   // 單座賽車沒有車門、玻璃、雨刷與中控台
   const closed = car.cabin!.doors === 'none' ? [] : ['door_L_hinge', 'door_R_hinge', 'wiper_0', 'wiper_1', 'unit_screen', ...(car.cabin!.screen === 'analog' ? [] : ['pano_screen']), 'windshield'];
   for (const n of ['steering_wheel', ...closed, ...(car.shape.popup ? ['headlight_L', 'headlight_R'] : []), ...(car.shape.wing && car.cabin!.screen === 'analog' ? ['spoiler'] : []), ...extra]) if (!model.getObjectByName(n)) add(n, '缺少節點');

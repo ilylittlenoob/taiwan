@@ -1,4 +1,6 @@
 import { CARS, carById, peakOutput, type CarSpec } from '../vehicle/cars';
+import { ZERO } from '../vehicle/custom/store';
+import { tuningPage } from './tuning';
 import { PEOPLE, personById } from '../driver/people';
 import type { MenuPage } from './Menu';
 import type { GameActions } from './pages';
@@ -53,7 +55,8 @@ export function garagePage(a: GameActions): MenuPage {
         change: (d) => { s.car = step(CARS, car, d).id; a.apply(); },
         confirm: () => a.menu.back(),
       },
-      { label: '塗裝', hint: car.description, value: () => paint.label, change: (d) => { s.paints[car.id] = step(car.paints, paint, d).id; a.apply(); } },
+      ...(car.id === ZERO ? [{ label: '改裝', hint: '外觀、輪框、車漆、內裝、引擎、變速箱、底盤，全部都能換', confirm: () => a.menu.push(() => tuningPage(a)) }] : []),
+      ...(car.id === ZERO ? [] : [{ label: '塗裝', hint: car.description, value: () => paint.label, change: (d: number) => { s.paints[car.id] = step(car.paints, paint, d).id; a.apply(); } }]),
       ...(car.driver ? [{ label: '駕駛', hint: personById(s.driver).hint, value: () => personById(s.driver).label, change: (d: number) => { s.driver = step(PEOPLE, personById(s.driver), d).id; a.apply(); } }] : []),
       ...(car.shape.wing ? [{ label: '尾翼', hint: '所有車共用這個設定', value: () => (s.spoiler ? '開' : '關'), change: () => { s.spoiler = !s.spoiler; a.apply(); } }] : []),
       { label: '選用這台車', confirm: () => a.menu.back() },

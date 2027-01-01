@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { groundOf, type CarSpec } from './cars';
+import { bodyBase, type CarSpec } from './cars';
 
 /**
  * Blender 做的車（tools/blender/ → public/models/<車>-<級>.glb）組成和 buildCar 一樣的節點結構。
@@ -27,7 +27,7 @@ export type CabinGlow = {
 export const cabinGlow = (car: CarSpec): CabinGlow => ({
   uDash: { value: new THREE.Color(0, 0, 0) },
   uToCar: { value: new THREE.Matrix4() },
-  uFloor: { value: groundOf(car) },
+  uFloor: { value: bodyBase(car) },
   uGlowAt: { value: (car.cabin?.glow.at ?? [[0, 0, 0], [0, 0, 0], [0, 0, 0]]).map((p) => new THREE.Vector3(...p)) },
   uRoom: { value: new THREE.Vector3(...(car.cabin?.glow.room ?? [0.9, -0.8, 1])) },
 });
@@ -97,7 +97,7 @@ export function assembleGlb(scene: THREE.Object3D, car: CarSpec, glow: CabinGlow
   const root = new THREE.Group();
   const body = new THREE.Group();
   body.name = 'glb_body';
-  body.position.y = groundOf(car);
+  body.position.y = bodyBase(car);
   root.add(body);
   for (const o of [...scene.children]) (/^(wheel|caliper)_[FR][LR]$/.test(o.name) ? root : body).add(o);
 
@@ -126,7 +126,7 @@ export function assembleGlb(scene: THREE.Object3D, car: CarSpec, glow: CabinGlow
       m.emissive.setRGB(0, 0, 0);
     } else if (inside.has(m) && !(m.emissive.r + m.emissive.g + m.emissive.b) && !/_screen$/.test(m.name)) glowLit(m, glow);
   });
-  if (car.cabin?.under) body.add(underglow(car, car.cabin.under));
+  if (car.cabin?.under || car.custom) body.add(underglow(car, car.cabin?.under ?? [0, 0, 0]));
 
   // 車機螢幕：和車身產生器同樣大小的平面，網址影片用 dashQuad 貼上去
   const anchor = root.getObjectByName('unit_anchor');

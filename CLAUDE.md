@@ -91,8 +91,8 @@
 | 城市與 2087 的正規人行道（緣石、地磚、導盲磚、轉角、巷口的行人穿越線），行人只走人行道；低畫質的車輛模型不再穿模 | 完成，待試玩 |
 | 低速急彎全油門不加速（差速器、循跡控制、一檔離合器） | 完成，待試玩。`tests/lowspeed.test.ts` 每台車 0～30 km/h × 方向盤 0／50／100% |
 | 台灣交通系統：車道層級路網、同步號誌（黃燈、全紅、左轉箭頭、行人倒數、深夜閃光、連續綠燈）、IDM＋MOBIL、機車鑽車縫與兩段式左轉、依碰撞時間閃避玩家、山路對向車、F6 面板 | 完成，待試玩 |
-| 四台新車：Apex F、Dirt Hunter（四驅拉力車）、Volt X（四馬達電動超跑）、Zero Custom（改裝系統） | 前三台完成，待試玩；Zero Custom 進行中 |
-| 改車與賺錢 | 未開始 |
+| 四台新車：Apex F、Dirt Hunter（四驅拉力車）、Volt X（四馬達電動超跑）、Zero Custom（改裝系統：十六類零件、輪框與姿態、車漆與貼膜、六種引擎、變速箱、傳動、底盤；設定組與分享碼） | 完成，待試玩（只用模擬測過，未在真機量 fps） |
+| 賺錢、其他車的改裝 | 未開始 |
 | 天氣與時間：十種天氣、Open-Meteo 即時同步（十四個固定觀測點）、台灣現在時間、自訂時刻、時間流速到 600 倍；真實的太陽、月亮（月相）、星空；路面逐漸濕、乾、積雪；雷雨 | 完成，待試玩 |
 | 玩法：限時、撞擊扣分、過彎加分；對向來車、機車、落石 | 未開始 |
 | 北宜九彎十八拐、阿里山、太魯閣、清水斷崖 | 未開始（光影設定在 presets.ts 的 PLANNED） |
@@ -244,6 +244,8 @@ tests/
 - **路上的車與人**：`src/traffic/baked.ts` 讀 `traffic.bin.gz`，每款一個網格、一種材質（顏色、車燈種類寫在頂點），`src/crowd/Crowd.ts` 讀 `crowd.bin.gz`；`main.ts` 要先載入才能建關卡（測試由 `tests/setup.ts` 載入）。會動的人與車要加進 `sun.movers`。改動作後看 `tests/crowd.test.ts`（腳不可滑、不可離地、手要握到把手）；減面、烘焙後看 `tests/modelCheck.test.ts` 並三級都截圖看過。
 - **每輪一具馬達**（Volt X，`drive.awd.quad`）：`VehicleSim.quadSplit` 依各輪負重、側向力用剩的抓地力分配扭力，過彎外側多推（`awd.yaw`），沒有差速器，循跡控制由各輪自己收力。儀表是 `screen: 'volt'`，造型額外零件在 `tools/blender/street_extra.py`（Dirt Hunter 的燈架、進氣斗也在這裡）。看 `tests/newCars.test.ts`。
 - **單座賽車**（Apex F，`apexf.py`、`apexf_cabin.py`）：`cabin.doors: 'none'`（沒有車門、玻璃、雨刷、車機螢幕，網址影片固定在角落小視窗）、`screen: 'formula'`（只有方向盤上的螢幕）；`arms_FL…` 是跟著懸吊行程轉的懸吊臂，`helmet` 節點（原點在兩眼中點）由 `DriverVisual` 掛在駕駛頭上。`CarSpec.warmup` 讓胎溫、煞車溫度影響抓地與煞車，`floorGap` 是底板離地高度，壓到底會磨地、冒火花並拖慢車速；沒填的車完全不受影響。數值看 `tests/apexF.test.ts`。
+- **改裝車 Zero Custom**（`src/vehicle/custom/`）：`parts.ts` 是全部項目的表 `FIELDS`（選項或範圍，值都是整數編號，分享碼照順序編碼，已發布後只能往後加），`derive.ts` 由改裝內容算出整份 `CarSpec`（馬力曲線、重量、配重、風阻、散熱、輪距）、估算 0～100 與極速、警告文字，`store.ts` 目前的改裝與設定組（localStorage，`CARS` 裡的規格會被換掉，所以用 `carById`，不可自己記住 `CarSpec`），`mount.ts` 依內容顯示零件、換輪框、做輪胎、改漆面，介面在 `ui/tuning.ts`。前三個是純計算。
+- **改裝車的零件**：全部在同一個 .glb，節點 `part_<類別>_<編號>`（從 1 起算，`FIELDS` 的值從 0），由 `tools/blender/zero_parts.py` 產生，共用接縫與掛載範圍（檔頭有寫）；新零件只能在自己的範圍內變化。只看幾種：`street.py --car zero-custom --pick front=3,wing=5`。換零件不重新載入模型（`CarVisual.restyle`）。`scan-cars` 用 `custom/check.ts` 檢查：兩兩零件的每一種搭配、每級 500 種亂數組合的輪胎與輪圈（尺寸、ET、外傾角、車高、打滿）、八套完整檢查；只查某一級用 `ZLOD=2 npm run scan-cars -- --car zero-custom`（可平行）。引擎太熱會掉馬力（`CarSpec.cooling`、`Powertrain.hot`）。數值看 `tests/custom.test.ts`。
 - **指針儀表的車**：`cabin.screen: 'analog'`，一定要有 `needle_rpm`、`needle_speed`；中間有小螢幕的才有 `pano_screen`。
 - **新增車輛**＝在 `vehicle/cars/` 新增一個檔案，不用改其他程式。換成外部模型填 `modelUrl`，換成錄音填 `sound.samples`。只用虛構名稱。
 - **轉向**：搖桿行程對應前輪側滑角（抓地力），不是固定的轉向角；手感在 `steer.rate`、`steer.reach` 與 `tire.peakFront` 調整。車身穩定輔助只阻尼「轉得比路線快」的部分。

@@ -45,10 +45,27 @@ const run = (lod) =>
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.decoder': MeshoptDecoder, 'meshopt.encoder': MeshoptEncoder });
 await Promise.all([MeshoptDecoder.ready, MeshoptEncoder.ready, MeshoptSimplifier.ready]);
 
-/** 場景裡實際畫出來的三角形（同一個網格用四次算四次） */
+/** 場景裡實際畫出來的三角形（同一個網格用四次算四次）。改裝車的零件（part_類別_編號）同一類只會顯示一個，取平均 */
 const count = (doc) => {
+  const nodes = doc.getRoot().listNodes();
+  const kinds = {};
+  const slot = (node) => {
+    for (let p = node; p; p = p.getParentNode()) {
+      const m = /^part_([a-z]+)_(\d+)/.exec(p.getName());
+      if (m) return m;
+    }
+    return null;
+  };
+  for (const node of nodes) {
+    const m = /^part_([a-z]+)_(\d+)/.exec(node.getName());
+    if (m) kinds[m[1]] = Math.max(kinds[m[1]] ?? 0, +m[2]);
+  }
   let n = 0;
-  for (const node of doc.getRoot().listNodes()) for (const p of node.getMesh()?.listPrimitives() ?? []) n += p.getIndices().getCount() / 3;
+  for (const node of nodes) {
+    const m = node.getMesh() && slot(node);
+    const k = m ? (m[1] === 'rim' ? 4 : 1) / kinds[m[1]] : 1;
+    for (const p of node.getMesh()?.listPrimitives() ?? []) n += (p.getIndices().getCount() / 3) * k;
+  }
   return n;
 };
 

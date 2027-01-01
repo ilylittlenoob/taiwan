@@ -171,6 +171,7 @@ def body(m):
     if T.get('fuel', True):
         z, y = T.get('fuelat', (-A - .02, belt_(-A) - .115)); s = -1 if T.get('fuelside', 1) < 0 else 1
         b.take('fuel_door', round_poly(rect(z - .075, y - .055, z + .075, y + .055), .022), 'x', (.6, 1.3) if s > 0 else (-1.3, -.6))
+    if T.get('parts'): T['parts'].carve(sys.modules['__main__'], m, b)
     b.finish(); return b
 
 
@@ -356,7 +357,7 @@ def exterior(m, b):
         # 輪拱翻邊
         for z in (A, -A):
             if 'arch' in T: w, o_, mt = T['arch']; add(b.arch('arch_trim', z, s, WELL + .006, WELL + .006 + w, getattr(m, mt), out=o_, a0=T.get('archa', (-8, 188))[0], a1=T.get('archa', (-8, 188))[1]))
-            else: add(shade(tube('arch_lip', [p for p in b.side_path([(z + math.cos(a) * (WELL + .002), R + math.sin(a) * (WELL + .002)) for a in np.radians(np.linspace(-6, 186, 61 if FINE else 31))], s, out=-.003)], .0045, m.second if T.get('two') else m.paint, n=8)))
+            elif not T.get('parts'): add(shade(tube('arch_lip', [p for p in b.side_path([(z + math.cos(a) * (WELL + .002), R + math.sin(a) * (WELL + .002)) for a in np.radians(np.linspace(-6, 186, 61 if FINE else 31))], s, out=-.003)], .0045, m.second if T.get('two') else m.paint, n=8)))
         # 門把
         z, y = T.get('handle', (D1 + .135, BELT_Y(D1) - .085)); hm = getattr(m, T.get('handlemat', 'paint'))
         zs = [z] + ([S['doors'][2] + .20] if len(S['doors']) > 2 else [])
@@ -394,7 +395,7 @@ def exterior(m, b):
         for x in T.get('fins', (-.45, -.27, -.09, .09, .27, .45)):
             f = prism('diffuser_fin', round_poly([(z0 - .06, SILL), (z0 - .12, SILL - .02), (z1 - .0, yy(z1) - .10), (z1 - .005, yy(z1) - .012), (z0 - .22, yy(z0 - .22) - .002)], .012), 'x', x - .004, x + .004, mt); add(weighted(shade(f)))
     # 排氣
-    ex = S['exhausts']; y = T.get('pipey', .27); r = T.get('piper', .036); pm = getattr(m, T.get('pipemat', 'chrome'))
+    ex = [] if T.get('parts') else S['exhausts']; y = T.get('pipey', .27); r = T.get('piper', .036); pm = getattr(m, T.get('pipemat', 'chrome'))
     for i, x in enumerate(ex):
         zb = min(Z_B(b, x + dx, max(y + dy, SILL + .12)) for dx in (-.03, 0, .03) for dy in (0, .03)); z = min(zb, B + .12) - T.get('pipeout', .018)
         t = lathe('tailpipe', [(r * .86, 0), (r * .94, -.004), (r, .002), (r, .30), (r * .88, .30), (r * .86, .02)], SEG, pm, axis='z', closed=True); t.location = G((x, y, z)); add(t); u = lathe('tailpipe_in', [(0, .10), (r * .87, .10)], 24, m.liner, axis='z'); u.location = G((x, y, z)); add(u); empty('exhaust' if i == 0 else f'exhaust_{i + 1}', (x, y, z - .010))
@@ -466,7 +467,12 @@ def wheel(m, rear):
             for i in range(nuts): a = 2 * math.pi * (i + .5) / nuts; g.append(lathe('n', [(0, ch + .016), (.006, ch + .016), (.008, ch + .010), (.008, ch - .01)], 6, m.metal)); g[-1].location = G((0, math.cos(a) * hub * .78, math.sin(a) * hub * .78))
         for i in range(q.get('rivets', 0)): a = 2 * math.pi * i / q['rivets']; g.append(lathe('n', [(0, w * .44), (.003, w * .44), (.004, w * .40)], 6, m.metal)); g[-1].location = G((0, math.cos(a) * (r1 - .020), math.sin(a) * (r1 - .020)))
         out += [join('rim_bolts', g), ring_text(m, T.get('tyre', 'SHANLU SPORT   ·   TAIWAN MOUNTAIN   ·   '), r1 + k * .5, w * 1.013, k * .24)]
-    return out + disc_parts(m, rear, min(.190, r1 - .040))
+    return out + disc_parts(m, rear, min(.172 if T.get('parts') else .190, r1 - .040))
+
+
+def base_wheel(m, rear):
+    """改裝車：輪胎（遊戲依尺寸重新產生形狀）與碟盤，輪圈另外放"""
+    g = wheel(m, rear); ok = lambda n: n.startswith(('tyre', 'brake')) and not n.startswith('tyre_text'); keep = [o for o in g if ok(o.name)]; remove(*[o for o in g if not ok(o.name)]); return keep
 
 
 from street_cabin import cabin, EYE
@@ -501,16 +507,26 @@ def build():
     reset(); th, c, seat = theme(); m = Mats(th); val = lambda q, col: q.node_tree.nodes['Principled BSDF'].inputs['Base Color'].__setattr__('default_value', (*col, 1))
     val(m.leather, tuple(max(.006, q) for q in c)); val(m.plastic, tuple(max(.006, q * .85) for q in c)); val(m.leather2, tuple(max(.008, q) for q in seat)); val(m.suede, tuple(max(.008, q * 1.05) for q in c))
     b = body(m); doors = {'L': [], 'R': []}
-    popups(m, b); loose = lights(m, b) + exterior(m, b); mirrors(m, b, doors)
+    popups(m, b); loose = lights(m, b) + exterior(m, b)
+    if not T.get('parts'): mirrors(m, b, doors)
     if OPEN: roadster(m, b, loose)
     W = T.get('wing')
     if W: wing(m, b, W)
     if not OPEN: wiper_pair(m, b, T.get('wipers', [(.50, COWL + .055), (-.06, COWL + .05 + BOW0)]), arm=.25, blade=T.get('blade', .46), back=.26)
     else: wiper_ends(m, b)
-    put_calipers(m, SPEC, T.get('calname', ''), min(.150, S['rim']['radius'] - .062)); put_wheels(m, SPEC, lambda r: wheel(m, r)); say('外觀零件')
+    put_calipers(m, SPEC, T.get('calname', ''), min(.150, S['rim']['radius'] - .062)); put_wheels(m, SPEC, lambda r: base_wheel(m, r) if T.get('parts') else wheel(m, r)); say('外觀零件')
     if '--no-cabin' not in ARGV: cabin(sys.modules['__main__'], m, b, doors); say('內裝')
     if T.get('two'): split_lower(m, b, doors)
-    assemble(m, b, loose, doors, HINGE or (feature(SPEC, 'mid', 'x')(D0) - .05, .60, D0 - .02)); return m, b
+    assemble(m, b, loose, doors, HINGE or (feature(SPEC, 'mid', 'x')(D0) - .05, .60, D0 - .02))
+    if T.get('parts'): T['parts'].outside(sys.modules['__main__'], m, b, T); pick = {**T['parts'].SHOW, **dict((k, int(v)) for k, v in (q.split('=') for q in opt('--pick', '').split(',') if q))}; T['parts'].show(pick); bpy.context.view_layer.update() if not opt('--shots') else show_rims(pick.get('rim', 1))
+    return m, b
+
+
+def show_rims(n):
+    """渲染用：把選中的輪圈複製到四輪"""
+    src = bpy.data.objects[f'part_rim_{n}']
+    for k in ('FL', 'FR', 'RL', 'RR'):
+        for o in src.children: q = o.copy(); q.hide_render = False; bpy.context.scene.collection.objects.link(q); q.parent = bpy.data.objects[f'wheel_{k}']; q.rotation_euler = (0, 0, math.pi) if k[1] == 'R' else (0, 0, 0)
 
 
 def wiper_ends(m, b):

@@ -1,4 +1,5 @@
 import type { DriverMounts } from '../../driver/types';
+import type { ZeroBuild } from '../custom/parts';
 /**
  * 一台車的全部資料。新增車輛＝在這個資料夾新增一個檔案並 default export 一個 CarSpec，
  * 物理、外型、聲音與車庫都只讀這裡，不需要改其他程式。
@@ -83,6 +84,12 @@ export interface CarSpec {
   warmup?: { cold: number; tyre: [number, number]; brake: [number, number] };
   /** 選用：底板離地的高度（公尺），被壓到底會磨地、冒火花並拖慢車速 */
   floorGap?: number;
+  /** 選用：引擎過熱。load 是全油門紅線時的發熱，長時間超過 1 會掉馬力 */
+  cooling?: { load: number };
+  /** 選用：車身比原本高（正）或低（負）多少公尺 */
+  ride?: number;
+  /** Zero Custom：這台車的改裝內容 */
+  custom?: ZeroBuild;
   /** 車身穩定輔助的強度倍率，預設 1 */
   stability?: number;
 
@@ -110,8 +117,10 @@ export interface CarSpec {
 
 /** Blender 車款的座艙（glbCar.ts、ui/headunit/carScreens.ts） */
 export interface GlbCabin {
-  /** 儀表螢幕的版面：弧形全景、類比儀表中間的小方塊、映像管、軍規多螢幕；analog 是一般車的指針儀表（有些車中間有小螢幕）；formula 只有方向盤上的螢幕；volt 整塊數位儀表（顯示四個輪子的扭力） */
-  screen: 'jet' | 'street' | 'crt' | 'mil' | 'analog' | 'formula' | 'volt';
+  /** 儀表螢幕的版面：弧形全景、類比儀表中間的小方塊、映像管、軍規多螢幕；analog 是一般車的指針儀表（有些車中間有小螢幕）；formula 只有方向盤上的螢幕；volt 整塊數位儀表（顯示四個輪子的扭力）；race 賽車數位儀表 */
+  screen: 'jet' | 'street' | 'crt' | 'mil' | 'analog' | 'formula' | 'volt' | 'race';
+  /** 轉速表的最大值（rpm）；沒有填就依紅線決定 */
+  tacho?: number;
   /** 車門：剪刀門往上掀，或一般往外開；單座賽車沒有車門、玻璃與雨刷 */
   doors: 'scissor' | 'swing' | 'none';
   /** 儀表與氣氛燈照亮車內：線性顏色、三個發光點（y 是離地高度）、車室範圍 [半寬, 後, 前] */

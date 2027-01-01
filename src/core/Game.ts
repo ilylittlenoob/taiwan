@@ -63,7 +63,8 @@ import { Smoke } from '../vehicle/Smoke';
 import { Sparks } from '../vehicle/Sparks';
 import { carScreens, type CarScreens } from '../ui/headunit/carScreens';
 import { eyePosition, hoodPosition, lampPosition } from '../vehicle/buildCar';
-import { carById, diffLabel, DIFF_MODES, groundOf } from '../vehicle/cars';
+import { bodyBase, carById, diffLabel, DIFF_MODES, groundOf } from '../vehicle/cars';
+import { restoreBuild } from '../vehicle/custom/store';
 import { FreeCamera } from '../vehicle/FreeCamera';
 import { ChaseCamera } from '../vehicle/ChaseCamera';
 import { Turntable } from '../vehicle/Turntable';
@@ -257,6 +258,7 @@ export class Game {
   private readonly rot = new Quaternion();
 
   constructor(canvas: HTMLCanvasElement, ui: HTMLElement, picked: QualityId | null) {
+    restoreBuild();
     if (picked) this.settings.quality = picked;
     installAtmosphere(); // 要在任何材質之前
     this.quality = this.wanted();
@@ -734,24 +736,35 @@ export class Game {
     this.renderer.configure(next, s.env, this.governor.ratio);
   }
 
+  /** 目前車子模型的精細度與駕駛；相同才能沿用 */
+  private carLook = '';
+  private overheated = false;
+
   /** 依設定建立車子的外型與物理；換車、切換材質等級時都走這裡。 */
   private async loadCar(): Promise<void> {
     const job = ++this.carJob;
     const spec = carById(this.settings.car);
-    const visual = await CarVisual.create(spec, this.quality.carLod);
-    await visual.seat(this.quality.carLod, this.settings.driver);
-    if (job !== this.carJob) return visual.dispose(); // 快速切換時只留最後一台
-    if (this.quality.cheapMaterials) cheapen(visual.root);
-    visual.rebind();
-    if (this.quality.carDetail && !this.quality.cheapMaterials) visual.enableDetail();
+    // 改裝車換零件：模型不用重新載入，直接換
+    const look = `${this.quality.carLod}|${this.quality.cheapMaterials}|${this.quality.carDetail}|${this.settings.driver}|${JSON.stringify(spec.driver ?? null)}`;
+    const kept = look === this.carLook && !!this.visual?.restyle(spec);
+    const visual = kept ? this.visual : await CarVisual.create(spec, this.quality.carLod);
+    if (!kept) {
+      await visual.seat(this.quality.carLod, this.settings.driver);
+      if (job !== this.carJob) return visual.dispose(); // 快速切換時只留最後一台
+      if (this.quality.cheapMaterials) cheapen(visual.root);
+      visual.rebind();
+      if (this.quality.carDetail && !this.quality.cheapMaterials) visual.enableDetail();
+      visual.enableWrap();
+      this.carLook = look;
+    }
     // 車內鏡頭在駕駛的眼睛
     const seen = visual.driver?.driver.eye;
-    const eye = seen ? { x: seen.x, y: seen.y + groundOf(spec), z: seen.z } : eyePosition(spec);
+    const eye = seen ? { x: seen.x, y: seen.y + bodyBase(spec), z: seen.z } : eyePosition(spec);
     this.chase.eye.set(eye.x, eye.y, eye.z);
     const hood = hoodPosition(spec);
     this.chase.hood.front.set(...hood.front);
     this.chase.hood.back.set(...hood.back);
-    const old = this.visual as CarVisual | undefined;
+    const old = kept ? undefined : (this.visual as CarVisual | undefined);
     this.visual = visual;
     this.applyLook();
     if (old && old.car !== spec) this.status = new CarStatus();
@@ -1553,7 +1566,7 @@ export class Game {
     this.visual.wheelTurn = this.input.drive.direct ? (this.settings.input.wheel.lock * Math.PI) / 360 : null;
     this.visual.update(this.garage ? dt : time, car, this.lights);
     const eyes = this.visual.driver?.driver.eyeNow;
-    if (eyes) this.chase.eye.set(eyes.x, eyes.y + groundOf(this.visual.car), eyes.z); // 鏡頭跟著頭
+    if (eyes) this.chase.eye.set(eyes.x, eyes.y + bodyBase(this.visual.car), eyes.z); // 鏡頭跟著頭
     s.lamps.update(this.visual.headlights, env.mist, env.light.night);
     if (level instanceof CityLevel) level.setNight(env.light.night);
     this.traffic?.look(this.chase.camera);
@@ -1654,6 +1667,9 @@ export class Game {
     if (this.state === 'driving') {
       const air = (entry.id === 'wuling' || this.settings.sky.weather === 'live') && this.weather.current ? this.weather.current.temperature : 24 - (altitude ?? 0) * 0.006;
       this.status.update(dt, car, car.car, air);
+      // 改裝車增壓太高：過熱時提醒一次，降溫後才會再提醒
+      if (car.power.hot > 1.08 && !this.overheated) this.hud.toast('引擎過熱，馬力下降：收油讓它降溫');
+      this.overheated = car.power.hot > (this.overheated ? 0.95 : 1.08);
     }
     const f = new Vector3(0, 0, 1).applyQuaternion(this.rot);
     const frame: UnitFrame = {

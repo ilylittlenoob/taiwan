@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { clamp, lerp, smoothstep } from '../core/math';
-import { groundOf, type CarSpec, type Interior, type Shape } from './cars';
+import { bodyBase, groundOf, type CarSpec, type Interior, type Shape } from './cars';
 import { dialTexture, dropletNormal, sidewallTexture, textTexture, treadNormal } from './textures';
 
 /**
@@ -50,7 +50,7 @@ function profile(pts: P2[], smooth: boolean): (x: number) => number {
 /** 頭燈光源在車身座標中的位置（左右對稱） */
 export function lampPosition(car: CarSpec): { x: number; y: number; z: number } {
   const s = car.shape;
-  const ground = groundOf(car);
+  const ground = bodyBase(car);
   if (car.lamp) return { x: car.lamp[0], y: ground + car.lamp[1], z: car.lamp[2] };
   if (s.popup) return { x: s.popup.x, y: ground + profile(s.belt, s.smooth)(s.popup.z) + 0.13, z: s.popup.z + s.popup.d + 0.08 };
   const l = s.lamps ?? { x: [0.4, 0.7], y: [0.6, 0.7] };
@@ -59,7 +59,7 @@ export function lampPosition(car: CarSpec): { x: number; y: number; z: number } 
 
 /** 駕駛的眼睛位置（車身座標），車內視角使用 */
 export function eyePosition(car: CarSpec): { x: number; y: number; z: number } {
-  if (car.eye) return { x: car.eye[0], y: groundOf(car) + car.eye[1], z: car.eye[2] };
+  if (car.eye) return { x: car.eye[0], y: bodyBase(car) + car.eye[1], z: car.eye[2] };
   const s = car.shape;
   const belt = profile(s.belt, s.smooth)(s.cowl);
   const roof = Math.max(...s.roof.map((p) => p[1]));
@@ -69,13 +69,13 @@ export function eyePosition(car: CarSpec): { x: number; y: number; z: number } {
 /** 引擎蓋視角的鏡頭：擋風玻璃底部前面、引擎蓋上方；看後方時在車頂後緣上方。車室高的車（玄武）也不會跑進車廂 */
 export function hoodPosition(car: CarSpec): { front: [number, number, number]; back: [number, number, number] } {
   const s = car.shape;
-  const ground = groundOf(car);
+  const ground = bodyBase(car);
   const roof = Math.max(...s.roof.map((p) => p[1]));
   return { front: [0, ground + profile(s.belt, s.smooth)(s.cowl) + 0.24, s.cowl + 0.05], back: [0, ground + roof + 0.14, s.roofRear] };
 }
 
 /** 轉速表的最大刻度：紅線之後約 1000 轉 */
-export const tachoMax = (car: CarSpec) => Math.ceil((car.engine.redline + 900) / 1000) * 1000;
+export const tachoMax = (car: CarSpec) => car.cabin?.tacho ?? Math.ceil((car.engine.redline + 900) / 1000) * 1000;
 /** 時速表的最大刻度 */
 export const speedoMax = 240;
 

@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import { approach, clamp, damp, lerp, smoothstep } from '../core/math';
 import { buildCar, CABIN_PARTS, FINE_PARTS, HEADLIGHT_OPEN, speedoMax, tachoMax } from './buildCar';
-import { carUniforms, deformTyre, detailCarSurface, tyreUniforms, type TyreUniforms } from './carSurface';
-import { groundOf, type CarSpec, type Paint } from './cars';
+import { carUniforms, deformTyre, detailCarSurface, tyreUniforms, wrapPaint, type TyreUniforms } from './carSurface';
+import { bodyBase, groundOf, type CarSpec, type Paint } from './cars';
 import { DIAL } from './textures';
 import { DriverVisual } from '../driver/DriverVisual';
 import { cabinGlow, GLB_CABIN, loadGlbCar, type CabinGlow } from './glbCar';
+import { valueOf } from './custom/parts';
+import { mountParts, wrapUniforms } from './custom/mount';
 import type { VehicleSim } from './VehicleSim';
 
 export interface CarLook {
@@ -29,7 +31,7 @@ export class CarVisual {
 
   private nodes = new Map<string, THREE.Object3D>();
   private materials = new Map<string, THREE.MeshPhysicalMaterial>();
-  private readonly flame: THREE.Group[] = [];
+  private flame: THREE.Group[] = [];
   private readonly flameMat = new THREE.MeshBasicMaterial({
     color: new THREE.Color(9, 3.4, 0.8),
     transparent: true,
@@ -37,8 +39,8 @@ export class CarVisual {
     depthWrite: false,
     fog: false,
   });
-  private readonly outlets: THREE.Object3D[] = [];
-  private readonly outletAt: THREE.Vector3[] = [];
+  private outlets: THREE.Object3D[] = [];
+  private outletAt: THREE.Vector3[] = [];
   private flameTime = 0;
   private flames = true;
   private detailed = false;
@@ -62,11 +64,27 @@ export class CarVisual {
 
   constructor(
     readonly root: THREE.Object3D,
-    readonly car: CarSpec,
+    public car: CarSpec,
     private readonly glow_: CabinGlow | null = null,
   ) {
+    if (car.custom) {
+      mountParts(root, car);
+      wrapUniforms(this.surface, car.custom);
+    }
     this.rebind();
+    this.findOutlets();
+  }
 
+  /** 找出尾管口，各放一團火焰 */
+  private findOutlets(): void {
+    const { car, root } = this;
+    for (const f of this.flame) {
+      f.removeFromParent();
+      f.traverse((o) => { if (o instanceof THREE.Mesh) { o.geometry.dispose(); (o.material as THREE.Material).dispose(); } });
+    }
+    this.flame = [];
+    this.outlets = [];
+    this.outletAt = [];
     // 每一支尾管都噴火（四出排氣是 exhaust、exhaust_2～exhaust_4）
     const tips = ['exhaust', ...[2, 3, 4, 5, 6].map((i) => `exhaust_${i}`)].map((n) => this.nodes.get(n)).filter((n) => !!n);
     for (const tip of tips.length || car.electric ? tips : [root]) {
@@ -82,6 +100,26 @@ export class CarVisual {
       this.flame.push(flame);
       this.outlets.push(tip);
     }
+  }
+
+  /**
+   * 改裝車換零件：不用重新載入模型，直接換成新規格。不是同一台改裝車就回傳 false。
+   */
+  restyle(car: CarSpec): boolean {
+    if (!car.custom || this.car.id !== car.id || !this.glow_) return false;
+    this.car = car;
+    const base = bodyBase(car);
+    const body = this.root.getObjectByName('glb_body')!;
+    body.position.y = base;
+    this.glow_.uFloor.value = base;
+    mountParts(this.root, car);
+    wrapUniforms(this.surface, car.custom);
+    this.surface.uGround.value = groundOf(car);
+    this.rebind();
+    this.findOutlets();
+    this.cabinShown = null;
+    // 螢幕換了版面：下一幀重新接貼圖
+    return true;
   }
 
   /** 依名稱重新找出節點與材質；材質被替換後要再呼叫一次。 */
@@ -101,7 +139,7 @@ export class CarVisual {
     const s = this.surface;
     s.uGround.value = groundOf(this.car);
     for (const [name, m] of this.materials) {
-      if (/^paint_/.test(name)) detailCarSurface(m, s, 'paint');
+      if (/^paint_/.test(name)) detailCarSurface(m, s, 'paint', !!this.car.custom);
       else if (/^(trim|chrome|tail_light|headlight_lens)/.test(name)) detailCarSurface(m, s, 'trim');
       else if (name === 'glass') {
         m.normalScale.setScalar(0);
@@ -125,6 +163,13 @@ export class CarVisual {
       s.uWiper.value[i].copy(w.position).add(w.parent!.position);
       s.uGlassUp.value.copy(up.clone().applyEuler(new THREE.Euler(w.rotation.x, 0, 0)));
     });
+  }
+
+  /** 沒有車身細節的畫質：改裝車的貼膜另外加上去 */
+  enableWrap(): void {
+    this.surface.uGround.value = groundOf(this.car);
+    const m = this.materials.get('paint_upper');
+    if (this.car.custom && !this.detailed && m) wrapPaint(m, this.surface);
   }
 
   /** 車內視角時玻璃要透明一點，從外面看則偏深 */
@@ -254,7 +299,10 @@ export class CarVisual {
       const caliper = this.nodes.get(WHEELS[i].replace('wheel', 'caliper'));
       caliper?.position.copy(n.position);
       if (caliper) caliper.rotation.y = w.front ? -sim.steerAngle : 0;
-      n.rotation.set(w.spin % (Math.PI * 2), w.front ? -sim.steerAngle : 0, 0, 'YXZ');
+      // 外傾角：上緣往車內倒
+      const camber = this.car.custom ? valueOf(this.car.custom, w.front ? 'camberF' : 'camberR') * (Math.PI / 180) * Math.sign(w.mount.x) : 0;
+      n.rotation.set(w.spin % (Math.PI * 2), w.front ? -sim.steerAngle : 0, -camber, 'YZX');
+      if (caliper) caliper.rotation.z = -camber;
       // 開放輪的懸吊臂：一端固定在車身，跟著輪子上下轉
       const arm = this.nodes.get(WHEELS[i].replace('wheel', 'arms'));
       if (arm) {
@@ -317,6 +365,7 @@ export class CarVisual {
       wing.rotation.x = 0.1 * this.wingUp + 0.5 * this.airbrake;
     }
     this.glow_!.uToCar.value.copy(this.root.matrixWorld).invert();
+    if (this.car.custom) this.surface.uToCar.value.copy(this.glow_!.uToCar.value);
     // 螢幕全天都亮，白天被日光蓋過
     this.glow_!.uDash.value.setRGB(...cabin.glow.color).multiplyScalar(lightsOn ? 9 : 5);
     const under = this.materials.get('underglow') as unknown as THREE.ShaderMaterial | undefined;

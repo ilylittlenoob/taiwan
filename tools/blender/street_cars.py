@@ -204,3 +204,10 @@ CARS['volt-x'] = dict(
     hoodvents=[dict(at=RP([(.100, 1.42), (.330, 1.36), (.380, 1.58), (.150, 1.66)], .04, 5), n=3, pair=True, mat='carbon')],
     diffuser=(.66, .36), fins=(-.50, -.30, -.10, .10, .30, .50), skirt='carbon', splitter=(.72, .140, -.012, 'carbon'),
     wheel=dict(spokes=9, w0=.022, w1=.062, curve=.34, dish=.05, face=.80, thick=.016, mat='rim', lip='gloss', cap='gun', nuts=1, nut='accent2'), tyre='SHANLU VOLT   285/30 R21   ·   ', mirror=dict(w=.088, h=.034, round=1, out=.120, mat='gloss'), extra=street_extra.volt_x)
+
+import zero_parts
+# 完全自訂改裝車：車身一個，外觀與內裝零件由 zero_parts.py 產生
+CARS['zero-custom'] = dict(
+    parts=zero_parts, gap=.075, round=.56, end=.55, bow=(.15, .03), bowb=.05, rear='shelf', roof='gloss', no_pods=True, frontplate=False, plate='ZRO·01', platey=.728, hoodend=.25, antenna=False, handlekind='flap', carboncabin=True,
+    chin={'mid': -.02, 'low': -.03, 'rocker': .0}, cut={'mid': -.03, 'low': -.02, 'rocker': .02}, crease={'crest': .45, 'shoulder': .30, 'low': .40, 'rocker': .7, 'rail': .4, 'belt': .4},
+    seams=[], rimcolor=0x2a2c30, tyre='SHANLU ZERO   ·   ', calname='ZERO', calipercolor=(.45, .02, .02), stitch=(.45, .02, .03), strapcolor=(.35, .01, .012))

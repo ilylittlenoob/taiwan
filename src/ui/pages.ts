@@ -16,6 +16,8 @@ import { GROUPS, type Group } from '../audio/groups';
 import { OUTPUT_MODES, type OutputMode } from '../audio/spatial';
 import { garagePage } from './garage';
 import { skyItems } from './sky';
+import { tuningPage } from './tuning';
+import { ZERO } from '../vehicle/custom/store';
 import { keyGlyph, padGlyph } from './glyphs';
 import { Calibration, CALIBRATION, RANGES, wheelKey, wheelName, type WheelProfile } from '../input/WheelSource';
 import type { Menu, MenuItem, MenuPage } from './Menu';
@@ -157,6 +159,7 @@ export function pausePage(a: GameActions): MenuPage {
     items: [
       { label: '繼續', confirm: a.resume },
       ...a.pauseExtra(),
+      ...(a.settings.car === ZERO ? [{ label: '改裝', hint: '換零件與調校，套用後直接繼續開', confirm: () => a.menu.push(() => tuningPage(a)) }] : []),
       { label: '天氣與時間', hint: '即時天氣、晴雨雪、日夜與縮時', confirm: () => a.menu.push(() => skyPage(a)) },
       { label: '快速傳送', hint: '在地圖上選一個地方，直接移過去', confirm: a.teleport },
       ...(a.canReturn() ? [{ label: '返回上一個位置', hint: '回到上次傳送之前的地方', confirm: a.goBack }] : []),

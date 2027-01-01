@@ -1,4 +1,4 @@
-import { Matrix4, Vector2, Vector3, type MeshPhysicalMaterial } from 'three';
+import { Color, Matrix4, Vector2, Vector3, type Material, type MeshPhysicalMaterial } from 'three';
 
 /** 車身表面的即時狀態，全部車漆與玻璃共用 */
 export function carUniforms() {
@@ -17,6 +17,9 @@ export function carUniforms() {
     uGlassUp: { value: new Vector3(0, 1, 0) },
     uSweep: { value: new Vector2(0.06, 1.75) },
     uPhase: { value: 0 },
+    /** 改裝車的貼膜：樣式（0 沒有）與顏色 */
+    uWrap: { value: 0 },
+    uWrapColor: { value: new Color(0xffffff) },
   };
 }
 export type CarUniforms = ReturnType<typeof carUniforms>;
@@ -29,8 +32,55 @@ varying vec3 vCar, vCarN;
 float cHash(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
 `;
 
+/** 貼膜：依車身座標算圖案，不用貼圖。p.y 從地面起算 */
+const WRAP = /* glsl */ `
+uniform float uWrap;
+uniform vec3 uWrapColor;
+float wBand(float x, float a, float b) { float w = max(fwidth(x), 0.0005); return smoothstep(a - w, a + w, x) * (1.0 - smoothstep(b - w, b + w, x)); }
+float wHash(vec2 p) { p = fract(p * vec2(0.1031, 0.1097)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
+vec3 wrapped(vec3 base, vec3 p, vec3 n) {
+  float side = smoothstep(0.35, 0.6, abs(n.x)), k = 0.0;
+  if (uWrap < 1.5) k = wBand(abs(p.x), 0.09, 0.25) + wBand(abs(p.x), 0.275, 0.29);
+  else if (uWrap < 2.5) {
+    float f = p.y - 0.40 - 0.13 * p.z;
+    k = (wBand(f, 0.0, 0.085 + 0.02 * p.z) + wBand(f, 0.115, 0.13)) * side * smoothstep(1.35, 1.0, p.z);
+  } else if (uWrap < 3.5) k = 1.0 - smoothstep(-0.002, 0.002, p.y - 0.47 - 0.05 * p.z);
+  else if (uWrap < 4.5) {
+    vec2 q = (abs(n.y) > 0.7 ? p.xz : vec2(p.z, p.y * 1.25)) * 5.2;
+    q += vec2(q.y * 0.5, 0.0);
+    vec2 cell = floor(q), f = fract(q);
+    float tri = wHash(cell + (f.x + f.y > 1.0 ? 37.0 : 0.0));
+    k = tri > 0.62 ? 1.0 : tri > 0.34 ? 0.45 : 0.0;
+  } else if (uWrap < 5.5) k = smoothstep(0.9, -1.1, p.z);
+  else if (uWrap < 6.5) {
+    vec2 q = (abs(n.y) > 0.7 ? p.xz : vec2(p.z, p.y)) * 9.0;
+    vec2 cell = floor(q), f = fract(q) - 0.5;
+    float h = wHash(cell), d = h < 0.5 ? abs(f.y) : abs(abs(f.x + (h < 0.75 ? f.y : -f.y)) - 0.5) * 0.707;
+    k = (1.0 - smoothstep(0.035, 0.05, d)) + (h > 0.9 ? 1.0 - smoothstep(0.10, 0.12, length(f)) : 0.0);
+  } else {
+    vec2 q = (abs(n.y) > 0.7 ? p.xz : vec2(p.z, p.y)) * 9.0;
+    k = mod(floor(q.x) + floor(q.y), 2.0) * smoothstep(-0.1, -1.0, p.z + 0.35 * wHash(floor(q)));
+  }
+  return mix(base, uWrapColor, clamp(k, 0.0, 1.0));
+}
+`;
+const WRAP_USE = '#include <color_fragment>\n if (uWrap > 0.5) diffuseColor.rgb = wrapped(diffuseColor.rgb, vec3(vCar.x, vCar.y - uGround, vCar.z), normalize(vCarN));';
+
+/** 沒有車身細節的畫質：只加貼膜 */
+export function wrapPaint(mat: Material, uniforms: CarUniforms): void {
+  mat.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, uniforms);
+    s.vertexShader = s.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform mat4 uToCar;\nvarying vec3 vCar, vCarN;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\n vCar = (uToCar * modelMatrix * vec4(transformed, 1.0)).xyz;\n vCarN = mat3(uToCar) * mat3(modelMatrix) * normal;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nuniform float uGround;\nvarying vec3 vCar, vCarN;${WRAP}`).replace('#include <color_fragment>', WRAP_USE);
+  };
+  mat.customProgramCacheKey = () => 'car-wrap';
+  mat.needsUpdate = true;
+}
+
 /** 讓車漆有金屬片與髒污、玻璃有流動的水珠。粗略依材質名稱套用，換成 .glb 也適用。 */
-export function detailCarSurface(mat: MeshPhysicalMaterial, uniforms: CarUniforms, kind: 'paint' | 'trim' | 'glass'): void {
+export function detailCarSurface(mat: MeshPhysicalMaterial, uniforms: CarUniforms, kind: 'paint' | 'trim' | 'glass', wrap = false): void {
   mat.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, uniforms);
     s.vertexShader = s.vertexShader
@@ -38,6 +88,7 @@ export function detailCarSurface(mat: MeshPhysicalMaterial, uniforms: CarUniform
       .replace('#include <project_vertex>', '#include <project_vertex>\n vCar = (uToCar * modelMatrix * vec4(transformed, 1.0)).xyz;\n vCarN = mat3(uToCar) * mat3(modelMatrix) * objectNormal;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>${DECL}`);
     if (kind === 'glass') return glass(s);
+    if (wrap) s.fragmentShader = s.fragmentShader.replace('varying vec3 vCar, vCarN;', `varying vec3 vCar, vCarN;${WRAP}`).replace('#include <color_fragment>', WRAP_USE);
     s.fragmentShader = s.fragmentShader
       .replace(
         '#include <color_fragment>',
@@ -66,7 +117,7 @@ export function detailCarSurface(mat: MeshPhysicalMaterial, uniforms: CarUniform
       )
       .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n #ifdef USE_CLEARCOAT\n material.clearcoat *= 1.0 - dirt;\n#endif');
   };
-  mat.customProgramCacheKey = () => `car-${kind}`;
+  mat.customProgramCacheKey = () => `car-${kind}${wrap ? '-wrap' : ''}`;
   mat.needsUpdate = true;
 }
 

@@ -15,7 +15,7 @@ export interface CarScreens {
   dispose(): void;
 }
 
-export const carScreens = (kind: GlbCabin['screen']): CarScreens => (kind === 'jet' ? new PanoScreen() : kind === 'street' || kind === 'analog' ? new StreetScreen(kind) : kind === 'crt' ? new CrtScreen() : kind === 'formula' ? new FormulaScreen() : kind === 'volt' ? new VoltScreen() : new MilScreen());
+export const carScreens = (kind: GlbCabin['screen']): CarScreens => (kind === 'jet' ? new PanoScreen() : kind === 'street' || kind === 'analog' ? new StreetScreen(kind) : kind === 'crt' ? new CrtScreen() : kind === 'formula' ? new FormulaScreen() : kind === 'volt' ? new VoltScreen() : kind === 'race' ? new RaceScreen() : new MilScreen());
 
 const FONT = "'Noto Sans TC', 'Microsoft JhengHei UI', sans-serif";
 const RATE = 20;
@@ -252,6 +252,45 @@ class VoltScreen extends Panel {
       this.text(String(Math.round(sim.wheels[i].torque / 10) * 10), x + 40, y + 62, 34, INK, 'left', 700);
       this.text('Nm', x + 40, y + 94, 24, DIM);
     }
+  }
+}
+
+/** 改裝車的數位儀表：上緣一排轉速條，中間檔位與車速，兩側增壓、溫度與導航 */
+class RaceScreen extends Panel {
+  readonly kind = 'race';
+  constructor() {
+    super(1152, 384);
+  }
+
+  protected draw(f: UnitFrame, _gps: Gps, song: string | null): void {
+    const g = this.main.g;
+    const { sim, spec } = f;
+    const [INK, DIM, LINE] = ['#f4f6f8', '#8591a0', '#1d232b'];
+    this.clear('#05070a');
+    // 轉速條：綠 → 黃 → 紅，快到紅線時整排閃
+    const { redline } = spec.engine;
+    const k = clamp(sim.rpm / redline, 0, 1);
+    const n = 24;
+    for (let i = 0; i < n; i++) {
+      const on = i / n < k;
+      g.fillStyle = !on ? LINE : k > 0.97 ? '#5aa2ff' : i < n * 0.6 ? '#35d07a' : i < n * 0.84 ? '#ffc53a' : '#ff3b30';
+      g.fillRect(40 + i * 45, 28, 36, 46);
+    }
+    this.text(gearOf(f), 576, 292, 220, k > 0.95 ? '#ffc53a' : INK, 'center', 800);
+    this.text(speedOf(f), 400, 250, 130, INK, 'right', 700);
+    this.text('km/h', 400, 300, 30, DIM, 'right');
+    this.text(String(Math.round(sim.rpm / 50) * 50), 752, 180, 70, INK, 'left', 700);
+    this.text('rpm', 960, 180, 28, DIM);
+    const hot = sim.power.hot;
+    const rows: [string, string, string][] = [['增壓', spec.engine.turbos ? `${Math.round(sim.boost * 100)}%` : '—', INK], ['引擎溫度', `${Math.round(82 + 42 * Math.max(0, hot - 0.45))}°`, hot > 1 ? '#ff4b3e' : INK]];
+    rows.forEach(([label, value, color], i) => {
+      this.text(label, 752, 236 + i * 56, 28, DIM);
+      this.text(value, 1112, 238 + i * 56, 44, color, 'right', 700);
+    });
+    if (f.guide) {
+      this.turn(f, 40, 312, 2, '#5aa2ff');
+      this.text(`${metres(f.guide.distance)}　${f.guide.text}`, 104, 348, 30, INK, 'left', 600, 380);
+    } else this.text(song ?? clock(f.hour), 40, 348, 30, DIM, 'left', 500, 440);
   }
 }
 

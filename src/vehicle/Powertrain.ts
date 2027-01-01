@@ -62,6 +62,8 @@ export class Powertrain {
   /** 實際油門 × 動力，換檔或斷油時為 0 */
   load = 0;
   boost = 0;
+  /** 引擎發熱：超過 1 開始掉馬力 */
+  hot = 0;
   /** 輪速換算的轉速 */
   wheelRpm = 0;
   /** 飛輪淨扭力 */
@@ -105,6 +107,7 @@ export class Powertrain {
     this.gear = 1;
     this.omega = this.car.engine.idle / RPM;
     this.spools.fill(0);
+    this.hot = 0;
     this.locked = false;
     this.engage = this.launch = this.shiftTimer = this.cutTimer = this.demand = this.boost = this.load = 0;
   }
@@ -260,7 +263,13 @@ export class Powertrain {
     // 油電混合：放開油門時馬達回充，像更強的引擎煞車
     const regen = this.car.hybrid ? this.capacity / 2.2 * this.car.hybrid.regen * smoothstep(1200, 2400, this.rpm) : 0;
     const drag = (10 + this.rpm * 0.0048) * this.friction + regen;
-    const full = engineTorque(this.car, this.rpm) * airFactor(this.car, i.density);
+    const cooling = this.car.cooling;
+    if (cooling) {
+      // 負載越大越熱，迎風越快散得越快；約半分鐘到達平衡
+      const target = (cooling.load * this.load * (this.rpm / e.redline)) / (0.6 + clamp(Math.abs(i.speed), 0, 60) / 45);
+      this.hot += (target - this.hot) * (dt / 22);
+    }
+    const full = engineTorque(this.car, this.rpm) * airFactor(this.car, i.density) * (1 - 0.4 * smoothstep(1, 1.7, this.hot));
     let torque: number;
     if (phase < 1 && this.gear !== 0 && !box.dct) {
       // 換檔中：動力中斷，同時把轉速對到新檔位（降檔補油、升檔收油）
