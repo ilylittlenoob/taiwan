@@ -63,6 +63,11 @@ export class InputManager {
 
   /** 駕駛時的視角操作：右類比，或按住滑鼠右鍵拖曳 */
   readonly view: LookInput = { x: 0, y: 0, by: null, back: false };
+  /** 「角色」頁：拖曳（左右鍵都可以）、右類比轉動人物，滾輪或兩指縮放 */
+  studio = false;
+  readonly spin = { x: 0, y: 0, zoom: 0 };
+  private wheelTurn = 0;
+  private readonly pinch = new Map<number, { x: number; y: number }>();
   private dragging = false;
   /** 在畫面空白處滑動、用來轉視角的那根手指 */
   private finger: { id: number; x: number; y: number } | null = null;
@@ -98,6 +103,12 @@ export class InputManager {
     target.addEventListener('pointermove', (e) => {
       if (e.pointerType === 'touch') {
         // 觸控的 movementX 各家瀏覽器不一致，自己算
+        if (this.studio && this.pinch.has(e.pointerId)) {
+          const spread = () => { const [a, b] = [...this.pinch.values()]; return b ? Math.hypot(a.x - b.x, a.y - b.y) : 0; };
+          const was = spread();
+          this.pinch.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          if (was) return void (this.wheelTurn += (was - spread()) / 30);
+        }
         const f = this.finger;
         if (f?.id !== e.pointerId) return;
         this.mouse.x += e.clientX - f.x;
@@ -105,21 +116,28 @@ export class InputManager {
         [f.x, f.y] = [e.clientX, e.clientY];
         return;
       }
-      this.dragging = !this.freeCamera && (e.buttons & 2) > 0;
+      this.dragging = !this.freeCamera && ((e.buttons & 2) > 0 || (this.studio && this.dragging && (e.buttons & 1) > 0));
       if (!this.dragging && !(this.freeCamera && e.buttons & 1)) return;
       this.mouse.x += e.movementX;
       this.mouse.y += e.movementY;
     });
     const drop = () => (this.dragging = false);
     target.addEventListener('pointerdown', (e) => {
-      if (e.pointerType !== 'touch') return void (this.dragging = !this.freeCamera && e.button === 2);
+      if (e.pointerType !== 'touch') return void (this.dragging = !this.freeCamera && (e.button === 2 || (this.studio && !(e.target as Element | null)?.closest?.('li, .menu-body, button'))));
       this.onTouch();
+      if (this.studio && !(e.target as Element | null)?.closest?.('.menu')) this.pinch.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if ((e.target as Element | null)?.id === 'view') this.finger = { id: e.pointerId, x: e.clientX, y: e.clientY };
     });
-    const lift = (e: PointerEvent) => this.finger?.id === e.pointerId && (this.finger = null);
+    const lift = (e: PointerEvent) => {
+      this.pinch.delete(e.pointerId);
+      if (this.finger?.id === e.pointerId) this.finger = null;
+    };
+    target.addEventListener('wheel', (e) => {
+      if (this.studio && !(e.target as Element | null)?.closest?.('.menu ul, .menu-body')) this.wheelTurn += Math.sign(e.deltaY);
+    }, { passive: true });
     target.addEventListener('pointerup', lift);
     target.addEventListener('pointercancel', lift);
-    target.addEventListener('pointerup', (e) => e.button === 2 && drop());
+    target.addEventListener('pointerup', (e) => (e.button === 2 || this.studio) && drop());
     target.addEventListener('pointercancel', drop);
     target.addEventListener('blur', drop);
     // 右鍵用來轉視角；輸入框與連結仍保留原本的選單
@@ -175,6 +193,7 @@ export class InputManager {
 
     this.swallowed = false;
     this.updateLook(dt);
+    this.updateSpin(dt);
     this.updateView(dt);
     this.updateMenu(dt);
     this.updateCapture(dt);
@@ -213,6 +232,18 @@ export class InputManager {
     l.pitch = this.mouse.y * 0.004 + stick(3) * 1.5 * dt;
     l.fast = kb.axis([], ['ShiftLeft', 'ShiftRight']) > 0 || pull(10) > 0.5;
     this.mouse.x = this.mouse.y = 0;
+  }
+
+  private updateSpin(dt: number): void {
+    const s = this.spin;
+    s.x = s.y = s.zoom = 0;
+    if (!this.studio) return;
+    const { axes } = this.gamepad;
+    const stick = lookCurve(axes[2] ?? 0, -(axes[3] ?? 0), this.settings.look.deadzone);
+    s.x = this.mouse.x * 0.008 + stick.x * 2.6 * dt;
+    s.y = this.mouse.y * 0.005 - stick.y * 1.6 * dt;
+    s.zoom = this.wheelTurn;
+    this.mouse.x = this.mouse.y = this.wheelTurn = 0;
   }
 
   get lookX(): number {

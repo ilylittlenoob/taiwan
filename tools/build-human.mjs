@@ -1,5 +1,6 @@
-// 產生角色模型：BPY_PYTHON=<python> node tools/build-human.mjs [sora|sora-pilot|sora-knit|ren] [--lod 0,1,2]
-// 先跑 tools/fetch-anime.sh。三級：0 近看與車內、1 一般、2 手機與路人。輸出 public/models/human-<角色>-<級>.glb
+// 產生角色的零件：BPY_PYTHON=<python> node tools/build-human.mjs [a-face,a-hair-bob,c-fit-pilot,…] [--lod 0,1,2] [--jobs 4]
+// 先跑 tools/fetch-anime.sh。三級：0 近看與車內、1 一般、2 手機。輸出 public/models/human/<零件>-<級>.glb
+// 臉 a、b（女）、c（男）；髮型、衣服分 a（女）、c（男）兩種身體。遊戲裡由 src/driver/figure.ts 組起來
 import { Logger, NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS, EXTMeshoptCompression } from '@gltf-transform/extensions';
 import { compactPrimitive, dedup, prune, quantize, reorder, weld } from '@gltf-transform/functions';
@@ -8,19 +9,24 @@ import { spawn } from 'node:child_process';
 import { mkdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 
-const TARGET = [40_000, 24_000, 9_000];
+const HAIR = ['short', 'long', 'bob', 'tails', 'crop'];
+const FIT = ['own', 'street', 'pilot'];
+const ALL = ['a-face', 'b-face', 'c-face', ...['a', 'c'].flatMap((b) => [...HAIR.map((h) => `${b}-hair-${h}`), ...FIT.map((f) => `${b}-fit-${f}`)])];
+const TARGET = { face: [9e9, 9e9, 9e9], hair: [13_000, 8_000, 3_000], fit: [28_000, 16_000, 4_500] };
 const root = path.join(import.meta.dirname, '..');
 const args = process.argv.slice(2);
 const opt = (k, d) => (args.includes(k) ? args[args.indexOf(k) + 1] : d);
-const who = args[0] && !args[0].startsWith('-') ? args[0] : 'sora';
+const parts = args[0] && !args[0].startsWith('-') ? args[0].split(',') : ALL;
 const lods = opt('--lod', '0,1,2').split(',').map(Number);
 const temp = path.join(root, 'data/models');
+const dir = path.join(root, 'public/models/human');
 await mkdir(temp, { recursive: true });
+await mkdir(dir, { recursive: true });
 
-const run = (lod) =>
+const run = (part, lod) =>
   new Promise((ok, fail) => {
-    const raw = path.join(temp, `human-${who}-${lod}.glb`);
-    const p = spawn(process.env.BPY_PYTHON ?? 'python3', [path.join(root, 'tools/blender/anime.py'), '--who', who, '--lod', String(lod), '--out', raw]);
+    const raw = path.join(temp, `human-${part}-${lod}.glb`);
+    const p = spawn(process.env.BPY_PYTHON ?? 'python3', [path.join(root, 'tools/blender/anime.py'), '--who', part[0], '--piece', part.slice(2), '--lod', String(lod), '--out', raw]);
     let log = '';
     for (const s of [p.stdout, p.stderr]) s.on('data', (d) => (log += d));
     p.on('error', fail);
@@ -49,8 +55,9 @@ const simplify = (metres) => (doc) => {
     }
 };
 
-async function pack(lod) {
-  const raw = await run(lod);
+async function pack(part, lod) {
+  const raw = await run(part, lod);
+  const most = TARGET[part.split('-')[1]][lod];
   const read = async () => {
     const d = (await io.read(raw)).setLogger(new Logger(Logger.Verbosity.ERROR));
     await d.transform(dedup({ keepUniqueNames: true }), weld());
@@ -58,21 +65,28 @@ async function pack(lod) {
   };
   let doc = await read();
   const before = count(doc);
-  if (before > TARGET[lod]) {
+  if (before > most) {
     let [lo, hi] = [0, 0.03];
     for (let i = 0; i < 9; i++) {
       const mid = (lo + hi) / 2;
       const d = await read();
       await d.transform(simplify(mid));
-      if (count(d) > TARGET[lod]) lo = mid;
+      if (count(d) > most) lo = mid;
       else [hi, doc] = [mid, d];
     }
   }
   await doc.transform(prune({ keepLeaves: true, keepAttributes: true }), reorder({ encoder: MeshoptEncoder }), quantize({ pattern: /^(NORMAL|TEXCOORD_0|WEIGHTS_0)$/, quantizeNormal: 12, quantizeTexcoord: 14 }));
+  // 皮膚與駕駛服的透明度是分區資料，不是真的透明
+  for (const m of doc.getRoot().listMaterials()) if (/^(skin|skin_head|suit)$/.test(m.getName())) m.setAlphaMode('OPAQUE');
   doc.createExtension(EXTMeshoptCompression).setRequired(true).setEncoderOptions({ method: EXTMeshoptCompression.EncoderMethod.FILTER });
-  const out = path.join(root, 'public/models', `human-${who}-${lod}.glb`);
+  const out = path.join(dir, `${part}-${lod}.glb`);
   await io.write(out, doc);
   console.log(`${path.relative(root, out)}：${Math.round(before / 1000)}k → ${Math.round(count(doc) / 1000)}k 面，${Math.round((await stat(out)).size / 1024)} KB`);
 }
-await Promise.all(lods.map(pack));
-for (const lod of lods) await rm(path.join(temp, `human-${who}-${lod}.glb`), { force: true });
+const jobs = parts.flatMap((p) => lods.map((l) => [p, l]));
+await Promise.all(Array.from({ length: Number(opt('--jobs', 4)) }, async () => {
+  for (let j; (j = jobs.shift()); ) {
+    await pack(...j);
+    await rm(path.join(temp, `human-${j[0]}-${j[1]}.glb`), { force: true });
+  }
+}));

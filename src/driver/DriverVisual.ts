@@ -1,67 +1,57 @@
 import * as THREE from 'three';
-import { loader, type CabinGlow } from '../vehicle/glbCar';
-import { inkOf, toon } from './toon';
+import type { CabinGlow } from '../vehicle/glbCar';
+import { assemble, type Body } from './assemble';
 import { Driver, HANDBRAKE_PULL, PEDAL, type DriverInput } from './Driver';
-import { bonesOf, measure, skinned } from './measure';
+import { FACES, lookOf, type Look } from './look';
+import { bonesOf, measure } from './measure';
 import { Rig } from './rig';
-import { personById, type Person } from './people';
 import type { DriverMounts } from './types';
+import { dress, loadHelmet, wearHelmet } from './wear';
 
-/** 自己的頭：車內視角不畫，免得擋住鏡頭 */
-const HEAD = /^(skin_head|eye|lash|hair)(_ink)?$/;
-/** 各級畫質用哪一級的人（quality.carLod → human 的級） */
-const LOD = [0, 1, 1, 2];
-
-export const humanPath = (lod: number, who = 'ren'): string => `models/human-${who}-${lod}.glb`;
+/** 各級畫質用哪一級的人（quality.carLod → 零件的級） */
+export const HUMAN_LOD = [0, 1, 1, 2];
 
 /** 坐在車裡的人：模型、骨架，以及跟著他動的踏板、排檔桿、手煞車、座椅 */
 export class DriverVisual {
   readonly root = new THREE.Group();
   readonly driver: Driver;
   private readonly rig: Rig;
-  private readonly heads: THREE.Mesh[] = [];
-  private readonly lids: THREE.Mesh[] = [];
-  /** 全罩安全帽（車子附的），原點在兩眼中點 */
+  private readonly heads: THREE.Mesh[];
+  private readonly lids: THREE.Mesh[];
+  /** 全罩安全帽（車子附的，或角色自己戴的），原點在兩眼中點 */
   private readonly helmet: THREE.Object3D | null = null;
   private readonly parts: Record<string, THREE.Object3D | undefined> = {};
   private readonly rest = new Map<THREE.Object3D, THREE.Vector3>();
 
   constructor(
-    model: THREE.Object3D,
+    person: Body,
+    look: Look,
     /** 車身節點（座標原點在地面） */
     body: THREE.Object3D,
     mounts: DriverMounts,
-    who: Person = personById('ren'),
-    /** 身高（公尺） */
-    height = who.tall,
     glow: CabinGlow | null = null,
     /** 描邊 */
     lines = false,
+    helmet: THREE.Object3D | null = null,
+    /** 身高（公尺） */
+    height = person.height,
   ) {
     this.root.name = 'driver';
-    const k = height / who.tall;
+    const model = person.root;
+    const k = height / person.tall;
     model.updateMatrixWorld(true);
-    this.rig = new Rig(bonesOf(model), model, k, who.tall);
+    this.rig = new Rig(bonesOf(model), model, k, person.tall);
     this.driver = new Driver(this.rig, mounts, measure(model, this.rig));
     model.scale.setScalar(k);
     this.root.add(model);
-    for (const m of skinned(model)) {
-      m.frustumCulled = false; // 骨頭動了以後外框不準
-      m.castShadow = m.receiveShadow = true;
-      const mat = m.material as THREE.MeshStandardMaterial;
-      toon(mat, glow); // 晚上儀表的光也照在身上
-      if (m.morphTargetInfluences?.length) this.lids.push(m);
-      if (mat.name === 'lash') {
-        mat.depthWrite = m.castShadow = false;
-        m.renderOrder = -1; // 比車窗先畫
-      }
-      const ink = lines ? inkOf(m, glow) : null;
-      if (ink) m.parent!.add(ink);
-      for (const o of [m, ink]) if (o && HEAD.test((o.material as THREE.Material).name)) this.heads.push(o);
-      if (ink?.morphTargetInfluences) this.lids.push(ink);
-    }
+    ({ heads: this.heads, lids: this.lids } = dress(person, look, glow, lines));
     body.add(this.root);
-    this.helmet = (mounts.helmet && body.getObjectByName('helmet')) || null;
+    const fitted = (mounts.helmet && body.getObjectByName('helmet')) || null;
+    if (!fitted && helmet) {
+      helmet.scale.setScalar(k);
+      this.root.add(helmet);
+    }
+    this.helmet = fitted ?? helmet;
     if (this.helmet) for (const m of this.heads) m.visible = false;
     for (const n of ['shift_lever', 'handbrake_lever', 'pedal_clutch', 'pedal_brake', 'pedal_throttle', 'seat_driver', 'steering_wheel']) {
       const o = (this.parts[n] = body.getObjectByName(n));
@@ -70,10 +60,12 @@ export class DriverVisual {
     this.apply();
   }
 
-  static async load(body: THREE.Object3D, mounts: DriverMounts, carLod: number, glow: CabinGlow | null = null, id = 'ren', height?: number): Promise<DriverVisual> {
-    const who = personById(id);
-    const gltf = await loader().loadAsync(import.meta.env.BASE_URL + humanPath(LOD[carLod] ?? 1, who.id));
-    return new DriverVisual(gltf.scene, body, mounts, who, height, glow, carLod < 2);
+  /** who 是角色的編碼（look.ts）；height 只給檢視與檢查用 */
+  static async load(body: THREE.Object3D, mounts: DriverMounts, carLod: number, glow: CabinGlow | null = null, who = '', height?: number): Promise<DriverVisual> {
+    const look = lookOf(who);
+    const lod = HUMAN_LOD[carLod] ?? 1;
+    const [person, helmet] = await Promise.all([assemble(look, lod), mounts.helmet ? null : loadHelmet(look, lod)]);
+    return new DriverVisual(person, person.foreign ? look : { ...look, base: FACES[look.base].id === 'own' ? 0 : look.base }, body, mounts, glow, carLod < 2, helmet, height);
   }
 
   /** 車內視角藏起自己的頭；其他視角與倒影看得到 */
@@ -90,10 +82,7 @@ export class DriverVisual {
   private apply(): void {
     this.rig.apply();
     for (const m of this.lids) m.morphTargetInfluences![0] = this.driver.lid;
-    if (this.helmet) {
-      this.helmet.position.copy(this.rig.pos('eyeL')).add(this.rig.pos('eyeR')).multiplyScalar(0.5);
-      this.helmet.quaternion.copy(this.rig.turn('head'));
-    }
+    if (this.helmet) wearHelmet(this.helmet, this.rig);
     const c = this.driver.controls;
     const p = this.parts;
     if (p.shift_lever) p.shift_lever.rotation.set(c.lever.z, 0, c.lever.x);

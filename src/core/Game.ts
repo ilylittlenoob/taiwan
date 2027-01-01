@@ -72,6 +72,7 @@ import { VehicleSim } from '../vehicle/VehicleSim';
 import { Ahead } from './Ahead';
 import { FpsProbe } from './autoQuality';
 import { cheapen } from './cheapen';
+import { Studio } from '../driver/Studio';
 import { STEP, startLoop } from './Loop';
 import { approach, clamp, damp, lerp } from './math';
 import { needsScene, resolveQuality, QUALITY_ORDER, type Quality, type QualityId } from './quality';
@@ -199,6 +200,9 @@ export class Game {
   private readonly actions: GameActions;
   private visual!: CarVisual;
   private readonly turntable = new Turntable();
+  private studio: Studio | null = null;
+  /** 從車庫進「角色」頁，離開時回到車庫 */
+  private studioBack = false;
   /** 車庫開啟時車子放在轉盤上 */
   private garage = false;
   /** 弧形全景螢幕，第一次用到才建立 */
@@ -336,6 +340,7 @@ export class Game {
       toTitle: () => this.showTitle(),
       photo: () => this.openPhoto(ui),
       showGarage: (on) => this.showGarage(on),
+      studio: { open: () => this.openStudio(), close: () => this.closeStudio(), shot: (s) => this.studio?.setShot(s), shown: () => this.studio?.shot ?? 0 },
       debugOn: () => this.debug.visible,
       toggleDebug: () => this.debug.toggle(),
       surroundNote: () => {
@@ -511,6 +516,7 @@ export class Game {
   private showTitle(): void {
     this.state = 'title';
     this.garage = false;
+    this.closeStudio();
     this.audio.setMuted(true);
     this.music.pause();
     this.unit.web.stop();
@@ -524,6 +530,32 @@ export class Game {
     this.orbit = 0;
   }
 
+  /** 「角色」頁：人站在轉盤上，車子先收起來 */
+  private openStudio(): void {
+    this.studio ??= new Studio(() => this.renderer.dropReflections());
+    this.scene.add(this.studio.root);
+    this.input.studio = true;
+    document.documentElement.classList.add('studio');
+    this.studioBack = this.garage;
+    this.showGarage(true);
+    this.dressStudio();
+  }
+
+  private closeStudio(): void {
+    if (!this.studio) return;
+    this.studio.dispose();
+    this.studio = null;
+    this.input.studio = false;
+    document.documentElement.classList.remove('studio');
+    this.visual.root.visible = true;
+    this.garage = this.studioBack;
+    this.applySettings(); // 車上的駕駛換成新的樣子
+  }
+
+  private dressStudio(): void {
+    void this.studio?.show(this.settings.driver, this.quality.carLod, (root) => { if (this.quality.cheapMaterials) cheapen(root); });
+  }
+
   private createSim(world: RAPIER.World): VehicleSim {
     const car = new VehicleSim(world, carById(this.settings.car));
     car.power.onLimiter = () => this.audio.fuelCut();
@@ -535,6 +567,7 @@ export class Game {
   }
 
   private resume(): void {
+    this.closeStudio();
     this.garage = false;
     this.state = 'driving';
     this.menu.close();
@@ -620,7 +653,8 @@ export class Game {
     saveSettings(this.settings);
     this.applyAudio();
     this.fps.hidden = !this.settings.showFps;
-    if (carById(this.settings.car) !== this.visual.car || (this.visual.driver && this.visual.who !== this.settings.driver)) void this.loadCar();
+    if (this.studio) this.dressStudio(); // 離開「角色」頁才換車上的人
+    else if (carById(this.settings.car) !== this.visual.car || (this.visual.driver && this.visual.who !== this.settings.driver)) void this.loadCar();
     else this.applyLook();
     this.applyCarOptions();
     const next = this.wanted();
@@ -696,7 +730,7 @@ export class Game {
     this.sparks?.dispose();
     this.sparks = new Sparks(this.quality.particles);
     this.scene.add(this.smoke.mesh, this.sparks.mesh);
-    this.session!.env.sun.movers = () => [this.visual.root, this.traffic?.root, ...(this.session?.level.movers ?? []), this.session?.level instanceof CityLevel ? this.session.level.props?.root : undefined];
+    this.session!.env.sun.movers = () => [this.visual.root, this.studio?.root, this.traffic?.root, ...(this.session?.level.movers ?? []), this.session?.level instanceof CityLevel ? this.session.level.props?.root : undefined];
   }
 
   /** force：顯示卡重設後，烘焙出來的貼圖都不見了，整個場景要重建 */
@@ -1559,6 +1593,11 @@ export class Game {
       root.position.set(x, y + 0.06 + Turntable.HEIGHT - groundOf(this.visual.car), z);
       root.quaternion.setFromAxisAngle(new Vector3(0, 1, 0), Math.atan2(at.fx, at.fz) + 1.2 + this.orbit);
       this.pos.copy(root.position);
+      if (this.studio) {
+        this.studio.root.position.set(x, y + 0.06 + Turntable.HEIGHT, z);
+        this.studio.root.quaternion.setFromAxisAngle(new Vector3(0, 1, 0), Math.atan2(at.fx, at.fz));
+      }
+      root.visible = !this.studio;
     }
     this.visual.wetness = Math.max(env.preset.rain, env.preset.wet * 0.5);
     this.visual.doorsOpen = this.garage;
@@ -1579,6 +1618,7 @@ export class Game {
         input: this.input.view, settings: this.settings.input.look, sliding: car.sliding,
         clear: (from, to) => level.block.clear(from, to, this.roadIndex),
       });
+    else if (this.garage && this.studio) this.studio.update(dt, this.input.spin, this.chase.camera, this.chase.camera.aspect < 1);
     else if (this.garage) {
       const [x, y, z] = level.road.point(this.roadIndex + 5, 0.8);
       this.chase.showcase(this.pos, new Vector3(x, y + 1.65, z));

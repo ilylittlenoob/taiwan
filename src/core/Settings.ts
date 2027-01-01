@@ -4,7 +4,7 @@ import { restoreWheel } from '../input/WheelSource';
 import { GROUPS, type GroupVolumes } from '../audio/groups';
 import { OUTPUT_MODES, type OutputMode } from '../audio/spatial';
 import { CARS, DEFAULT_CAR } from '../vehicle/cars';
-import { PEOPLE } from '../driver/people';
+import { decodeLook, PRESETS } from '../driver/look';
 import { COUNTER_LEVELS, ESC_MODES, type CounterLevel, type EscMode } from '../vehicle/VehicleSim';
 import { CUSTOM, customOptions, type CustomGraphics, type CustomKey, type QualityId } from './quality';
 import { RESOLUTION_MODES, type ResolutionMode } from './resolution';
@@ -22,7 +22,7 @@ export interface GameSettings {
   car: string;
   /** 每台車各自的塗裝 */
   paints: Record<string, string>;
-  /** 駕駛是誰（driver/people.ts） */
+  /** 駕駛是誰：現成角色的代號，或自訂角色的編碼（driver/look.ts） */
   driver: string;
   spoiler: boolean;
   flames: boolean;
@@ -53,7 +53,7 @@ export const defaultSettings = (): GameSettings => ({
   counter: 'low',
   car: DEFAULT_CAR,
   paints: {},
-  driver: PEOPLE[0].id,
+  driver: PRESETS[0].id,
   spoiler: true,
   flames: true,
   volume: 70,
@@ -74,7 +74,6 @@ const CHOICES: Partial<Record<keyof GameSettings, readonly string[]>> = {
   transmission: ['auto', 'manual'],
   clutch: ['auto', 'manual'],
   car: CARS.map((c) => c.id),
-  driver: PEOPLE.map((p) => p.id),
   esc: ESC_MODES,
   counter: COUNTER_LEVELS,
   output: OUTPUT_MODES,
@@ -91,6 +90,7 @@ export function mergeSettings(saved: unknown): GameSettings {
   for (const k of Object.keys(out) as (keyof GameSettings)[]) {
     if (k === 'input' || k === 'graphics' || k === 'paints' || k === 'groups' || k === 'sky' || typeof s[k] !== typeof out[k]) continue;
     if (CHOICES[k] && !CHOICES[k].includes(s[k] as string)) continue;
+    if (k === 'driver' && !decodeLook(s[k] as string)) continue;
     target[k] = s[k];
   }
   // 舊版只有一個「駕駛輔助」開關

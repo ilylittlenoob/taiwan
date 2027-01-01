@@ -159,7 +159,7 @@ def street(M, body, rig, H, size, T, shoes):
     arm = weights(body, M.arm); zt = M.shoulder[2]; nz = zt - .030; belt = M.waist
     def tank(P):
         x, y, z = np.abs(P[:, 0]), P[:, 1], P[:, 2]; back = ss(M.neck[1] - .010, M.neck[1] + .030, y)
-        neck = nz + .030 * (x / .075) ** 4 - back * .006; strap = .0125 - np.abs(x - .076); top = np.maximum(neck - z, strap); hole = np.interp(z, [M.pit - .03, M.pit + .004, M.pit + .03, nz, zt + .06], [.30, .150, .118, .0895, .0885]) - x
+        neck = nz + .030 * (x / .075) ** 4 - back * .006; strap = .0125 - np.abs(x - .076); top = np.minimum(np.maximum(neck - z, strap), zt + .070 - z); hole = np.interp(z, [M.pit - .03, M.pit + .004, M.pit + .03, nz, zt + .06], [.30, .150, .118, .0895, .0885]) - x
         return np.minimum(np.minimum(top, hole), np.minimum(z - (belt - .022), .5 - arm)) if len(P) == len(arm) else np.minimum(top, hole)
     t = cut(body, rig, tank, 'human_tank'); shape(t, body, lambda c, n, r: span(M, c + n * .0046), 16, lambda c: np.where(c[:, 2] > nz, .0046, .0046)); soften(M, t)
     def jeans(P): return np.minimum(np.minimum(belt + .004 * np.sin(P[:, 0] * 9) - P[:, 2], P[:, 2] - .040), .5 - arm)
@@ -209,10 +209,11 @@ def pilot(M, body, rig, H, size, T, shoes, look):
         x = np.exp(-(c[:, 0] / .034) ** 2); z = c[:, 2]; low = ss(M.crotch - .035, M.crotch - .005, z) * ss(M.crotch + .16, M.crotch + .08, z); return .0030 + x * .013 * low
     s = cut(body, rig, suit, 'human_suit'); shape(s, body, move, 24, thick, shoes); soften(M, s)
     P, hit = positions(s, size); k = zones(P[..., :3]); y, z = P[..., 1], P[..., 2]; n = size; f = folds(P[..., :3], 5, .8)
-    col = np.array(look['base'], np.float32) * (1 - .05 * (f - f.mean()))[..., None]; bump = f * .045 + .003 * noise(H, n, 1, 3); rough = np.full(z.shape, .46, np.float32)
+    zoned = look.get('zones'); sh = 1 - .05 * (f - f.mean()); col = np.array(look['base'], np.float32) * sh[..., None]; bump = f * .045 + .003 * noise(H, n, 1, 3); rough = np.full(z.shape, .46, np.float32)
     for name, c in (('side', 'side'), ('pad', 'side'), ('knee', 'side'), ('shin', 'side'), ('cuff', 'side'), ('sash', 'sash'), ('sash2', 'line'), ('band', 'sash'), ('belt', 'side'), ('collar', 'sash')):
-        m = k[name]; col = mix(col, np.array(look[c], np.float32), m[..., None] * .97); edge = np.abs(np.roll(m, 1, 0) - m) + np.abs(np.roll(m, 1, 1) - m); g = np.clip(H.fblur(edge.astype(np.float32), 1) * 1.6, 0, 1); col = col * (1 - .35 * g[..., None]); bump = bump + m * .05 - g * .05
+        m = k[name]; col = mix(col, np.array(look[c], np.float32), m[..., None] * .97); edge = np.abs(np.roll(m, 1, 0) - m) + np.abs(np.roll(m, 1, 1) - m); g = np.clip(H.fblur(edge.astype(np.float32), 1) * 1.6, 0, 1); col = col if zoned else col * (1 - .35 * g[..., None]); sh = sh * (1 - .35 * g); bump = bump + m * .05 - g * .05
     zip_ = np.where((z > M.crotch + .05) & (y < M.neck[1]), P[..., 0], 9); q = np.exp(-(zip_ / .0022) ** 2); col = mix(col, np.array(look['line'], np.float32), (q * .8)[..., None]); bump = bump - q * .04      # 拉鍊
+    if zoned: col = np.dstack([np.clip(col, 0, 1), sh * .88]).astype(np.float32)      # 分區的比例，深淺放在透明度；顏色在遊戲裡選
     T(s, 'suit', np.clip(col, 0, 1), bump, rough); return join('human_outfit', [s])
 
 

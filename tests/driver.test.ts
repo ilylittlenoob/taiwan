@@ -1,18 +1,17 @@
 import { readFile } from 'node:fs/promises';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { bytes, CHECK_HUMAN, seatIn } from '../src/driver/check';
+import { bytes, seatIn } from '../src/driver/check';
 import { REGRIP, type Driver, type DriverInput } from '../src/driver/Driver';
 import kaze from '../src/vehicle/cars/kaze86';
 import { modelPath, parseGlbCar } from '../src/vehicle/glbCar';
 
 /** 駕駛的動作（穿模與搆不搆得到由 carCheck 檢查） */
 let car: Uint8Array;
-let human: Uint8Array;
 beforeAll(async () => {
-  [car, human] = await Promise.all([readFile(`public/${modelPath(kaze, 3)}`), readFile(`public/${CHECK_HUMAN}`)]);
+  car = await readFile(`public/${modelPath(kaze, 3)}`);
 });
 const input = (o: Partial<DriverInput> = {}): DriverInput => ({ wheel: 0, throttle: 0.3, brake: 0, clutch: null, handbrake: false, gear: 1, shiftTime: kaze.shiftTime, speed: 15, lateral: 0, accel: 0, ...o });
-const seat = async (): Promise<Driver> => (await seatIn(await parseGlbCar(kaze, bytes(car)), kaze.driver!, bytes(human), 1.75)).driver;
+const seat = async (): Promise<Driver> => (await seatIn(await parseGlbCar(kaze, bytes(car)), kaze.driver!, (f) => readFile(`public/${f}`), 1.75)).driver;
 const run = (d: Driver, i: DriverInput, time: number, each?: () => void) => {
   for (let t = 0; t < time; t += 1 / 120) {
     d.update(1 / 120, i);

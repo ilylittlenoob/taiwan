@@ -14,7 +14,9 @@ import { carById } from '../vehicle/cars';
 import { COUNTER_LEVELS, ESC_MODES, type CounterLevel, type EscMode } from '../vehicle/VehicleSim';
 import { GROUPS, type Group } from '../audio/groups';
 import { OUTPUT_MODES, type OutputMode } from '../audio/spatial';
+import { characterPage } from './character';
 import { garagePage } from './garage';
+import type { Shot } from '../driver/Studio';
 import { skyItems } from './sky';
 import { tuningPage } from './tuning';
 import { ZERO } from '../vehicle/custom/store';
@@ -41,6 +43,8 @@ export interface GameActions {
   photo(): void;
   /** 顯示或收起車庫轉盤 */
   showGarage(on: boolean): void;
+  /** 「角色」頁的預覽 */
+  studio: { open(): void; close(): void; shot(s: Shot): void; shown(): Shot };
   /** 環繞輸出的實際狀況，例如「目前輸出 6 聲道」 */
   surroundNote(): string;
   /** F3 面板（手機沒有 F3） */
@@ -82,6 +86,7 @@ export function titlePage(a: GameActions): MenuPage {
       { label: '新竹 2087', hint: '六十年後的整個新竹市與竹北市：霓虹、斜雨、濕柏油的倒影，每條街都能開', confirm: () => a.menu.push(() => futurePage(a)) },
       { label: '選擇關卡', confirm: () => a.menu.push(() => levelPage(a)) },
       { label: '車庫', hint: `目前：${carById(a.settings.car).name}`, confirm: () => { a.showGarage(true); a.menu.push(() => garagePage(a)); } },
+      { label: '角色', hint: '自訂駕駛：身材、五官、髮型、膚色、服裝，也能匯入自己的模型', confirm: () => { a.studio.open(); a.menu.push(() => characterPage(a)); } },
       { label: '設定', confirm: () => a.menu.push(() => settingsPage(a)) },
       { label: '關於', confirm: () => a.menu.push(aboutPage) },
     ],

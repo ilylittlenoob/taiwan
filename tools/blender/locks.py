@@ -103,3 +103,78 @@ def style(hair, ids, rig, solids, say):
         for n, w in ((chain[a], 1 - t), (chain[a + 1], t)):
             if w > .002: hair.vertex_groups[n].add([i], float(w), 'REPLACE')
     say('長髮', len(own), '束')
+
+
+# ── 可以混搭的零件 ──
+# 髮型：由哪個範例模型的哪幾束組成。BACK_A 是 A 後面的短髮
+STYLES = {
+    'short': (('AvatarSample_A', lambda k, m: True),),
+    'long': (('AvatarSample_A', lambda k, m: k not in BACK_A), ('AvatarSample_B', lambda k, m: k in LONG)),
+    'bob': (('AvatarSample_B', lambda k, m: not (k in TAILS or k in LONG or any(q in m for q in ORNAMENT))), ('AvatarSample_A', lambda k, m: k in BOB_A)),
+    'tails': (('AvatarSample_B', lambda k, m: k not in LONG), ('AvatarSample_A', lambda k, m: k in BOB_A)),
+    'crop': (('AvatarSample_C', lambda k, m: True),),
+}
+deco = lambda name: any(q in name for q in ORNAMENT) and 'B-' in name
+
+
+def grey(im):
+    """頭髮只留深淺（中間值 0.5），顏色在遊戲裡乘上去；髮尾太淡的漸層拉平"""
+    from PIL import Image
+    a = np.asarray(even(im), np.float32).copy() / 255; l = a[..., :3] @ np.array([.3, .59, .11], np.float32); on = a[..., 3] > .5; m = np.median(l[on]) if on.any() else .5
+    a[..., :3] = np.clip(.5 * np.clip(l / max(m, .02), .25, 2) ** .75, .12, .95)[..., None]; return Image.fromarray((a * 255 + .5).astype(np.uint8))
+
+
+def scalp(im, face):
+    """皮膚貼圖的透明度記下畫在頭皮上的頭髮（1 是皮膚，0.4 是頭髮），遊戲裡換成髮色；順便把那裡塗成中間的深淺"""
+    from PIL import Image, ImageFilter
+    a = np.asarray(im.convert('RGB'), np.float32) / 255; l = a.mean(2); h, w = l.shape; y, x = np.mgrid[0:h, 0:w] / h
+    r = np.abs(x - .5); on = (l < (.36 if face else .57)) & (((y < .56) & ((y < .36) | (r > .3)) | (y < .66) & (r > .38)) if face else (y > .775) & (r < .22)); on = np.asarray(Image.fromarray((on * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(w / 700)), np.float32) / 255
+    return Image.fromarray((np.dstack([a, 1 - .6 * on]) * 255 + .5).astype(np.uint8))
+
+
+def load(folder, name, temp):
+    """另外匯入一個範例模型：回傳臉、頭髮，以及全部的物件（用完要刪）"""
+    src = os.path.join(folder, name + '.vrm'); tmp = os.path.join(temp, f'part-{os.getpid()}.glb'); open(tmp, 'wb').write(open(src, 'rb').read()); before = set(bpy.data.objects); bpy.ops.import_scene.gltf(filepath=tmp); os.remove(tmp)
+    new = [o for o in bpy.data.objects if o not in before]; return *(next(o for o in new if o.type == 'MESH' and o.name.startswith(n)) for n in ('Face', 'Hair')), new
+
+
+def box(face):
+    """臉的皮膚的範圍（世界座標），用來對齊兩個頭"""
+    i = {face.data.materials.find(m.name) for m in face.data.materials if '_Face_00_SKIN' in m.name}; p = np.array([face.matrix_world @ face.data.vertices[v].co for q in face.data.polygons if q.material_index in i for v in q.vertices]); return p.min(0), p.max(0)
+
+
+def onto(a, b):
+    """把 a 的範圍對到 b 的矩陣"""
+    s = (b[1] - b[0]) / (a[1] - a[0]); return Matrix.Translation(Vector((b[0] + b[1]) / 2)) @ Matrix.Diagonal((*s, 1)) @ Matrix.Translation(-Vector((a[0] + a[1]) / 2))
+
+
+def swap_face(face, old, folder, name, temp):
+    """換成另一個範例模型的臉（網格的編號相同）；脖子附近接回原本的位置"""
+    f, _, new = load(folder, name, temp); M = face.matrix_world.inverted() @ onto(box(f), box(face)) @ f.matrix_world; ks, kf = face.data.shape_keys.key_blocks, f.data.shape_keys.key_blocks; n = len(face.data.vertices); assert n == len(f.data.vertices)
+    a = np.array([v.co for v in ks[0].data]); b = np.array([M @ v.co for v in kf[0].data]); wz = np.array([(face.matrix_world @ Vector(p)).z for p in a]); i = {face.data.materials.find(m.name) for m in face.data.materials if '_Face_00_SKIN' in m.name}; lo = wz.min(); w = ss(lo + .012, lo + .060, wz)[:, None]
+    base = a + (b - a) * w; R = np.array(M.to_3x3())
+    for p, q in zip(ks, kf): p.data.foreach_set('co', (base + (np.array([v.co for v in q.data]) - np.array([v.co for v in kf[0].data])) @ R.T * w).ravel())
+    face.data.vertices.foreach_set('co', base.ravel())
+    src = {m.name.split('.')[0]: m for m in f.data.materials}
+    for i, m in enumerate(face.data.materials): face.data.materials[i] = src[m.name.split('.')[0]]
+    for o in new: bpy.data.objects.remove(o)
+
+
+def gather(hair, face, W, folder, temp):
+    """把髮型用到的髮束從各個範例模型收集過來，對齊到這顆頭"""
+    import bmesh
+    goal = box(face); got = []
+    for name, keep in STYLES[W['style']]:
+        f, h, new = load(folder, name, temp); label(h, os.path.join(folder, name + '.vrm')); M = onto(box(f), goal) @ h.matrix_world
+        drop(h, lambda k, m: not keep(k, m)); h.parent = None; h.data.transform(hair.matrix_world.inverted() @ M); h.matrix_world = hair.matrix_world.copy();
+        for m in h.data.materials: m.name = f'{name[-1]}-{m.name}'
+        if W['style'] == 'long' and got: mat = next(m for m in got[0].data.materials if 'HAIR_03' in m.name); h.data.materials.clear(); h.data.materials.append(mat); h.data.polygons.foreach_set('material_index', [0] * len(h.data.polygons))      # 長髮和瀏海用同一張貼圖，顏色才一致
+        for q in h.data.attributes['lock'].data: q.value += 1000 if name == 'AvatarSample_B' else 0
+        for m in list(h.modifiers): h.modifiers.remove(m)
+        for o in new:
+            if o != h: bpy.data.objects.remove(o)
+        got.append(h)
+    bm = bmesh.new(); bm.to_mesh(hair.data); bm.free(); hair.data.materials.clear(); hair.data.attributes.new('lock', 'INT', 'FACE') if 'lock' not in hair.data.attributes else None
+    bpy.ops.object.select_all(action='DESELECT'); hair.select_set(True)
+    for h in got: h.select_set(True)
+    bpy.context.view_layer.objects.active = hair; bpy.ops.object.join(); return tuple(k + 1000 for k in LONG) if W['style'] == 'long' else ()

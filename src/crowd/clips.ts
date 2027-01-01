@@ -40,6 +40,8 @@ const euler = (x: number, y: number, z: number) => new Q().setFromEuler(new THRE
 export class Mover {
   readonly rig: Rig;
   private readonly rest: Record<string, V3> = {};
+  /** 站著時手往外多放多少（公尺）：身材較寬的人手才不會插進大腿 */
+  spread = 0;
 
   constructor(private readonly names: readonly string[], joints: readonly number[][]) {
     const space = new THREE.Object3D();
@@ -147,7 +149,7 @@ export class Mover {
         const k = s === 'L' ? 1 : -1;
         const sh = this.rig.pos(`upperarm01.${s}`);
         if (clip === 'phone' && s === 'R') this.arm(s, new V(sh.x + 0.03, sh.y - arms * 0.44, sh.z + arms * 0.60), new V(-0.35, -1, -0.1), [new V(0.35, 0.62, 0.7).normalize(), new V(0.35, 0.6, -0.72).normalize()], 0.35);
-        else this.arm(s, new V(sh.x + k * 0.06, sh.y - arms * 0.985, sh.z + 0.02), new V(k * 0.35, 0, -1), undefined, 0.15);
+        else this.arm(s, new V(sh.x + k * (0.06 + this.spread), sh.y - arms * (0.985 - this.spread * 0.6), sh.z + 0.02), new V(k * 0.35, 0, -1), undefined, 0.15);
       }
       return;
     }

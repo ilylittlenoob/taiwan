@@ -1,7 +1,9 @@
 import { CARS, carById, peakOutput, type CarSpec } from '../vehicle/cars';
 import { ZERO } from '../vehicle/custom/store';
 import { tuningPage } from './tuning';
-import { PEOPLE, personById } from '../driver/people';
+import { encodeLook, lookOf, PRESETS, sameLook } from '../driver/look';
+import { everyone, nameOf } from '../driver/store';
+import { characterPage } from './character';
 import type { MenuPage } from './Menu';
 import type { GameActions } from './pages';
 
@@ -57,7 +59,16 @@ export function garagePage(a: GameActions): MenuPage {
       },
       ...(car.id === ZERO ? [{ label: '改裝', hint: '外觀、輪框、車漆、內裝、引擎、變速箱、底盤，全部都能換', confirm: () => a.menu.push(() => tuningPage(a)) }] : []),
       ...(car.id === ZERO ? [] : [{ label: '塗裝', hint: car.description, value: () => paint.label, change: (d: number) => { s.paints[car.id] = step(car.paints, paint, d).id; a.apply(); } }]),
-      ...(car.driver ? [{ label: '駕駛', hint: personById(s.driver).hint, value: () => personById(s.driver).label, change: (d: number) => { s.driver = step(PEOPLE, personById(s.driver), d).id; a.apply(); } }] : []),
+      ...(car.driver ? [
+        { label: '駕駛', hint: nameOf(s.driver).hint, value: () => nameOf(s.driver).label, change: (d: number) => {
+          const all = everyone();
+          const now = all.findIndex((p) => sameLook(p.look, lookOf(s.driver)));
+          const next = all[now < 0 ? (d > 0 ? 0 : all.length - 1) : (now + d + all.length) % all.length];
+          s.driver = PRESETS.find((p) => p.look === next.look)?.id ?? encodeLook(next.look);
+          a.apply();
+        } },
+        { label: '自訂角色', hint: '身材、五官、髮型、膚色、服裝', confirm: () => { a.studio.open(); a.menu.push(() => characterPage(a)); } },
+      ] : []),
       ...(car.shape.wing ? [{ label: '尾翼', hint: '所有車共用這個設定', value: () => (s.spoiler ? '開' : '關'), change: () => { s.spoiler = !s.spoiler; a.apply(); } }] : []),
       { label: '選用這台車', confirm: () => a.menu.back() },
     ],

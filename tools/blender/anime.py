@@ -37,7 +37,20 @@ PEOPLE = {
     'mei': dict(file='AvatarSample_B', tall=1.62),
     'yui': dict(file='AvatarSample_B', tall=1.60, hair='bob'),
 }
-W = PEOPLE[WHO]
+# 可以混搭的零件（遊戲裡的「角色」頁）：--who a|b|c 是哪張臉，--piece face|hair-<髮型>|fit-<衣服>。
+# a、b 共用同一副女性身體，c 是男性；顏色都在遊戲裡上（src/driver/look.ts），貼圖只存深淺與分區
+BASES = {
+    'a': dict(file='AvatarSample_A', tall=1.66),
+    'b': dict(file='AvatarSample_A', tall=1.66, face='AvatarSample_B'),
+    'c': dict(file='AvatarSample_C', tall=1.78, legs=.90),
+}
+ZONES = dict(base=(0, 0, 0), side=(1, 0, 0), sash=(0, 1, 0), line=(0, 0, 1), zones=True)
+PIECE = opt('--piece')
+if PIECE:
+    W = dict(BASES[WHO]); kind, _, what = PIECE.partition('-')
+    if kind == 'hair': W['style'] = what
+    if kind == 'fit' and what != 'own': W |= dict(outfit=what) | (dict(suit=ZONES) if what == 'pilot' else {}) | (dict(shoes=(1.9, 1.85, 1.8)) if what == 'street' else {})
+else: W = PEOPLE[WHO]
 
 
 # ── 貼圖 ──
@@ -46,6 +59,8 @@ def picture(mat):
     b = next(n for n in mat.node_tree.nodes if n.type == 'TEX_IMAGE' and n.image and not n.image.colorspace_settings.is_data and max(n.image.size) > 8)
     im = Image.open(io.BytesIO(b.image.packed_file.data)).convert('RGBA')
     if 'M00_008_03_Tops' in mat.name: n = im.width; q = lambda *a: tuple(int(v * n) for v in a); im.paste(im.crop(q(.420, .155, .475, .192)).transpose(Image.FLIP_LEFT_RIGHT), q(.525, .155))      # 領子上的標誌蓋掉
+    if PIECE and 'HAIR' in mat.name and not locks.deco(mat.name): return locks.grey(im)
+    if PIECE and 'SKIN' in mat.name: return locks.scalp(im, 'Face' in mat.name)
     if W.get('hair') == 'long' and 'Hair' in mat.name: im = locks.even(im)
     if W.get('hair') == 'bob' and ('Hair' in mat.name or 'SKIN' in mat.name): im = locks.blue(im, 'SKIN' in mat.name)
     return im
@@ -72,7 +87,7 @@ def bleed(im):
 def save(im, name, size):
     if not isinstance(im, Image.Image): im = Image.fromarray(np.clip(np.asarray(im) * 255 + .5, 0, 255).astype(np.uint8))
     if im.width > size: im = im.resize((size, size), Image.LANCZOS)
-    p = os.path.join(TEMP, f'{WHO}-{name}-{LOD}.png'); im.save(p); return p
+    p = os.path.join(TEMP, f'{WHO}-{PIECE or ""}-{name}-{LOD}.png'); im.save(p); return p
 
 
 def material(name, path, alpha=None, color=None):
@@ -175,17 +190,21 @@ def split_off(o, mats, name):
 
 
 def build():
-    bpy.ops.wm.read_factory_settings(use_empty=True); src = os.path.join(ROOT, 'data/anime', W['file'] + '.vrm'); tmp = os.path.join(TEMP, f'{WHO}-{LOD}.glb')
+    bpy.ops.wm.read_factory_settings(use_empty=True); src = os.path.join(ROOT, 'data/anime', W['file'] + '.vrm'); tmp = os.path.join(TEMP, f'{WHO}-{PIECE or ""}-{LOD}.glb')
     open(tmp, 'wb').write(open(src, 'rb').read()); bpy.ops.import_scene.gltf(filepath=tmp); os.remove(tmp)
     old = next(o for o in bpy.data.objects if o.type == 'ARMATURE'); body, face, hair = [next(o for o in bpy.data.objects if o.type == 'MESH' and o.name.startswith(n)) for n in ('Body', 'Face', 'Hair')]; objs = [body, face, hair]
-    extra_hair = locks.pick(hair, W, os.path.join(ROOT, 'data/anime'), TEMP, old) if W.get('hair') else None
+    low, top = (f(p.z for p in [o.matrix_world @ v.co for o in objs for v in o.data.vertices]) for f in (min, max))      # 身高照原本的頭髮算，換髮型不會變
+    folder = os.path.join(ROOT, 'data/anime')
+    if W.get('face'): locks.swap_face(face, old, folder, W['face'], TEMP); src = os.path.join(folder, W['face'] + '.vrm')
+    extra_hair = locks.pick(hair, W, folder, TEMP, old) if W.get('hair') else locks.gather(hair, face, W, folder, TEMP) if W.get('style') else None
     # 表情：只留閉眼（眨眼用），微笑直接烘進臉
     raw = open(src, 'rb').read(); names = next(q['extras']['targetNames'] for m in json.loads(raw[20:20 + int.from_bytes(raw[12:16], 'little')])['meshes'] for q in m['primitives'] if q.get('targets'))
     ks = face.data.shape_keys.key_blocks; find = lambda s: ks[1 + next(i for i, n in enumerate(names) if n.endswith(s))]; base = np.array([v.co for v in ks[0].data]); smile = base.copy()
     for n, w in W.get('smile', {'Fcl_MTH_Fun': .45}).items(): smile += (np.array([v.co for v in find(n).data]) - base) * w
     shut = np.array([v.co for v in find('Fcl_EYE_Close').data]) - base; bpy.context.view_layer.objects.active = face; face.shape_key_clear(); face.data.vertices.foreach_set('co', smile.ravel())
     # 轉成面向 -y、腳底在 0、指定的身高
-    pts = [o.matrix_world @ v.co for o in objs for v in o.data.vertices]; low, top = min(p.z for p in pts), max(p.z for p in pts); k = W['tall'] / (top - low); MX = Matrix.Scale(k, 4) @ Matrix.Rotation(math.pi, 4, 'Z') @ Matrix.Translation((0, 0, -low)); say('原本身高', round(top - low, 3))
+    if not PIECE: pts = [o.matrix_world @ v.co for o in objs for v in o.data.vertices]; low, top = min(p.z for p in pts), max(p.z for p in pts)
+    k = W['tall'] / (top - low); MX = Matrix.Scale(k, 4) @ Matrix.Rotation(math.pi, 4, 'Z') @ Matrix.Translation((0, 0, -low)); say('原本身高', round(top - low, 3))
     turn = (MX @ face.matrix_world).to_3x3(); shut = np.array([turn @ Vector(d) for d in shut])
     for o in objs: m = MX @ o.matrix_world; o.parent = None; o.matrix_world = Matrix.Identity(4); o.data.transform(m)
     old.matrix_world = MX @ old.matrix_world; f = W.get('legs', 1); hip = (old.matrix_world @ old.data.bones['J_Bip_L_UpperLeg'].head_local).z; g = W['tall'] / (W['tall'] - hip * (1 - f))
@@ -197,16 +216,18 @@ def build():
         if o not in (*objs, rig): bpy.data.objects.remove(o)
     face.shape_key_add(name='basis'); s = face.shape_key_add(name='blink'); s.data.foreach_set('co', (np.array([v.co for v in face.data.vertices]) + shut).ravel()); s.value = 0
     # 臉：眼白、虹膜、嘴一張；眼線、睫毛、眉毛、反光一張（半透明）
-    f = {m.name: m for m in face.data.materials}; pick = lambda *k: [m for n, m in f.items() if any(q in n for q in k)]
+    f = {m.name: m for m in face.data.materials}; pick = lambda *k: [m for q in k for n, m in f.items() if q in n]
     extra = pick('EyeExtra'); gone = {face.data.materials.find(m.name) for m in extra}; atlas(face, 'eye', pick('EyeWhite', 'EyeIris', 'FaceMouth'), SIZE // 2, 'mask'); atlas(face, 'lash', pick('Eyeline', 'Eyelash', 'FaceBrow', 'EyeHighlight'), SIZE // 2, 'blend')
-    fs = pick('Face_00_SKIN')[0]; face.data.materials.append(material('skin_head', save(picture(fs).convert('RGB'), 'face', SIZE // 2))); i, j = face.data.materials.find(fs.name), len(face.data.materials) - 1
+    fs = pick('Face_00_SKIN')[0]; face.data.materials.append(material('skin_head', save(picture(fs) if PIECE else picture(fs).convert('RGB'), 'face', SIZE // 2), 'blend' if PIECE else None)); i, j = face.data.materials.find(fs.name), len(face.data.materials) - 1
     for p in face.data.polygons: p.material_index = j if p.material_index == i else p.material_index
     bm = bmesh.new(); bm.from_mesh(face.data); bmesh.ops.delete(bm, geom=[q for q in bm.faces if q.material_index in gone], context='FACES'); bm.to_mesh(face.data); bm.free()
-    atlas(hair, 'hair', [hair.data.materials[i] for i in sorted({p.material_index for p in hair.data.polygons})], SIZE, 'mask')
+    used = [hair.data.materials[i] for i in sorted({p.material_index for p in hair.data.polygons})]; trim = [m for m in used if PIECE and locks.deco(m.name)]
+    atlas(hair, 'hair', [m for m in used if m not in trim], SIZE, 'mask')
+    if trim: atlas(hair, 'deco', trim, SIZE // 4, 'mask')
     # 身體與衣服（貼圖接縫的點是分開的，先焊起來，剪裁和抹平才連續）
     bm = bmesh.new(); bm.from_mesh(body.data); bmesh.ops.remove_doubles(bm, verts=bm.verts[:], dist=.00012); bm.to_mesh(body.data); bm.free()
     if body.data.has_custom_normals: bpy.context.view_layer.objects.active = body; bpy.ops.mesh.customdata_custom_splitnormals_clear()
-    b = {('skin' if 'SKIN' in m.name else 'shoe' if 'Shoes' in m.name else m.name): m for m in body.data.materials}; own = [m for n, m in b.items() if n not in ('skin', 'shoe')]; skin_im = picture(b['skin']).convert('RGB')
+    b = {('skin' if 'SKIN' in m.name else 'shoe' if 'Shoes' in m.name else m.name): m for m in body.data.materials}; own = [m for n, m in b.items() if n not in ('skin', 'shoe')]; skin_im = picture(b['skin']) if PIECE else picture(b['skin']).convert('RGB')
     shoes = split_off(body, [b['shoe']], 'human_shoes'); cloth = split_off(body, own, 'human_outfit'); body.data.materials.clear(); sh = np.asarray(picture(b['shoe']), np.float32) / 255
     if 'shoes' in W: l_ = sh[..., :3].mean(2, keepdims=True); sh = np.dstack([np.clip(.62 + l_ * np.array(W['shoes']) * .32, 0, .95), sh[..., 3]])      # 深色皮鞋改成白色
     shoes.data.materials.clear(); shoes.data.materials.append(material('shoe', save(bleed(Image.fromarray((sh * 255).astype(np.uint8))), 'shoe', SIZE // 4), 'mask')); shoes.data.polygons.foreach_set('material_index', [0] * len(shoes.data.polygons))
@@ -215,15 +236,17 @@ def build():
         full = body.copy(); full.data = body.data.copy(); bpy.context.scene.collection.objects.link(full); bpy.context.view_layer.objects.active = full; md = full.modifiers.new('sub', 'SUBSURF'); md.levels = 2 if LOD == 0 else 1; bpy.ops.object.modifier_move_to_index(modifier='sub', index=0); bpy.ops.object.modifier_apply(modifier='sub')
         def dress(o, name, rgb, bump, rough):
             sh_ = np.clip(1 + fblur((bump - fblur(bump.astype(np.float32), 24)).astype(np.float32), 2) * (2 if name == 'jeans' else 4), .78, 1.10)[..., None]      # 皺摺直接畫成深淺，不靠光影
-            o.data.materials.clear(); o.data.materials.append(material(name, save(np.clip(rgb * sh_, 0, 1), name, SIZE if name in ('jeans', 'suit') else SIZE // 2))); say('衣服', name)
+            if rgb.shape[-1] == 4: rgb[..., 3:] = np.clip(rgb[..., 3:] * sh_, .3, 1); sh_ = 1
+            o.data.materials.clear(); o.data.materials.append(material(name, save(np.clip(rgb * sh_, 0, 1), name, SIZE if name in ('jeans', 'suit') else SIZE // 2), 'blend' if rgb.shape[-1] == 4 else None)); say('衣服', name)
         marks = O.Marks(rig, full); H = SimpleNamespace(fblur=fblur); cloth = O.MAKE[W['outfit']](marks, full, rig, H, 2048, dress, shoes, **({'look': W['suit']} if 'suit' in W else {}))
-        if W['outfit'] == 'pilot':      # 手套直接畫在手上
+        if W['outfit'] == 'pilot' and not PIECE:      # 手套直接畫在手上
             glove = np.array(W['suit']['side'], np.float32); uv = full.data.uv_layers.active.data; hs = [p for p in full.data.polygons if abs(p.center.x) > marks.elbow[0]]; P, hit = O.bake(full, hs, {i: tuple(uv[i].uv) for p in hs for i in p.loop_indices}, 1024, []); a = np.asarray(skin_im.resize((2048, 2048)), np.float32) / 255; _, on = O.gloves(marks, P, hit, np.zeros((1024, 1024, 3), np.float32)); on = np.asarray(Image.fromarray(on.astype(np.float32)).resize((2048, 2048), Image.BILINEAR))[..., None]; lum = a.mean(2, keepdims=True); skin_im = Image.fromarray((np.clip(a * (1 - on) + glove * np.clip(lum / .9, .6, 1.05) * on, 0, 1) * 255).astype(np.uint8))
         bpy.data.objects.remove(full); cover = [cloth, shoes]
     else: atlas(cloth, 'cloth', own, SIZE, 'mask'); cover = [cloth, shoes]
-    body.data.materials.append(material('skin', save(skin_im, 'skin', SIZE))); body.data.polygons.foreach_set('material_index', [0] * len(body.data.polygons))
+    body.data.materials.append(material('skin', save(skin_im, 'skin', SIZE), 'blend' if PIECE else None)); body.data.polygons.foreach_set('material_index', [0] * len(body.data.polygons))
     if W.get('outfit'): tuck(body, *cover)
     if extra_hair: locks.style(hair, extra_hair, rig, [cloth, body], say)
+    if PIECE: say('膚色', np.round(np.median(np.asarray(skin_im if kind == 'fit' else picture(fs), np.float32)[..., :3].reshape(-1, 3), 0) / 255, 3))
     for o, n in ((body, 'body'), (face, 'face'), (hair, 'hair')): o.name = o.data.name = 'human_' + n
     for o in (body, face, hair, cloth, shoes):
         used = sorted({p.material_index for p in o.data.polygons}); mats = [o.data.materials[i] for i in used]; idx = [used.index(p.material_index) for p in o.data.polygons]; o.data.materials.clear()
@@ -233,4 +256,8 @@ def build():
 
 
 build()
+if PIECE:      # 只留這個零件
+    for n in ('body', 'outfit', 'shoes') if kind != 'fit' else ():
+        bpy.data.objects.remove(bpy.data.objects['human_' + n])
+    for n in {'face': ('hair',), 'hair': ('face',), 'fit': ('face', 'hair')}[kind]: bpy.data.objects.remove(bpy.data.objects['human_' + n])
 bpy.ops.export_scene.gltf(filepath=os.path.abspath(opt('--out')), export_format='GLB', export_yup=True, export_apply=False, export_skins=True, export_influence_nb=4, export_animations=False, export_image_format='WEBP', export_image_quality=90, export_tangents=False, export_cameras=False, export_lights=False, export_attributes=False, export_def_bones=False, export_morph=True, export_morph_normal=False); say('匯出')

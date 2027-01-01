@@ -1,14 +1,21 @@
 import * as THREE from 'three';
-import { parseBare } from '../vehicle/glbCar';
 import type { DriverInput, Hold } from './Driver';
-import { DriverVisual, humanPath } from './DriverVisual';
-import { PEOPLE, type Person } from './people';
+import { assemble, bareParts } from './assemble';
+import { DriverVisual } from './DriverVisual';
+import { FIELDS, heightOf, lookOf, MID, PRESETS, type Look } from './look';
 import type { DriverMounts } from './types';
 
 /** 最矮、一般、最高的角色各檢查一次 */
 export const HEIGHTS = [1.5, 1.75, 1.95];
-/** 誰、多高：一個人試三種身高，其他人用原本的身高 */
-export const SITTERS: [Person, number][] = PEOPLE.flatMap((p) => (p.id === 'ren' ? HEIGHTS : [p.tall]).map((h): [Person, number] => [p, h]));
+type Read = (file: string) => Promise<Uint8Array>;
+/** 全部滑桿往同一邊推到底 */
+const extreme = (id: string, v: number): Look => ({ ...lookOf(id), ...Object.fromEntries(FIELDS.filter((f) => !f.options).map((f) => [f.key, v])) });
+/** 誰、多高：男性試三種身高，每個現成的角色用自己的身高，再加上最矮最小與最高最大的體型 */
+export const SITTERS: [string, Look, number][] = [
+  ...PRESETS.flatMap((p) => (p.id === 'ren' ? HEIGHTS : [heightOf(p.look)]).map((h): [string, Look, number] => [p.id, p.look, h])),
+  ['最小', extreme('sora-pilot', 0), 1.45],
+  ['最大', extreme('ren', MID * 2), 1.95],
+];
 
 export interface DriverIssue {
   level: 'red' | 'yellow';
@@ -21,8 +28,8 @@ const deg = (r: number) => Math.round((r * 180) / Math.PI);
 export const bytes = (raw: Uint8Array): ArrayBuffer => raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer;
 
 /** 把駕駛放上車（Node 用，不讀貼圖） */
-export async function seatIn(model: THREE.Object3D, mounts: DriverMounts, human: ArrayBuffer, height: number, who?: Person): Promise<DriverVisual> {
-  const v = new DriverVisual(await parseBare(human), model.getObjectByName('glb_body')!, mounts, who, height);
+export async function seatIn(model: THREE.Object3D, mounts: DriverMounts, read: Read, height: number, look: Look = lookOf('ren')): Promise<DriverVisual> {
+  const v = new DriverVisual(await assemble(look, 1, bareParts(read)), look, model.getObjectByName('glb_body')!, mounts, null, false, null, height);
   model.updateMatrixWorld(true);
   return v;
 }
@@ -50,16 +57,15 @@ function cabinPoints(body: THREE.Object3D): THREE.Vector3[] {
  * 駕駛的檢查（npm run scan-cars）：每個換檔、打滿方向盤、手煞車都播一遍，
  * 看手有沒有搆到、手指有沒有插進握住的東西、手腕有沒有折斷、膝蓋有沒有穿過儀表板與方向盤。
  */
-export async function checkDriver(model: THREE.Object3D, mounts: DriverMounts, gears: number, shiftTime: number, read: (file: string) => Promise<Uint8Array>, lock = 4.2): Promise<DriverIssue[]> {
+export async function checkDriver(model: THREE.Object3D, mounts: DriverMounts, gears: number, shiftTime: number, read: Read, lock = 4.2): Promise<DriverIssue[]> {
   const issues: DriverIssue[] = [];
   const body = model.getObjectByName('glb_body')!;
   model.updateMatrixWorld(true);
   const solid = cabinPoints(body);
   for (const n of ['pedal_brake', 'pedal_throttle', 'seat_driver', ...(mounts.pedals.clutch ? ['pedal_clutch'] : []), ...(mounts.shift ? ['shift_lever'] : []), ...(mounts.handbrake ? ['handbrake_lever'] : [])])
     if (!model.getObjectByName(n)) issues.push({ level: 'red', part: n, detail: '缺少會動的節點' });
-  for (const [who, height] of SITTERS) {
-    const human = bytes(await read(humanPath(1, who.id)));
-    const { driver, rig } = await seatIn(model, mounts, human, height, who).then((v) => ({ driver: v.driver, rig: v.driver.rig }));
+  for (const [who, look, height] of SITTERS) {
+    const { driver, rig } = await seatIn(model, mounts, read, height, look).then((v) => ({ driver: v.driver, rig: v.driver.rig }));
     const worst = new Map<string, { v: number; level: 'red' | 'yellow'; text: string }>();
     const note = (part: string, v: number, yellow: number, red: number, text: (v: number) => string) => {
       if (v <= yellow || v <= (worst.get(part)?.v ?? -Infinity)) return;
@@ -136,11 +142,8 @@ export async function checkDriver(model: THREE.Object3D, mounts: DriverMounts, g
       run('打滿方向盤', 1.4, (t) => (input.wheel = side * Math.min(lock, t * 4.5)));
       run('回正', 1.4, (t) => (input.wheel = side * Math.max(0, lock - t * 4.5)));
     }
-    for (const [part, { level, text }] of worst) issues.push({ level, part: `${who.id} ${height.toFixed(2)} m ${part}`, detail: text });
+    for (const [part, { level, text }] of worst) issues.push({ level, part: `${who} ${height.toFixed(2)} m ${part}`, detail: text });
     model.getObjectByName('driver')?.removeFromParent();
   }
   return issues;
 }
-
-/** 檢查用的角色檔（中等精細度） */
-export const CHECK_HUMAN = humanPath(1);

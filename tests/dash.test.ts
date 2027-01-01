@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { CARS } from '../src/vehicle/cars';
 import { eyePosition } from '../src/vehicle/buildCar';
-import { bytes, CHECK_HUMAN, HEIGHTS, seatIn } from '../src/driver/check';
+import { HEIGHTS, seatIn } from '../src/driver/check';
 import { groundOf } from '../src/vehicle/cars';
 import { modelPath, parseGlbCar } from '../src/vehicle/glbCar';
 
@@ -17,7 +17,7 @@ describe('車內視角的車機螢幕', () => {
       model.updateMatrixWorld(true);
       const cam = new THREE.PerspectiveCamera(72, 16 / 9, 0.05, 100);
       if (height) {
-        const { eye } = (await seatIn(model, car.driver!, bytes(await readFile(`public/${CHECK_HUMAN}`)), height)).driver;
+        const { eye } = (await seatIn(model, car.driver!, (f) => readFile(`public/${f}`), height)).driver;
         cam.position.set(eye.x, eye.y + groundOf(car), eye.z);
       } else cam.position.copy(eyePosition(car));
       cam.lookAt(cam.position.clone().add(new THREE.Vector3(0, -0.075, 1)));

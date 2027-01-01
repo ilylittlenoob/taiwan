@@ -216,6 +216,15 @@ export class Driver {
       controls.seat += 0.01;
       this.hip.z += 0.01;
     }
+    // 座椅已經推到最前面還是太遠（個子矮、手臂短）：把椅背扶正，排檔桿最遠的檔位也要搆得到
+    const gates = Object.values(car.shift?.kind === 'manual' ? car.shift.gate : {});
+    const s = this.shiftHand;
+    const arm = this.rig.restAt(`upperarm01${s}`).distanceTo(this.rig.restAt(`wrist${s}`)) - 0.01 * this.rig.scale;
+    const far = () => Math.max(0, ...gates.map((g) => this.knobAt(g).distanceTo(this.rig.pos(`upperarm01${s}`)) - arm));
+    for (let i = 0; i < 21 && (Math.max(L.short, R.short) > 0.02 || far() > 0); i++) {
+      this.recline -= 0.0175;
+      for (let k = 0; k < 8; k++) this.solve();
+    }
     L.grip = L.base;
     R.grip = R.base;
     for (let i = 0; i < 12; i++) this.solve();
@@ -333,7 +342,15 @@ export class Driver {
   }
 
   /** 排檔桿頭目前的位置 */
-  knobAt(): V3 {
+  knobAt(gate?: readonly [number, number]): V3 {
+    if (gate) {
+      const now = this.lever;
+      this.lever = { x: gate[0], z: gate[1] };
+      const p = this.knobAt();
+      this.lever = now;
+      this.leverTurn();
+      return p;
+    }
     const s = this.car.shift!;
     const p = vec(s.pivot);
     return vec(s.knob).sub(p).applyQuaternion(this.leverTurn()).add(p);
