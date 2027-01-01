@@ -265,7 +265,11 @@ def details(m, b):
         x = s * .53; z = S.cast((x, .48, 4), (0, 0, -1))[0][2]; add(box('pod_vane', (.005, .118, .09), (x, .480, z - .055), m.carbon, r=.002))
         # 側箱上方的散熱百葉
         for i in range(by_lod(7, 7, 5, 4)):
-            zz = -.30 - i * .052; w = np.linspace(.40 - i * .012, .56 - i * .020, 6); add(weighted(shade(sweep('louver', [(s * x, S.top(s * x, zz) + .003, zz) for x in w], [(-.016, -.007), (.014, .008), (.016, .005), (-.010, -.009)], m.carbon))))
+            # 只放在側箱上面比較平的地方：貼著法線，往外彎下去之前就收掉
+            zz = -.34 - i * .050; xs = [x for x in np.linspace(.36 - i * .012, .56 - i * .020, 15) if S.cast((s * x, 3, zz), (0, -1, 0))[1][1] > .80]
+            if len(xs) < 5: continue
+            path = [tuple(np.array(h[0]) + np.array(h[1]) * .004) for h in (S.cast((s * x, 3, zz), (0, -1, 0)) for x in xs)]
+            add(weighted(shade(sweep('louver', path, [(-.016, -.006), (.014, .008), (.016, .005), (-.010, -.008)], m.carbon, up=tuple(S.cast((s * xs[len(xs) // 2], 3, zz), (0, -1, 0))[1])))))
         # 前鼻側的細長燈條（夜間用，原創設計）
         q = [(z, curve([(2.56, .262), (2.0, .372)])(z)) for z in np.linspace(2.54, 2.10, 12)]
         add(ribbon('nose_light', b.side_path(q, s, .0015), .011, .005, m.lens, up=(0, 1, 0))); add(ribbon('nose_drl', b.side_path([(z, y + .017) for z, y in q], s, .001), .004, .004, m.drl, up=(0, 1, 0)))
@@ -279,7 +283,7 @@ def details(m, b):
     add(sheet('shark_fin', [[(0, S.top(0, z) - .010 + (hh(z) + .010) * q, z - .05 * q) for q in (0, .5, 1)] for z in zs], m.second, .005))
     # 號碼與車名：虛構
     add(decal(b, '08', .17, (0, 1.72), 'y', m.decal, turn=math.pi)) ; 
-    for s in (1, -1): add(decal(b, 'APEX F', .115, (.02, .500), 'x', m.decal, s)); add(decal(b, '08', .125, (-1.345, .715), 'x', m.decal2, s))
+    for s in (1, -1): add(decal(b, 'APEX F', .105, (.09, .500), 'x', m.decal, s)); add(decal(b, '08', .125, (-1.345, .715), 'x', m.decal2, s))
     return out
 
 
@@ -309,5 +313,5 @@ THEME = dict(neon=(.55, .85, 1), drl='drl_white', ambient=(.3, .6, 1), second=((
     'grip': dict(name='suede_grip', color=(.020, .021, .023), rough=.95), 'pad': dict(name='leather_pad', color=(.045, .047, .052), rough=.6), 'visor': dict(name='visor', color=(.010, .012, .016), rough=.04, metal=.6, coat=1, coat_rough=.02),
     'key_r': dict(name='key_red', color=(.45, .012, .010), rough=.4), 'key_g': dict(name='key_green', color=(.02, .28, .07), rough=.4), 'key_b': dict(name='key_blue', color=(.015, .10, .42), rough=.4), 'key_y': dict(name='key_yellow', color=(.62, .40, .02), rough=.4),
     'decal': dict(name='decal', color=(.82, .84, .86), rough=.35), 'decal2': dict(name='decal_dark', color=(.012, .014, .018), rough=.35)})
-VIEWS = dict(zoom=1.12, lift=-.02, fov=1, cabin={'cockpit': ((0, .735, -.30), (0, .56, .60), 16), 'eye': ((0, .775, -.12), (0, .52, .60), 16), 'rim': ((-.05, .80, -.10), (.20, .66, .12), 45), 'above': ((.55, 1.75, -.55), (0, .5, .05), 40), 'seat': ((.0, 1.15, .75), (0, .45, -.3), 24), 'nose': ((1.6, .9, 4.2), (.2, .3, 2.2), 50), 'tail': ((1.9, .75, -3.9), (.1, .5, -2.0), 45), 'wheelin': ((.05, .9, 3.1), (.75, .35, 1.75), 40)}, fill=[((0, 1.0, -.1), (.8, .9, 1), .8)], open=lambda: None)
+VIEWS = dict(zoom=1.12, lift=-.02, fov=1, cabin={'pod': ((2.1, 1.15, .75), (.55, .50, -.15), 60), 'cockpit': ((0, .735, -.30), (0, .56, .60), 16), 'eye': ((0, .775, -.12), (0, .52, .60), 16), 'rim': ((-.05, .80, -.10), (.20, .66, .12), 45), 'above': ((.55, 1.75, -.55), (0, .5, .05), 40), 'seat': ((.0, 1.15, .75), (0, .45, -.3), 24), 'nose': ((1.6, .9, 4.2), (.2, .3, 2.2), 50), 'tail': ((1.9, .75, -3.9), (.1, .5, -2.0), 45), 'wheelin': ((.05, .9, 3.1), (.75, .35, 1.75), 40)}, fill=[((0, 1.0, -.1), (.8, .9, 1), .8)], open=lambda: None)
 if __name__ == '__main__': run(build, VIEWS, 'Apex F')

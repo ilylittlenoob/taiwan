@@ -22,6 +22,16 @@ describe('車內視角的車機螢幕', () => {
       } else cam.position.copy(eyePosition(car));
       cam.lookAt(cam.position.clone().add(new THREE.Vector3(0, -0.075, 1)));
       cam.updateMatrixWorld(true);
+      if (car.cabin?.screen === 'formula') {
+        // 沒有車機：換成檢查方向盤上的螢幕整塊看得到
+        const box = new THREE.Box3().setFromObject(model.getObjectByName('yoke_screen')!);
+        for (const x of [box.min.x, box.max.x])
+          for (const y of [box.min.y, box.max.y]) {
+            const p = new THREE.Vector3(x, y, (box.min.z + box.max.z) / 2).project(cam);
+            expect(Math.max(Math.abs(p.x), Math.abs(p.y)), '方向盤螢幕出了畫面').toBeLessThan(0.98);
+          }
+        return;
+      }
       const screen = model.getObjectByName('unit_screen')!;
       const quad = [[-1, 1], [1, 1], [1, -1], [-1, -1]].map(([x, y]) => {
         const p = screen.localToWorld(new THREE.Vector3(x * 0.125, y * 0.07325, 0)).project(cam);

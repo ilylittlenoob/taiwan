@@ -31,7 +31,7 @@ describe('引擎蓋視角', () => {
     const { front, back } = hoodPosition(car);
     const top = Math.max(...car.shape.roof.map((p) => p[1]));
     expect(front[2]).toBeGreaterThan(car.shape.cowl);
-    expect(front[1] - groundOf(car)).toBeGreaterThan(0.95);
+    expect(front[1] - groundOf(car)).toBeGreaterThan(car.cabin?.doors === 'none' ? 0.85 : 0.95); // 單座賽車沒有擋風玻璃，車身也矮
     expect(back[1] - groundOf(car)).toBeGreaterThan(top);
   });
 });

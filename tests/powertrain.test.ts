@@ -4,7 +4,7 @@ import { carById, CARS } from '../src/vehicle/cars';
 import { DT, skidpad } from './helpers';
 
 /** 同級實車 0-100 km/h 的約略秒數 */
-const REAL: Record<string, number> = {
+const REAL: Record<string, number> = { 'apex-f': 2.6,
   kaze86: 8.5, 'kaze-roadster': 8.8, 'hayate-sport': 7.3, raijin70: 7.0, raijin80: 5.3, 'tsumuji-r': 5.2, 'rai-evo9': 4.9,
   'kaiju-r35': 2.9, 'kaiju-r32': 5.3, 'bayern-m4': 3.5, 'bayern-m2': 4.1, 'stuttgart-gt3': 3.4, 'stuttgart-gt4': 4.4,
   yoruha: 3.3, akarai: 4.0, gale: 6.2, genbu: 4.5, // 原創車：以規格相近的實車為準
@@ -110,6 +110,7 @@ describe('傳動系統', () => {
       const { car, run, step } = await skidpad(c.id);
       run(1);
       run(2, { throttle: 1, handbrake: true }); // 先拉轉速再起步
+      if (c.warmup) car.tyreHeat.fill(c.warmup.tyre[0]); // 賽車的數字都是熱胎量的
       let t = 0;
       while (car.speed < 100 / 3.6 && t < 20) {
         step({ throttle: 1 });
