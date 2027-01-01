@@ -188,6 +188,7 @@ kbd {
 .door { position: absolute; left: 50%; bottom: 22%; display: flex; align-items: center; gap: 8px; padding: 8px 16px; font-size: 18px; font-weight: 700; background: var(--panel); border-radius: 8px; transform: translateX(-50%); }
 .door[hidden], .pilot[hidden] { display: none; }
 .pilot { position: absolute; left: 50%; top: 20px; margin: 0; padding: 8px 18px; font-size: 16px; font-weight: 700; white-space: nowrap; color: #bff3e4; background: var(--panel); border-radius: 8px; transform: translateX(-50%); }
+#ui.touching .pilot { top: 104px; padding: 5px 14px; font-size: 14px; }
 .pilot.saving { color: #fff; background: #b3201a; }
 
 /* 轉速表 */
