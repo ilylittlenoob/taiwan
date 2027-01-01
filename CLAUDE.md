@@ -289,6 +289,7 @@ tests/
 - **隨機**一律用 `math.ts` 的固定種子亂數，場景每次要相同。
 - **新增關卡**＝新增一個 `LevelDefinition` 並加進 `LEVELS`（`registry.ts`），關卡專屬邏輯不要寫進 Game。開發時可用 `/?level=test` 指定標題畫面的關卡。
 - **雙向的長路線**（`def.leg`，`src/world/trip.ts`）：每段 12 km，前後重疊 3 km，`Game.roadJoint` 依行進方向在背景準備前一段或後一段，到 `at` 里程時 `swapLeg` 換過去。台14甲全程的尾端接 `trip-lanyang-0`，重疊的 3 km 沿用舊的路面，昆陽、武嶺的停車場兩邊要在同一個位置。計時挑戰與導航中不換段。途中換省道的里程、路線牌在 `def.roads`（`kmAt`、`routeAt`）。看 `tests/world.test.ts`。
+- **跨海拔的路**（`preset.descent`，`descend(env, 世界 y=0 的海拔)`）：雲海、谷地霧、積雪依車子高度連續變化（`Environment.update`、`snowAt`），山上的雲霧設定不可直接套到低海拔。常起霧的埡口填 `def.fogs`。
 - **長路線**＝`LevelDefinition.stream`。建構函式都收 `Span`（取樣點範圍），分段建出來要和整條一起建完全相同：亂數以每組的起點當種子，不可跨段共用一個亂數。共用的材質與模型標 `userData.shared`，段落釋放時不 dispose。worker 會自己 `loadLevel` 再 `levelCore`，所以純計算的部分不可依賴主執行緒的狀態（例如 `ATMO`）。車子放到新位置前呼叫 `level.prepare(x, z)`。
 - **檢查點**：`LevelDefinition.checkpoints` 與 `LevelEntry.stops`（選單用）要一致；成績與存檔在 localStorage（`RouteTimer.ts`）。
 - **路邊設施不要手動擺**：改 `roadside.ts` 的規則，關卡資料只給參數。國道的設施在 `planMotorwayProps`，邊緣在 `planMotorwayEdges`。

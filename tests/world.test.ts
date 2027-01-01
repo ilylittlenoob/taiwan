@@ -1,10 +1,11 @@
 import fs from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { kmAt, routeAt } from '../src/levels/types';
+import { snowAt } from '../src/env/presets';
+import { kmAt, passFog, routeAt } from '../src/levels/types';
 import { Level } from '../src/levels/Level';
 import { decodeGrid, encodeGrid, heightIn, joinPack, PACK, packOf, readGrid, sliceOf, slotOf } from '../src/world/chunks';
 import { inflate, readNetwork, route, snap, strong, trace, type Network } from '../src/world/network';
-import { legCountOf, loadTripLeg } from '../src/world/trip';
+import { legCountOf, loadTripLeg, TRIP_MODES } from '../src/world/trip';
 
 const buffer = (f: string) => {
   const b = fs.readFileSync(f);
@@ -84,4 +85,16 @@ describe('武嶺 → 宜蘭', () => {
       expect(q.sample.s).toBeGreaterThan(b.leg!.prev!.at + 150);
     }
   }, 60000);
+
+  it('積雪只在高山：平地沒有，中間連續變化；埡口的霧往兩邊散開', async () => {
+    const { env } = TRIP_MODES.find((m) => m.id === 'winter')!;
+    expect([snowAt(env, 7 - 1158), snowAt(env, 1600 - 1158), snowAt(env, 3275 - 1158)]).toEqual([0, 0, 1]);
+    for (let h = 0; h < 3300; h += 10) expect(Math.abs(snowAt(env, h + 10 - 1158) - snowAt(env, h - 1158))).toBeLessThan(0.02);
+    const def = await loadTripLeg('lanyang', 5);
+    const f = def.fogs![0];
+    expect(passFog(def, f.s)).toBe(1);
+    expect(passFog(def, f.s + 800)).toBeGreaterThan(0.2);
+    expect(passFog(def, f.s + 1500)).toBe(0);
+    expect(passFog(await loadTripLeg('lanyang', 9), 3000)).toBe(0);
+  });
 });

@@ -1,5 +1,5 @@
 import { clamp, lerp, smoothstep } from '../core/math';
-import { WULING_AFTERNOON, WULING_DAWN, WULING_NIGHT, WULING_WINTER, type EnvironmentPreset } from '../env/presets';
+import { WULING_AFTERNOON, WULING_DAWN, WULING_NIGHT, WULING_WINTER, descend, type EnvironmentPreset } from '../env/presets';
 import { RoadPath } from './RoadPath';
 import type { Building, Checkpoint, LevelDefinition, LevelMode, Lot } from './types';
 
@@ -24,12 +24,12 @@ export interface WulingFullRoad {
  * 武嶺關卡的光影設定，雲海改放在同樣的海拔：
  * 那邊世界 y = 0 是海拔 2749 m，這裡是霧社的 1158 m。
  */
-const lift = (env: EnvironmentPreset): EnvironmentPreset => (env.cloudSea ? { ...env, cloudSea: { ...env.cloudSea, y: env.cloudSea.y + 2749 - 1158 } } : env);
+const lift = (env: EnvironmentPreset): EnvironmentPreset => descend(env, 1158);
 
 export const WULING_FULL_MODES: LevelMode[] = [
   { id: 'afternoon', name: '午後', description: '從霧社的檳榔與竹林、清境的果園與民宿，爬上翠峰的冷杉林，鳶峰附近衝出雲海到武嶺。', env: lift(WULING_AFTERNOON) },
   { id: 'dawn', name: '清晨', description: '清晨從霧社出發，雲海在鳶峰下方，山頂迎著日出。', env: lift(WULING_DAWN) },
-  { id: 'winter', name: '冬季', description: '全程路邊積雪，背陽處路面結冰，抓地力大幅下降。', env: lift(WULING_WINTER) },
+  { id: 'winter', name: '冬季', description: '過了清境開始積雪，翠峰以上一片白，背陽處路面結冰，抓地力大幅下降。', env: lift(WULING_WINTER) },
   { id: 'night', name: '星空', description: '凌晨的山路，沒有路燈，只有你的車燈。', env: lift(WULING_NIGHT) },
 ];
 

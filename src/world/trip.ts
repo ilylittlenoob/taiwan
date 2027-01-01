@@ -1,5 +1,5 @@
 import { clamp, lerp, smoothstep } from '../core/math';
-import { BASE, WULING_AFTERNOON, WULING_DAWN, WULING_WINTER, WULING_NIGHT, type EnvironmentPreset } from '../env/presets';
+import { BASE, WULING_AFTERNOON, WULING_DAWN, WULING_WINTER, WULING_NIGHT, descend, type EnvironmentPreset } from '../env/presets';
 import { RoadPath } from '../levels/RoadPath';
 import type { LevelDefinition, LevelMode, Lot, RoadSection } from '../levels/types';
 import { CHUNK, decodeGrid, heightIn, PACK, packOf, sliceOf, type Grid } from './chunks';
@@ -31,11 +31,11 @@ const VIEW = 13000;
 export const TRIP_ID = 'lanyang';
 export const tripLeg = (k: number) => `trip-${TRIP_ID}-${k}`;
 
-const lift = (env: EnvironmentPreset): EnvironmentPreset => (env.cloudSea ? { ...env, cloudSea: { ...env.cloudSea, y: env.cloudSea.y + 2749 - DATUM } } : env);
+const lift = (env: EnvironmentPreset): EnvironmentPreset => descend(env, DATUM);
 export const TRIP_MODES: LevelMode[] = [
   { id: 'afternoon', name: '午後', description: '從武嶺下大禹嶺，沿著中橫到梨山，翻過思源埡口，順著蘭陽溪到宜蘭。', env: lift(WULING_AFTERNOON) },
   { id: 'dawn', name: '清晨', description: '武嶺看完日出再下山。', env: lift(WULING_DAWN) },
-  { id: 'fog', name: '濃霧', description: '午後起霧，能見度只剩幾十公尺。', env: { ...BASE, hour: 15.5, cloudCover: 0.9, overcast: 0.75, fogDensity: 0.009, wet: 0.6 } },
+  { id: 'fog', name: '濃霧', description: '午後起霧，能見度只剩幾十公尺。', env: lift({ ...BASE, hour: 15.5, cloudCover: 0.9, overcast: 0.75, fogDensity: 0.009, wet: 0.6 }) },
   { id: 'winter', name: '冬季', description: '高海拔路段積雪、背陽處結冰。', env: lift(WULING_WINTER) },
   { id: 'night', name: '星空', description: '沒有路燈的山路。', env: lift(WULING_NIGHT) },
 ];
@@ -180,6 +180,7 @@ export async function loadTripLeg(id: string, k: number): Promise<LevelDefinitio
     stream: { section: 500 },
     tunnels: inside(t.tunnels),
     bridges: inside(t.bridges),
+    fogs: places.filter((p) => p.key === 'siyuan').map((p) => ({ s: local(p.s), reach: 1400 })),
     segments: [...(places[0]?.s > from + 800 || !places.length ? [{ name: legName(t, from), s: 0 }] : []), ...places.map((p) => ({ name: p.name, s: local(p.s) }))],
     leg: {
       index, count, from,

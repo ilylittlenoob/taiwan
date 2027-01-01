@@ -6,7 +6,7 @@ import { ATMO } from './atmosphere';
 import { CloudSea } from './CloudSea';
 import { lightAt, type LightState } from './lighting';
 import { Precipitation } from './Precipitation';
-import type { EnvironmentPreset } from './presets';
+import { snowAt, type EnvironmentPreset } from './presets';
 import { makeMoon, makeMountains, makeSky } from './skyDome';
 import { lightHour, moonAt, starTime, sunAt, sunTimes } from './solar';
 import { makeStars, MIDNIGHT_LST, skyRotation } from './stars';
@@ -21,6 +21,8 @@ export interface FrameInfo {
   /** 車子沿道路的里程與距終點的公尺數 */
   s: number;
   remaining: number;
+  /** 埡口的霧 0~1 */
+  pass?: number;
   /** 在隧道裡 0~1：沒有雨雪 */
   tunnel?: number;
 }
@@ -129,6 +131,9 @@ export class Environment {
     let density = p.fogDensity;
     let haze = 0;
     let rise = 0;
+    const { y } = f.camera.position;
+    const open = 1 - (f.tunnel ?? 0);
+    const long = p.descent;
     if (p.cloudSea && this.clouds) {
       let target: number;
       if (p.upslope) {
@@ -141,16 +146,28 @@ export class Environment {
         const wave = Math.sin((f.s - 330 + this.time * 2.5) / 95);
         target = smoothstep(0.7, 1, wave) * smoothstep(120, 320, f.remaining) * 0.6;
       }
+      // 跨海拔的長路：在雲海上方照舊，穿過雲層時伸手不見五指，到了雲下就散開
+      const middle = p.cloudSea.y + p.cloudSea.thickness / 2;
+      const under = !!long && y < middle;
+      if (long) target = Math.max(under ? 0 : target, 0.8 * (1 - smoothstep(0, 45, Math.abs(y - middle) - p.cloudSea.thickness / 2))) * open;
       this.bank = damp(this.bank, target, 0.8, dt);
       density = lerp(density, p.cloudSea.bankDensity, this.bank ** 1.5);
       haze = this.bank * 0.9;
       this.clouds.update(dt, f.camera.position, haze, rise);
-      this.sea = { bottom: p.cloudSea.y + rise, top: p.cloudSea.y + rise + p.cloudSea.thickness * 1.25, time: this.clouds.time, haze, noise: this.clouds.noise };
+      this.clouds.root.visible = !under;
+      this.sea = under ? null : { bottom: p.cloudSea.y + rise, top: p.cloudSea.y + rise + p.cloudSea.thickness * 1.25, time: this.clouds.time, haze, noise: this.clouds.noise };
+    }
+    if (long) {
+      // 平地的水氣比高山重；山頂看下去是霧茫茫的谷地，開下去之後谷地霧就不在了
+      const pass = (f.pass ?? 0) * smoothstep(0.1, 0.4, p.overcast) * open;
+      density = lerp(density, Math.max(density, 0.011), pass) + 0.00014 * (1 - smoothstep(-800, 1200, y));
+      density *= lerp(0.3, 1, open);
+      haze = Math.max(haze, pass * 0.9);
     }
     density += p.rain * 0.0022;
     this.fog.density = density;
     this.mist = clamp(density * 55 + p.rain * 0.6, 0, 1);
-    ATMO[7] = p.valleyFog?.density ?? 0;
+    ATMO[7] = (p.valleyFog?.density ?? 0) * (long ? smoothstep(250, 700, y) * open : 1);
     ATMO[8] = (p.valleyFog?.y ?? 0) + rise;
     ATMO[9] = p.valleyFog?.falloff ?? 0.03;
     ATMO[10] = p.cloudShadow * (1 - this.light.night) * (1 - haze);
@@ -174,10 +191,9 @@ export class Environment {
     this.sky.position.copy(f.camera.position);
     this.sunDisc.position.copy(f.camera.position).addScaledVector(this.sunDir, 5000);
     this.sunDisc.updateMatrixWorld();
-    const open = 1 - (f.tunnel ?? 0);
     this.rain.wind = p.wind ?? 1;
     this.rain.update(dt, p.rain * open, new THREE.Color(...this.light.horizon).addScalar(0.05), f.velocity);
-    this.snow.update(dt, (p.snowfall ?? p.snow * 0.35) * open, new THREE.Color(...this.light.hemiSky).multiplyScalar(1.1), f.velocity);
+    this.snow.update(dt, (p.snowfall ?? p.snow * 0.35) * open * snowAt(p, y), new THREE.Color(...this.light.hemiSky).multiplyScalar(1.1), f.velocity);
     this.sun.update(f.camera, this.lightDir, this.time, this.renderer.info.memory.geometries);
   }
 
@@ -219,7 +235,9 @@ export class Environment {
       l.hemiSky = l.hemiSky.map((v, i) => v * (1 - 0.35 * k) + p.cityGlow![i] * 1.6 * k) as typeof l.hemiSky;
     }
     ATMO.set([Math.max(p.wet, p.rain), p.snow, p.snow, ...this.tint], 12);
-    l.exposure *= 1 - this.preset.snow * 0.32; // 雪地反光強，光圈縮小
+    ATMO[20] = p.descent?.low ?? -1e6;
+    ATMO[21] = p.descent ? p.descent.high - p.descent.low : 1;
+    l.exposure *= 1 - p.snow * snowAt(p, this.sky.position.y) * 0.32; // 雪地反光強，光圈縮小
     this.lightDir.set(...l.dir);
     this.sunDir.set(...l.sunDir);
     this.sunColor.setRGB(...l.color);

@@ -35,7 +35,8 @@ import { TouchControls } from '../ui/TouchControls';
 import type { MenuItem, MenuPage } from '../ui/Menu';
 import { TANK } from '../vehicle/CarStatus';
 import type { Lot } from '../levels/types';
-import { kmAt, routeAt, type LevelDefinition, type LevelMode } from '../levels/types';
+import { snowAt } from '../env/presets';
+import { kmAt, passFog, routeAt, type LevelDefinition, type LevelMode } from '../levels/types';
 import { clock, dropSave, RouteTimer, type RunPlan } from './RouteTimer';
 import { Atlas, FAR, HIDE, NoMap, toEN, toLatLng, type EN, type Target } from '../nav/atlas';
 import { cityLanding, headingOf, roadLanding, type Landing } from '../nav/spawn';
@@ -1797,8 +1798,9 @@ export class Game {
   private grip(): number {
     const { level, env } = this.session!;
     const e = env.preset;
-    const ice = e.snow * level.iceAt(this.roadIndex);
-    return lerp((1 - 0.24 * Math.max(e.wet, e.rain)) * (1 - 0.25 * e.snow), 0.5, ice);
+    const snow = e.snow * snowAt(e, this.pos.y);
+    const ice = snow * level.iceAt(this.roadIndex);
+    return lerp((1 - 0.24 * Math.max(e.wet, e.rain)) * (1 - 0.25 * snow), 0.5, ice);
   }
 
   /** 高轉收油時的回火：聲音與排氣火焰同步 */
@@ -1923,7 +1925,7 @@ export class Game {
     // 天黑或下起雨時自動開燈，天亮雨停後關掉；中間可以自己切換
     const dark = env.light.night > 0.5 || env.preset.rain > 0.3 || env.preset.fogDensity > 0.006;
     if (dark !== this.dark) this.dark = this.lights = dark;
-    env.update(time, { tunnel: level.sheltered(at, cam.position), camera: cam, velocity: running && !this.foot ? car.velocity : new Vector3(), s: at, remaining: road.closed ? Infinity : road.length - at });
+    env.update(time, { pass: passFog(level.def, at), tunnel: level.sheltered(at, cam.position), camera: cam, velocity: running && !this.foot ? car.velocity : new Vector3(), s: at, remaining: road.closed ? Infinity : road.length - at });
     // 分段載入跟著車子（照片模式的鏡頭可以飛遠，改跟鏡頭）
     level.update(time, cam.position, this.photo ? null : this.foot ? here : s.car.position);
     this.renderer.car = root;

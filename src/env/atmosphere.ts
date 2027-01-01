@@ -9,14 +9,15 @@ import { ShaderChunk, ShaderLib, type Material, type Texture } from 'three';
  *  [2] 高度霧基準面、垂直衰減、雲影強度、風力
  *  [3] 濕潤、積雪、結冰、葉色轉黃
  *  [4] 花期、空氣透視強度（0 為關閉）、夜晚程度 0~1、視距（公尺，0 為不限）
+ *  [5] 雪線的高度、從雪線到全白差幾公尺
  */
-export const ATMO = new Float32Array(20);
-ATMO.set([0, 1, 0, 0, 0, 0, 0, 0, 0, 0.03, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
+export const ATMO = new Float32Array(24);
+ATMO.set([0, 1, 0, 0, 0, 0, 0, 0, 0, 0.03, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, -1e6, 1, 0, 0]);
 
 const DECL = /* glsl */ `
 #ifndef ATMO_DECL
 #define ATMO_DECL
-uniform vec4 uAtmo[5];
+uniform vec4 uAtmo[6];
 float atmoHash(vec2 p) { p = fract(p * vec2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
 float atmoNoise(vec2 p) {
   vec2 i = floor(p), f = fract(p);
@@ -338,8 +339,9 @@ export function weathered<T extends Material>(mat: T, kind: Surface, detail: Sur
         ${grass ? 'diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.7, 1.2, 0.65), uAtmo[3].w);' : ''}
         puddle = smoothstep(0.42, 0.72, atmoNoise(vWPos.xz * 0.23) * 0.7 + wn1 * 0.3);
         diffuseColor.rgb *= 1.0 - uAtmo[3].x * ${road ? '(0.38 + 0.2 * puddle)' : '0.22'};
-        ${kind === 'road' ? 'iced = clamp(vIce * uAtmo[3].z * (0.65 + 0.7 * wn1), 0.0, 1.0);\n diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.5, 0.56), iced * 0.6);' : 'iced = 0.0;'}
-        float snowCover = uAtmo[3].y * ${
+        float snowLine = smoothstep(0.0, 1.0, (vWPos.y - uAtmo[5].x) / uAtmo[5].y + (wn1 - 0.5) * 0.3);
+        ${kind === 'road' ? 'iced = clamp(vIce * uAtmo[3].z * snowLine * (0.65 + 0.7 * wn1), 0.0, 1.0);\n diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.5, 0.56), iced * 0.6);' : 'iced = 0.0;'}
+        float snowCover = uAtmo[3].y * snowLine * ${
           road ? '0.42 * smoothstep(0.5, 0.75, wn1 * 0.6 + wn2 * 0.4)' : kind === 'blade' ? 'smoothstep(0.2, 0.9, vBlade.x + wn2 * 0.3) * 0.8' : plant ? 'smoothstep(0.1, 0.7, vUp + wn2 * 0.3) * 0.85' : 'smoothstep(0.4, 0.75, vUp + (wn1 - 0.5) * 0.35)'
         }${ground ? ' * smoothstep(-420.0, -60.0, vWPos.y + wn1 * 60.0)' : ''};
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.9, 0.95), snowCover);`,

@@ -1,3 +1,4 @@
+import { smoothstep } from '../core/math';
 import type { RGB } from './lighting';
 
 export type Season = 'spring' | 'autumn' | 'winter';
@@ -40,6 +41,8 @@ export interface EnvironmentPreset {
   /** 遠方的山脈剪影，沒有遠景地形的關卡使用 */
   silhouettes?: boolean;
   cloudSea?: { y: number; thickness: number; bankDensity: number };
+  /** 一路從三千公尺開到海邊的關卡：雲、霧、積雪依車子的高度連續變化。low、high 是積雪開始與全白的高度（世界 y） */
+  descent?: { low: number; high: number };
   /** 午後上坡霧：雲海沿山谷湧升，能見度忽高忽低 */
   upslope?: boolean;
   godRays: number;
@@ -83,6 +86,17 @@ export const WULING_WINTER: EnvironmentPreset = {
   ...ALPINE, hour: 9.2, season: 'winter', snow: 1, cloudCover: 0.35,
   grade: { shadows: [0.93, 0.98, 1.09], highlights: [1, 1, 1.02], saturation: 0.96, contrast: 1.05 },
 };
+
+/** 武嶺關卡的世界 y = 0 是海拔 2749 m */
+const WULING_DATUM = 2749;
+/** 武嶺的光影搬到跨海拔的長路：雲海放在同樣的海拔，積雪從 1,700 m 開始。datum 是世界 y = 0 的海拔 */
+export const descend = (env: EnvironmentPreset, datum: number): EnvironmentPreset => ({
+  ...env,
+  descent: { low: 1700 - datum, high: 2500 - datum },
+  ...(env.cloudSea && { cloudSea: { ...env.cloudSea, y: env.cloudSea.y + WULING_DATUM - datum } }),
+});
+/** 這個高度積了多少雪 0~1（乘上 preset.snow） */
+export const snowAt = (env: EnvironmentPreset, y: number): number => (env.descent ? smoothstep(env.descent.low, env.descent.high, y) : 1);
 
 /**
  * 尚未製作場景的關卡，先備好光影設定；場景完成後放進 LevelDefinition.env 即可。

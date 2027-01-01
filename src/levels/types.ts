@@ -1,3 +1,4 @@
+import { smoothstep } from '../core/math';
 import type { EnvironmentPreset } from '../env/presets';
 import type { MotorwayInfo } from './highway';
 import type { CityWorld } from './cities';
@@ -105,6 +106,8 @@ export interface LevelDefinition {
   /** 橋 [起, 訖] 里程（公尺）：底下不填土、立橋墩 */
   bridges?: [number, number][];
   /** 前後接著別的關卡，開過去不用載入畫面 */
+  /** 常年起霧的埡口：s 最濃，往兩邊 reach 公尺散開（陰天、午後才有） */
+  fogs?: { s: number; reach: number }[];
   leg?: LegInfo;
   /** 從這個里程出發；省略就是路的起點 */
   start?: number;
@@ -155,6 +158,9 @@ export const sectionAt = (def: Pick<LevelDefinition, 'roads'>, s: number): RoadS
 export const routeAt = (def: Pick<LevelDefinition, 'roads' | 'route'>, s: number): string => sectionAt(def, s)?.ref ?? def.route ?? '';
 
 /** 里程 s（公尺）換成公里數；有里程對照表時用表內插（真實里程牌不一定等距） */
+/** 這個里程的埡口霧有多濃 0~1 */
+export const passFog = (def: LevelDefinition, s: number): number => Math.max(0, ...(def.fogs ?? []).map((f) => 1 - smoothstep(0.25, 1, Math.abs(s - f.s) / f.reach)));
+
 export function kmAt(def: Pick<LevelDefinition, 'kmStart' | 'kms' | 'roads'>, s: number): number {
   const t = sectionAt(def, s)?.kms ?? def.kms;
   if (!t?.length) return (def.kmStart ?? 0) + s / 1000;
