@@ -287,9 +287,7 @@ export function buildSites(sites: Sites, road: RoadPath, def: LevelDefinition, g
       if (up < 0) for (let j = 0; j < 3; j++) [P[t + 3 + j], P[t + 6 + j]] = [P[t + 6 + j], P[t + 3 + j]];
     }
     g.computeVertexNormals();
-    const yellow = paint.clone();
-    yellow.color.setHex(0xe0a41c);
-    add(g, weathered(yellow, 'object'), false);
+    add(g, weathered(new THREE.MeshStandardMaterial({ color: 0xe0a41c, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), 'paint'), false);
   }
 
   function spot(s: Spot): void {
