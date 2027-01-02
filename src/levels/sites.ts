@@ -114,7 +114,8 @@ export interface Site {
   index: number;
   pads: Pad[];
   stairs: Stair[];
-  rails: { runs: Run[]; wood: boolean }[];
+  /** stone：亂石矮牆加欄杆（整修後的觀景平台） */
+  rails: { runs: Run[]; wood: boolean; stone?: boolean }[];
   blocks: Block[];
   spots: Spot[];
   bays: Bay[];
@@ -203,10 +204,10 @@ export class Sites {
       const stairs = (d.stairs ?? []).flatMap((s) => (pad(s.pad) ? [this.stair(s.line.map(local), s.width, pad(s.pad)!)] : []));
       const rails = (d.rails ?? []).flatMap((r) => {
         const on = pad(r.pad);
-        return on ? [{ wood: !!r.wood, runs: fence(r.line.map(local), on, r.gap && { at: local(r.gap.at), width: r.gap.width }) }] : [];
+        return on ? [{ wood: !!r.wood, stone: on.kind === 'platform', runs: fence(r.line.map(local), on, r.gap && { at: local(r.gap.at), width: r.gap.width }) }] : [];
       });
       // 階梯兩側的欄杆
-      for (const s of stairs) rails.push({ wood: false, runs: [-1, 1].flatMap((k) => s.line.slice(1).map((b, i) => ({ a: beside(s, i, k), b: beside(s, i + 1, k, b) }))) });
+      for (const s of stairs) rails.push({ wood: false, stone: false, runs: [-1, 1].flatMap((k) => s.line.slice(1).map((b, i) => ({ a: beside(s, i, k), b: beside(s, i + 1, k, b) }))) });
       const blocks = (d.blocks ?? []).map((b): Block => {
         const [p, q, r] = b.poly.map(local);
         const mid: Pt = [(p[0] + r[0]) / 2, (p[1] + r[1]) / 2];
@@ -222,7 +223,7 @@ export class Sites {
         const f = local(s.face);
         return [{ id: s.id, kind: s.kind as SpotKind, name: s.name, at: [x, out(on, x, z) < 1.5 ? on.y(x, z) : NaN, z], yaw: Math.atan2(f[0] - x, f[1] - z) }];
       });
-      return { id: d.id, name: d.name, elevation: d.elevation, index: center.index, pads, stairs, rails, blocks, spots, bays: pads.flatMap((p) => (p.kind === 'parking' ? planBays(p, blocks, spots) : [])) };
+      return { id: d.id, name: d.name, elevation: d.elevation, index: center.index, pads, stairs, rails, blocks, spots, bays: pads.flatMap((p) => (p.kind === 'parking' ? planBays(p, blocks, spots, d.id === 'wuling' ? 0.8 : 0.55) : [])) };
     });
   }
 
@@ -478,11 +479,13 @@ export class Sites {
     const wall = (a: Vec, b: Vec, height: number, half: number) =>
       boxes.push({ center: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2 + height / 2, (a[2] + b[2]) / 2], half: [half, height / 2 + Math.abs(a[1] - b[1]) / 2, Math.hypot(b[0] - a[0], b[2] - a[2]) / 2 + 0.05], yaw: Math.atan2(b[0] - a[0], b[2] - a[2]) });
     for (const p of s.pads) if (!p.raised) for (const r of this.rims(p, ground)) if (r.low) wall(r.a, r.b, CURB.height, CURB.half);
-    for (const r of s.rails) for (const q of r.runs) wall(q.a, q.b, 1.15, 0.08);
+    for (const r of s.rails) for (const q of r.runs) wall(q.a, q.b, 1.15, r.stone ? 0.18 : 0.08);
     for (const b of s.blocks) boxes.push({ center: [b.at[0], b.at[1] + b.size[1] / 2, b.at[2]], half: [b.size[0] / 2, b.size[1] / 2, b.size[2] / 2], yaw: b.yaw });
     for (const p of s.spots) {
       const [w, h, d] = SPOT[p.kind];
       boxes.push({ center: [p.at[0], p.at[1] + h / 2, p.at[2]], half: [w / 2, h / 2, d / 2], yaw: p.yaw });
+      // 亭子：坐板上面還有柱子與石牌
+      if (p.kind === 'mount') boxes.push({ center: [p.at[0], p.at[1] + 1.2, p.at[2]], half: [0.88, 0.75, 0.12], yaw: p.yaw });
     }
     for (const b of s.bays) if (b.taken) {
       const y = this.at(b.x, b.z, 1)!.y;
@@ -495,7 +498,7 @@ export class Sites {
 /** 停車場外緣的矮牆 */
 export const CURB = { height: 0.72, half: 0.18 };
 /** 各種設施的寬、高、深 */
-export const SPOT: Record<SpotKind, Vec> = { mount: [2, 1.5, 0.3], camera: [0.14, 4.2, 0.14], board: [1.5, 1.4, 0.14], cabinet: [0.8, 1.3, 0.4], bench: [1.8, 0.45, 0.5] };
+export const SPOT: Record<SpotKind, Vec> = { mount: [2.84, 0.45, 0.96], camera: [0.14, 4.2, 0.14], board: [1.5, 1.4, 0.14], cabinet: [0.8, 1.3, 0.4], bench: [1.8, 0.45, 0.5] };
 
 /** 離這塊鋪面（含出入口）多遠；裡面是 0 */
 export function out(p: Pad, x: number, z: number): number {
@@ -542,8 +545,8 @@ function fence(line: Pt[], p: Pad, gap?: { at: Pt; width: number }): Run[] {
   return runs;
 }
 
-/** 沿著輪廓往裡面排停車格：不擋車道、出入口與設施 */
-function planBays(p: Pad, blocks: Block[], spots: Spot[]): Bay[] {
+/** 沿著輪廓往裡面排停車格：不擋車道、出入口與設施。full 是停滿的比例 */
+function planBays(p: Pad, blocks: Block[], spots: Spot[], full: number): Bay[] {
   const r = rng(Math.round(Math.abs(p.box[0] * 7 + p.poly.length)) % 9973 + 5);
   const bays: Bay[] = [];
   const corners: Pt[][] = [];
@@ -582,7 +585,7 @@ function planBays(p: Pad, blocks: Block[], spots: Spot[]): Bay[] {
         continue;
       }
       corners.push(c);
-      bays.push({ x: mid[0], z: mid[1], yaw: Math.atan2(ix, iz) + (r() < 0.6 ? 0 : Math.PI), taken: r() < 0.55 });
+      bays.push({ x: mid[0], z: mid[1], yaw: Math.atan2(ix, iz) + (r() < 0.6 ? 0 : Math.PI), taken: r() < full });
       t += BAY.width;
     }
   }

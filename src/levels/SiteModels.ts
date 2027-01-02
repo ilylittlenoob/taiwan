@@ -10,10 +10,11 @@ import type { RoadPath } from './RoadPath';
 import { CURB, type Sites, type Spot, type Surface, type Vec } from './sites';
 import { rockDetail } from './surfaceTextures';
 import type { LevelDefinition } from './types';
+import { dressWuling, metric, type Skin, SKIN, stoneRail } from './WulingModels';
 
 /**
- * 沿路景點的畫面。現在是「位置配置」階段：鋪面、擋土牆、欄杆、階梯是實際的輪廓與高度，
- * 公廁、告示牌、標高牌是簡單的量體。正式的模型做好後，標高牌換掉 mounts 裡的內容就好。
+ * 沿路景點的畫面：鋪面、擋土牆、欄杆、階梯是實際的輪廓與高度。武嶺亭與平台的矮牆、欄杆、地坪在 WulingModels.ts；
+ * 公廁、告示牌與其他景點還是簡單的量體。
  */
 export interface SiteModels {
   root: THREE.Group;
@@ -21,10 +22,13 @@ export interface SiteModels {
   mounts: Map<string, THREE.Group>;
   /** 停著的車、遊客 */
   cars: THREE.Matrix4[];
-  people: THREE.Matrix4[];
+  people: Person[];
   /** snow 0~1：雪季管制點只在有雪或結冰時出現 */
   update(snow: number, light: (dir: 1 | -1) => PassColor): void;
 }
+
+/** 遊客：phone 指定拿手機拍照（true）或站著（false），沒寫就隨機 */
+export type Person = THREE.Matrix4 & { phone?: boolean };
 
 const FONT = '"Noto Sans TC","Microsoft JhengHei",sans-serif';
 const COLORS = { green: 0x18f070, yellow: 0xffb010, red: 0xff2414 } as const;
@@ -34,7 +38,8 @@ export function buildSites(sites: Sites, road: RoadPath, def: LevelDefinition, g
   const root = new THREE.Group();
   const mounts = new Map<string, THREE.Group>();
   const cars: THREE.Matrix4[] = [];
-  const people: THREE.Matrix4[] = [];
+  const people: Person[] = [];
+  const posts: THREE.Matrix4[] = [];
   const r = rng(3275);
   const rock = q.road ? rockDetail() : null;
   const stone = weathered(new THREE.MeshStandardMaterial({ color: rock ? 0xa09d94 : 0x8f8c84, roughness: 0.95, side: THREE.DoubleSide }), 'object', rock ? { rock } : {});
@@ -49,6 +54,16 @@ export function buildSites(sites: Sites, road: RoadPath, def: LevelDefinition, g
     o.receiveShadow = true;
     o.castShadow = cast;
     root.add(o);
+    return o;
+  };
+  /** 先用素色，模型檔載入後換上同名的貼圖（dressWuling） */
+  const skinned = new Map<Skin, THREE.MeshStandardMaterial>();
+  const clad = (g: THREE.BufferGeometry, skin: Skin, cast = true) => {
+    const { color, roughness } = SKIN[skin];
+    let m = skinned.get(skin);
+    if (!m) skinned.set(skin, (m = weathered(new THREE.MeshStandardMaterial({ color, roughness, metalness: skin === 'steel' ? 0.25 : 0 }), 'object')));
+    const o = add(g, m, cast);
+    o.userData.skin = skin;
     return o;
   };
   const mesh = (s: Surface, y?: (x: number, z: number) => number) => {
@@ -86,7 +101,12 @@ export function buildSites(sites: Sites, road: RoadPath, def: LevelDefinition, g
 
   for (const site of sites.list) {
     for (const p of site.pads) {
-      add(mesh(sites.surface(p), p.y), p.kind === 'parking' ? asphalt : p.kind === 'deck' ? wood : floor, false).userData.site = p.id;
+      const fancy = p.kind === 'platform';
+      if (fancy) {
+        // 地坪的切縫對齊平台最長的一邊
+        const [a, b] = p.poly.map((v, i) => [v, p.poly[(i + 1) % p.poly.length]]).sort((u, v) => Math.hypot(v[1][0] - v[0][0], v[1][1] - v[0][1]) - Math.hypot(u[1][0] - u[0][0], u[1][1] - u[0][1]))[0];
+        clad(metric(mesh(sites.surface(p)), SKIN.paving.size, Math.atan2(b[0] - a[0], b[1] - a[1]), a), 'paving', false).userData.site = p.id;
+      } else add(mesh(sites.surface(p), p.y), p.kind === 'parking' ? asphalt : p.kind === 'deck' ? wood : floor, false).userData.site = p.id;
       // 擋土牆：由鋪面邊緣往下到地面
       const walls: number[] = [];
       for (const w of sites.rims(p, ground)) {
@@ -97,7 +117,8 @@ export function buildSites(sites: Sites, road: RoadPath, def: LevelDefinition, g
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(walls, 3));
       g.computeVertexNormals();
-      add(g, p.kind === 'deck' ? wood : stone);
+      if (fancy) clad(metric(g, SKIN.rubble.size), 'rubble');
+      else add(g, p.kind === 'deck' ? wood : stone);
     }
     // 停車格：兩側與底端的白線
     const lines: number[] = [];
@@ -142,25 +163,35 @@ export function buildSites(sites: Sites, road: RoadPath, def: LevelDefinition, g
       add(g, paint, false);
     }
     for (const t of site.stairs) {
+      const steps: THREE.BufferGeometry[] = [];
       // 轉折處的外側：一根角柱填滿兩段之間的三角形
       for (const [x, y, z] of t.line.slice(1, -1)) {
         const foot = ground(x, z) - 0.8;
         const post = tint(new THREE.CylinderGeometry(t.width / 2, t.width / 2, y - 0.06 - foot, 20).toNonIndexed(), 0x9c9a93).translate(x, (y - 0.06 + foot) / 2, z);
         post.deleteAttribute('uv');
-        parts.push(post);
+        post.deleteAttribute('color');
+        steps.push(metric(post, SKIN.concrete.size));
       }
       for (const s of t.steps) {
         const foot = Math.min(ground(s.x, s.z), s.y - 0.3) - 0.5;
-        box(t.width, s.y - foot, s.depth + 0.06, 0x9c9a93, put(s.x, (s.y + foot) / 2, s.z, s.yaw));
+        steps.push(metric(new THREE.BoxGeometry(t.width, s.y - foot, s.depth + 0.06).toNonIndexed().applyMatrix4(put(s.x, (s.y + foot) / 2, s.z, s.yaw)), SKIN.concrete.size));
       }
+      clad(mergeGeometries(steps)!, 'concrete');
     }
-    for (const f of site.rails)
+    for (const f of site.rails) {
+      if (f.stone) {
+        const w = stoneRail(f.runs);
+        for (const k of ['rubble', 'concrete', 'steel'] as const) clad(w[k], k);
+        posts.push(...w.posts);
+        continue;
+      }
       for (const { a, b } of f.runs) {
         const color = f.wood ? 0x6b4a2c : DARK;
         const w = f.wood ? 0.09 : 0.05;
         for (const h of [0.4, 0.75, 1.1]) beam(a, b, h, w, w, color);
         box(w * 1.3, 1.12, w * 1.3, color, put(a[0], a[1] + 0.56, a[2], Math.atan2(b[0] - a[0], b[2] - a[2])));
       }
+    }
     for (const b of site.blocks) {
       const [x, y, z] = b.at;
       const [w, h, d] = b.size;
@@ -183,7 +214,7 @@ export function buildSites(sites: Sites, road: RoadPath, def: LevelDefinition, g
       for (let n = 0, tries = 0; n < want && tries < 200; tries++) {
         const [x, z] = [p.box[0] + r() * (p.box[2] - p.box[0]), p.box[1] + r() * (p.box[3] - p.box[1])];
         const hit = sites.at(x, z);
-        if (hit?.pad !== p || !clearOf(x, z, site.bays) || site.spots.some((o) => Math.hypot(o.at[0] - x, o.at[2] - z) < 1.3)) continue;
+        if (hit?.pad !== p || !clearOf(x, z, site.bays) || site.spots.some((o) => Math.hypot(o.at[0] - x, o.at[2] - z) < (o.kind === 'mount' ? 3.4 : 1.3))) continue;
         // 離邊緣至少半公尺
         if ([[0.6, 0], [-0.6, 0], [0, 0.6], [0, -0.6]].some(([u, v]) => sites.at(x + u, z + v)?.pad !== p)) continue;
         people.push(put(x, hit.y, z, r() * 6.28));
@@ -200,12 +231,17 @@ export function buildSites(sites: Sites, road: RoadPath, def: LevelDefinition, g
       g.position.set(x, y, z);
       g.rotation.y = s.yaw;
       g.name = s.id;
-      const t = sign(1.8, 0.9, ['武嶺亭', '標高牌預定位置'], '#f2f0e8', '#333');
-      t.position.set(0, 1, 0.04);
-      g.add(t);
       mounts.set(s.id, g);
       root.add(g);
-      for (const u of [-0.7, 0.7]) box(0.07, 1.4, 0.07, DARK, at(u, 0.7, -0.03));
+      // 正面：兩個人在牌前合照、一個人拍，後面的人沿著平台排隊
+      const line: [number, number, number, boolean][] = [[-0.95, 0.85, 0.15, false], [0.95, 0.9, -0.15, false], [0.1, 2.75, Math.PI, true]];
+      for (let n = 0; n < 6; n++) line.push([1.9 + n * 0.72, 2.0 + 0.16 * Math.sin(n * 2.3), -Math.PI / 2 + 0.5 * Math.sin(n * 1.7), n % 4 === 3]);
+      for (const [u, v, yaw, phone] of line.slice(0, Math.round(line.length * Math.min(1, q.props)))) {
+        const m = at(u, 0, v);
+        const [px, pz] = [m.elements[12], m.elements[14]];
+        if (sites.at(px, pz)?.pad.kind !== 'platform') continue;
+        people.push(Object.assign(put(px, y, pz, s.yaw + yaw), { phone }));
+      }
     } else if (s.kind === 'camera') {
       box(0.11, 4.2, 0.11, 0x8c9296, at(0, 2.1, 0));
       box(0.09, 0.09, 0.7, 0x8c9296, at(0, 4.15, 0.3));
@@ -216,10 +252,11 @@ export function buildSites(sites: Sites, road: RoadPath, def: LevelDefinition, g
       box(1.8, 0.07, 0.46, 0x7b5a3b, at(0, 0.42, 0));
       for (const u of [-0.7, 0.7]) box(0.1, 0.4, 0.4, 0x6a6762, at(u, 0.2, 0));
     } else {
-      const t = sign(1.4, 0.9, [s.name], '#4a2d17', '#f6ecd4');
+      const t = TEXT[s.name] ? guide(TEXT[s.name]) : sign(1.4, 0.9, [s.name], '#4a2d17', '#f6ecd4');
       t.position.set(x + 0.05 * Math.sin(s.yaw), y + 1.25, z + 0.05 * Math.cos(s.yaw));
       t.rotation.y = s.yaw;
       root.add(t);
+      box(1.46, 0.96, 0.04, 0x4a3422, at(0, 1.25, 0.02));
       for (const u of [-0.55, 0.55]) box(0.08, 1.6, 0.08, 0x5a4028, at(u, 0.8, 0));
     }
   }
@@ -288,6 +325,8 @@ export function buildSites(sites: Sites, road: RoadPath, def: LevelDefinition, g
   }
 
   if (parts.length) add(mergeGeometries(parts)!, solid);
+  const stele = mounts.get('sign-3275');
+  if (stele) void dressWuling(root, stele, posts, q).catch((e) => console.error('武嶺亭載入失敗', e));
   let shown = '';
   return {
     root, mounts, cars, people,
@@ -302,6 +341,41 @@ export function buildSites(sites: Sites, road: RoadPath, def: LevelDefinition, g
 }
 
 const clearOf = (x: number, z: number, bays: { x: number; z: number }[]) => !bays.some((b) => Math.hypot(b.x - x, b.z - z) < 2.9);
+
+/** 解說牌的內容：標題、內文 */
+const TEXT: Record<string, [string, string]> = {
+  解說牌: ['武嶺 3,275 公尺', '台灣公路的最高點，位在合歡主峰與合歡東峰之間的鞍部。東邊是奇萊連峰，西邊的雲海常在清晨與傍晚出現。冬季有寒流與水氣時會下雪，路面容易結冰。高山空氣稀薄，請放慢腳步、注意保暖。'],
+  地圖解說牌: ['台14甲線 沿線景點', '往霧社：昆陽 2.2 公里、鳶峰 7 公里、翠峰 14 公里。往大禹嶺：松雪樓、合歡山遊客中心、石門山、小風口、合歡北峰登山口。冬季積雪時請加掛雪鏈，並依現場管制通行。'],
+};
+
+function guide([title, body]: [string, string]): THREE.Group {
+  return panel(1.4, 0.9, (g, W, H) => {
+    g.fillStyle = '#efe7d2';
+    g.fillRect(0, 0, W, H);
+    g.fillStyle = '#3d5a45';
+    g.fillRect(0, 0, W, H * 0.24);
+    // 底部的山稜線
+    for (const [k, c] of [[0.1, '#b9c4ae'], [0.05, '#8fa18c']] as const) {
+      g.fillStyle = c;
+      g.beginPath();
+      g.moveTo(0, H);
+      for (let i = 0; i <= 40; i++) g.lineTo((i / 40) * W, H * (1 - k - 0.07 * Math.abs(Math.sin(i * 0.37 + k * 40)) - 0.03 * Math.sin(i * 1.3)));
+      g.lineTo(W, H);
+      g.fill();
+    }
+    g.fillStyle = '#fff';
+    g.font = `700 ${Math.round(H * 0.13)}px ${FONT}`;
+    g.fillText(title, W / 2, H * 0.125, W * 0.92);
+    g.fillStyle = '#2b2a26';
+    const size = Math.round(H * 0.072);
+    g.font = `500 ${size}px ${FONT}`;
+    const per = Math.floor((W * 0.9) / size);
+    for (let i = 0; i * per < body.length; i++) {
+      g.textAlign = 'left';
+      g.fillText(body.slice(i * per, (i + 1) * per), W * 0.05, H * 0.33 + i * size * 1.45);
+    }
+  });
+}
 
 function sign(w: number, h: number, lines: string[], back: string, ink: string): THREE.Group {
   return panel(w, h, (g, W, H) => {

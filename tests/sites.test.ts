@@ -4,6 +4,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { neutralInput } from '../src/input/bindings';
 import { Level } from '../src/levels/Level';
 import { buildSiteCollision } from '../src/levels/RoadCollision';
+import { stoneRail } from '../src/levels/WulingModels';
 import { kmAt } from '../src/levels/types';
 import { loadWulingFull } from '../src/levels/wulingFull';
 import { Traffic } from '../src/traffic/Traffic';
@@ -128,6 +129,29 @@ describe('開進停車場、走上平台', () => {
     to(walker.pos.x, walker.pos.z + 30, 10);
     expect(walker.pos.y + trip.def.baseAltitude!).toBeGreaterThan(3274.8);
     expect(s.at(walker.pos.x, walker.pos.z)?.pad.id).toBe('platform');
+  });
+});
+
+describe('武嶺亭', () => {
+  it('模型檔有各級精細度、立柱與材質樣片；矮牆繞平台一圈只留階梯的開口', async () => {
+    const names = (f: string) => {
+      const b = fs.readFileSync(`public/models/${f}`);
+      return (JSON.parse(b.subarray(20, 20 + b.readUInt32LE(12)).toString()).nodes as { name: string }[]).map((n) => n.name);
+    };
+    expect(names('wuling.glb')).toEqual(expect.arrayContaining(['pavilion_1', 'pavilion_2', 'pavilion_3', 'post', 'swatch_rubble', 'swatch_concrete', 'swatch_paving', 'swatch_steel']));
+    expect(names('wuling-fine.glb')).toContain('pavilion_0');
+    const rails = sitesOf(trip).list.find((s) => s.id === 'wuling')!.rails.filter((r) => r.stone);
+    expect(rails.length).toBe(1);
+    const { rubble, steel, posts } = stoneRail(rails[0].runs);
+    for (const g of [rubble, steel]) for (const v of [...g.attributes.position.array, ...g.attributes.normal.array, ...g.attributes.uv.array]) if (!Number.isFinite(v)) throw new Error('矮牆有無效的座標');
+    const total = rails[0].runs.reduce((n, r) => n + Math.hypot(r.b[0] - r.a[0], r.b[2] - r.a[2]), 0);
+    expect(total).toBeGreaterThan(38);
+    expect(posts.length).toBeGreaterThan(24);
+    // 壓頂朝上、外牆朝外：法線和有向面積一致
+    const [p, n] = [rubble.attributes.position, rubble.attributes.normal];
+    let up = 0;
+    for (let i = 0; i < p.count; i += 3) if (n.getY(i) > 0.9) up += Math.abs((p.getX(i + 1) - p.getX(i)) * (p.getZ(i + 2) - p.getZ(i)) - (p.getX(i + 2) - p.getX(i)) * (p.getZ(i + 1) - p.getZ(i))) / 2;
+    expect(up).toBeGreaterThan(total * 0.3 * 0.9);
   });
 });
 

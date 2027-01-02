@@ -329,6 +329,7 @@ export class Level {
     this.stream?.dispose();
     this.stream = null;
     this.culled = [];
+    if (this.landmarks?.sites) this.landmarks.sites.root.userData.gone = true; // 還在下載的模型不要再放進來
     this.landmarks?.life.dispose();
     this.landmarks = null;
     this.release?.();
