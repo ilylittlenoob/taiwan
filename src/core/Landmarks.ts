@@ -5,6 +5,7 @@ const KEY = 'taiwan-mountain-roads-landmarks';
 
 const INTRO: Record<string, string> = {
   wuling: '臺灣公路的最高點，位在合歡主峰與合歡東峰之間的鞍部，往東可以看到奇萊群峰。',
+  cuifeng: '台14甲 18 公里處，冬天上合歡山的第一個管制點。再往上就是終年起霧的森林。',
   kunyang: '武嶺南邊約兩公里的停車場，有公廁與木棧平台，午後常有雲海。',
   qingjing: '沿著山坡蓋滿民宿的高山聚落。路旁這五棟是遊戲原創的建築。',
   ranch: '清境的高山牧場，綿羊在山坡上吃草。步道可以走上去。',

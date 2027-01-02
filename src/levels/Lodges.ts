@@ -6,7 +6,7 @@ import { loader } from '../vehicle/glbCar';
 import type { Flock } from './Flock';
 
 /**
- * 清境的五棟原創民宿與綿羊（tools/blender/qingjing.py 建模 → public/models/qingjing.glb）。
+ * 用 Blender 建模的房子，一個景點一組：清境的民宿與綿羊（tools/blender/qingjing.py）、翠峰派出所與管制點（cuifeng.py）。
  * 車子接近 1.4 公里才下載；夜裡窗戶、門燈、燈籠會亮。
  */
 /** 各級從幾公尺開始換 */
@@ -21,6 +21,8 @@ export class Lodges {
   private night = -1;
 
   constructor(
+    /** public/models/ 的檔名 */
+    private readonly set: string,
     private readonly root: THREE.Group,
     private readonly homes: Map<string, THREE.Group>,
     private readonly flock: Flock | null,
@@ -30,7 +32,7 @@ export class Lodges {
   update(eye: THREE.Vector3, night: number): void {
     if (!this.asked && [...this.homes.values()].some((h) => h.position.distanceTo(eye) < LOAD)) {
       this.asked = true;
-      void this.load().catch((e) => console.error('清境的模型載入失敗', e));
+      void this.load().catch((e) => console.error(`${this.set} 的模型載入失敗`, e));
     }
     if (this.night === night) return;
     this.night = night;
@@ -39,7 +41,7 @@ export class Lodges {
 
   private async load(): Promise<void> {
     const { q, root } = this;
-    const url = `${import.meta.env.BASE_URL}models/qingjing`;
+    const url = `${import.meta.env.BASE_URL}models/${this.set}`;
     const [main, near] = await Promise.all([loader().loadAsync(`${url}.glb`), q.carLod < 2 ? loader().loadAsync(`${url}-fine.glb`) : null]);
     if (root.userData.gone) return;
     const mats = new Map<string, THREE.MeshStandardMaterial>();
@@ -71,8 +73,9 @@ export class Lodges {
       if (mat) this.lit.push({ mat, power });
     }
     this.night = -1;
+    if (!this.flock) return;
     const sheep = [near?.scene.getObjectByName('sheep_0'), main.scene.getObjectByName('sheep_1'), main.scene.getObjectByName('sheep_2')] as (THREE.Mesh | undefined)[];
-    this.flock?.dress(sheep.map((m) => m ?? null), mats.get('wool') ?? dress(sheep[1]!.material as THREE.MeshStandardMaterial, q));
+    this.flock.dress(sheep.map((m) => m ?? null), mats.get('wool') ?? dress(sheep[1]!.material as THREE.MeshStandardMaterial, q));
   }
 }
 

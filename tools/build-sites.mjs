@@ -71,14 +71,15 @@ const road = JSON.parse(fs.readFileSync('public/levels/wuling-full/road.json', '
  * box：模型座標裡房子的範圍 [x0, x1, z0, z1]（tools/blender/qingjing.py，+z 是正面）；floor：門口地面的海拔；
  * bays：門前停車格的橫向位置，drive：車道口的橫向位置（面對房子的正面時，+ 是模型的 +x）
  */
-function lodge(at, id, name, osm, [e, n], box, floor, { drive = 0, bays = [], raised = false, side = 2.5 } = {}) {
+function lodge(at, id, name, osm, [e, n], box, floor, { drive = 0, bays = [], raised = false, side = 2.5, face = null } = {}) {
   let near = null;
   for (const p of road.points) {
     const [x, y] = [road.origin.x + p[0], road.origin.y - p[2]];
     const d = Math.hypot(x - e, y - n);
     if (!near || d < near.d) near = { d, x, y };
   }
-  const f = [(near.x - e) / near.d, (near.y - n) / near.d];
+  // face：照 OSM 輪廓的方向，不一定正對馬路
+  const f = face ?? [(near.x - e) / near.d, (near.y - n) / near.d];
   const side1 = [-f[1], f[0]];
   /** 模型座標 (x, z) → 相對於景點的公尺。模型的原點在房子中央 */
   const put = (x, z) => [round(e - at[0] + side1[0] * x + f[0] * z), round(n - at[1] + side1[1] * x + f[1] * z)];
@@ -95,6 +96,27 @@ function lodge(at, id, name, osm, [e, n], box, floor, { drive = 0, bays = [], ra
 }
 
 const flat = (poly, h) => ({ center: [0, 1].map((k) => round(poly.reduce((s, p) => s + p[k], 0) / poly.length)), h: [h, 0, 0, 0, 0, 0] });
+
+/** 里程 → 路上的位置、上山的方向與右手邊（TM2） */
+function onRoad(km) {
+  const k = road.kms.findIndex((v) => v[1] >= km);
+  const [a, b] = [road.kms[k - 1], road.kms[k]];
+  // 里程對照表的里程是平滑後的路線（含起伏與彎道），比折線長一點
+  const flat = road.points.reduce((l, q, i) => (i ? l + Math.hypot(q[0] - road.points[i - 1][0], q[2] - road.points[i - 1][2]) : 0), 0);
+  const s = ((a[0] + ((km - a[1]) / (b[1] - a[1])) * (b[0] - a[0])) * flat) / road.kms.at(-1)[0];
+  let run = 0;
+  for (let i = 1; i < road.points.length; i++) {
+    const [p, q] = [road.points[i - 1], road.points[i]];
+    const l = Math.hypot(q[0] - p[0], q[2] - p[2]);
+    if (run + l >= s) {
+      const t = (s - run) / l;
+      const f = [(q[0] - p[0]) / l, -(q[2] - p[2]) / l];
+      return { at: [road.origin.x + p[0] + (q[0] - p[0]) * t, road.origin.y - p[2] - (q[2] - p[2]) * t], f, r: [f[1], -f[0]] };
+    }
+    run += l;
+  }
+  throw new Error(`沒有 ${km}K`);
+}
 
 const sites = [
   await site('wuling', '武嶺', 24.137, 121.276, ({ ring, area, node, fit }) => {
@@ -188,6 +210,34 @@ const sites = [
       lodge(at, 'villa', '紅簷小築', '配置', spot(222), [-10, 10.4, -6, 7.6], 1995.6, { drive: 6, bays: [[-8, 1], [-5.5, 1], [-3, 0]] }),
     ];
     return { elevation: 1990, pads: homes.map((h) => h.pad), rails: homes.flatMap((h) => h.rails), blocks: homes.map((h) => h.block), bays: homes.flatMap((h) => h.bays), spots: [] };
+  }),
+  await site('cuifeng', '翠峰', 24.10558, 121.19742, ({ area, fit }) => {
+    const at = toTm2(24.10558, 121.19742).map((v) => round(v));
+    const wall = area(428167130);
+    const mid = [0, 1].map((k) => wall.reduce((s, p) => s + p[k], 0) / 4);
+    const [b, c] = [wall[1], wall[2]];
+    const l = Math.hypot(c[0] - b[0], c[1] - b[1]);
+    // 派出所的短邊（山牆）朝馬路
+    const home = lodge(at, 'police', '翠峰派出所', 'w428167130', [at[0] + mid[0], at[1] + mid[1]], [-5.6, 5.6, -8.85, 8.85], 2286.7, { face: [(c[1] - b[1]) / l, -(c[0] - b[0]) / l], drive: 1, side: 3.2, bays: [[-5.5, 1, 15], [5.2, 0, 15], [7.7, 1, 15]] });
+    // 管制點前後幾公尺、路右側幾公尺（跟著路彎）
+    const rel = (along, right) => {
+      const p = onRoad(18 + along / 1000);
+      return [0, 1].map((k) => round(p.at[k] - at[k] + p.r[k] * right));
+    };
+    // 管制點右邊的避車彎：公告牌、路燈、等檢查的車
+    const bay = [rel(-46, 5.9), rel(-40, 10.4), rel(-33, 10.4), rel(-26, 10.4), rel(-19, 10.4), rel(-12, 10.4), rel(-6, 5.9), rel(-16, 5.9), rel(-26, 5.9), rel(-36, 5.9)];
+    const lot = area(428167128);
+    return {
+      elevation: 2303,
+      pads: [
+        home.pad,
+        { id: 'layby', kind: 'parking', from: '配置', poly: bay, along: true, entries: [{ at: rel(-26, 4.8), to: rel(-26, 8.3), width: 14 }] },
+        { id: 'lot', kind: 'parking', from: 'w428167128', poly: lot, ...fit(lot), entries: [{ at: [-295, -225], to: [-303, -214], width: 8 }], aisle: [[-303, -214], [-303, -211], [-266, -171], [-303, -211], [-322, -231]] },
+      ],
+      blocks: [home.block],
+      bays: [...home.bays, ...[[-37, 1], [-30, 0], [-16, 1]].map(([s, taken]) => ({ at: rel(s, 8.4), face: rel(s + 3, 8.4), pad: 'layby', taken: !!taken }))],
+      spots: [{ id: 'gate', kind: 'gate', name: '雪季管制點的傘棚', from: '照片', at: rel(0, 0), face: rel(-10, 0) }],
+    };
   }),
 ];
 

@@ -266,6 +266,27 @@ describe('隘口的管制紅綠燈', () => {
     expect(passOn(10, false)).toBe(true);
     expect(passOn(4, true)).toBe(false);
   });
+  it('翠峰管制點：馬路中間的柱子兩邊都有車經過，離柱子至少 30 公分，也不擦到拒馬', () => {
+    const w = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+    const t = new Traffic(full.road, full.def, w);
+    const at = full.def.island!;
+    expect(kmAt(full.def, at)).toBeCloseTo(18, 1);
+    const gate = sitesOf(full).list.find((s) => s.id === 'cuifeng')!.spots.find((s) => s.kind === 'gate')!;
+    expect(Math.abs(full.road.nearest(gate.at[0], gate.at[2]).offset)).toBeLessThan(0.1);
+    const sides = new Set<number>();
+    for (let k = 0; k < 30 * 120; k++) {
+      t.step(1 / 30, 10, { s: at - 200, offset: 30, v: 0 });
+      for (const v of t.vehicles) {
+        const [long, wide] = t.sizeOf(v);
+        if (Math.abs(v.s - at) > long / 2) continue;
+        sides.add(v.dir);
+        const off = Math.abs(full.road.nearest(v.at.x, v.at.z).offset);
+        expect(off - wide / 2).toBeGreaterThan(0.27 + 0.3);
+        expect(off + wide / 2).toBeLessThan(4.67);
+      }
+    }
+    expect(sides.size).toBe(2);
+  });
   it('早上八點車流遇到紅燈會停在停止線前，不闖紅燈也不追撞；凌晨不亮', () => {
     const w = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
     const t = new Traffic(trip.road, trip.def, w);

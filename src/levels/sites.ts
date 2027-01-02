@@ -30,7 +30,7 @@ interface PadData {
   entries?: { at: Pt; to: Pt; width: number; foot?: boolean }[];
   aisle?: Pt[];
 }
-export type SpotKind = 'mount' | 'camera' | 'board' | 'cabinet' | 'bench' | 'bikes';
+export type SpotKind = 'mount' | 'camera' | 'board' | 'cabinet' | 'bench' | 'bikes' | 'gate';
 interface SiteData {
   id: string;
   name: string;
@@ -185,6 +185,17 @@ export function gatesOn(road: RoadPath, origin: [number, number]): [number, numb
   return undefined;
 }
 
+/** 管制點的傘棚：柱子立在馬路正中間，車流要往外讓一點 */
+export function islandOn(road: RoadPath, origin: [number, number]): number | undefined {
+  for (const d of data.sites as unknown as SiteData[]) {
+    const g = d.spots?.find((s) => s.kind === 'gate');
+    if (!g) continue;
+    const q = road.nearest(d.at[0] + g.at[0] - origin[0], origin[1] - d.at[1] - g.at[1]);
+    if (Math.abs(q.offset) < 2 && q.index > 10 && q.index < road.samples.length - 10) return q.sample.s;
+  }
+  return undefined;
+}
+
 export class Sites {
   readonly list: Site[];
   private readonly centers: number[];
@@ -250,10 +261,15 @@ export class Sites {
         return { id: b.id, name: b.name, lodge: o && [o[0], ground, o[1]], at: [mid[0], ground, mid[1]], yaw, size: [Math.hypot(r[0] - q[0], r[1] - q[1]), b.height, Math.hypot(q[0] - p[0], q[1] - p[1])], foot: 1 };
       });
       const spots = (d.spots ?? []).flatMap((s): Spot[] => {
-        const on = pad(s.pad);
-        if (!on) return [];
         const [x, z] = local(s.at);
         const f = local(s.face);
+        if (s.kind === 'gate') {
+          // 立在馬路中心線上，對齊路的方向
+          const q = road.nearest(x, z).sample;
+          return [{ id: s.id, kind: 'gate', name: s.name, at: [q.x, q.y, q.z], yaw: Math.atan2(f[0] - x, f[1] - z) }];
+        }
+        const on = pad(s.pad);
+        if (!on) return [];
         return [{ id: s.id, kind: s.kind as SpotKind, name: s.name, at: [x, out(on, x, z) < 1.5 ? on.y(x, z) : NaN, z], yaw: Math.atan2(f[0] - x, f[1] - z) }];
       });
       const fixed = (d.bays ?? []).flatMap((b): Bay[] => {
@@ -640,6 +656,12 @@ export class Sites {
     for (const p of s.spots) {
       const [w, h, d] = SPOT[p.kind];
       boxes.push({ center: [p.at[0], p.at[1] + h / 2, p.at[2]], half: [w / 2, h / 2, d / 2], yaw: p.yaw });
+      if (p.kind === 'gate') {
+        // 兩側的拒馬與公告牌、路燈（位置和 tools/blender/cuifeng.py 的 gate 相同）
+        const [c, n] = [Math.cos(p.yaw), Math.sin(p.yaw)];
+        for (const [u, v, a, h, b] of [[-4.72, 0, 0.05, 1.15, 2.85], [4.72, 0, 0.05, 1.15, 2.85], [7.02, -2.55, 0.92, 3, 0.08], [8.2, 1.2, 0.08, 4, 0.08]])
+          boxes.push({ center: [p.at[0] + u * c + v * n, p.at[1] + h / 2, p.at[2] - u * n + v * c], half: [a, h / 2, b], yaw: p.yaw });
+      }
       // 亭子：坐板上面還有柱子與石牌
       if (p.kind === 'mount') boxes.push({ center: [p.at[0], p.at[1] + 1.2, p.at[2]], half: [0.88, 0.75, 0.12], yaw: p.yaw });
     }
@@ -654,7 +676,7 @@ export class Sites {
 /** 停車場外緣的矮牆 */
 export const CURB = { height: 0.72, half: 0.18 };
 /** 各種設施的寬、高、深 */
-export const SPOT: Record<SpotKind, Vec> = { mount: [2.84, 0.45, 0.96], camera: [0.14, 4.2, 0.14], board: [1.5, 1.4, 0.14], cabinet: [0.8, 1.3, 0.4], bench: [1.8, 0.45, 0.5], bikes: [3.4, 1, 1.7] };
+export const SPOT: Record<SpotKind, Vec> = { mount: [2.84, 0.45, 0.96], camera: [0.14, 4.2, 0.14], board: [1.5, 1.4, 0.14], cabinet: [0.8, 1.3, 0.4], bench: [1.8, 0.45, 0.5], bikes: [3.4, 1, 1.7], gate: [0.6, 3.9, 0.6] };
 
 /** 離這塊鋪面（含出入口）多遠；裡面是 0 */
 export function out(p: Pad, x: number, z: number): number {

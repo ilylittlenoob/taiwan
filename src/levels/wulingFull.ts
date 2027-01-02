@@ -1,7 +1,7 @@
 import { clamp, lerp, smoothstep } from '../core/math';
 import { WULING_AFTERNOON, WULING_DAWN, WULING_NIGHT, WULING_WINTER, descend, type EnvironmentPreset } from '../env/presets';
 import { RoadPath } from './RoadPath';
-import { gatesOn, sitesOn } from './sites';
+import { gatesOn, islandOn, sitesOn } from './sites';
 import { sAtKm, type Building, type Checkpoint, type LevelDefinition, type LevelMode, type Lot } from './types';
 
 /** tools/build-wuling-full.mjs 的輸出格式 */
@@ -116,6 +116,9 @@ export function buildWulingFull(data: WulingFullRoad, chunks: Map<string, Uint16
       lot('viewpoint', places.yuanfeng, 50, 15),
     ],
     sites: sitesOn(road, origin),
+    island: islandOn(road, origin),
+    // 翠峰以上的霧林帶
+    fogs: [{ s: sAtKm(data, 18.7), reach: 1900, always: 0.35 }],
     gates: gatesOn(road, origin),
     glaze: [[sAtKm(data, 31.4), sAtKm(data, 32.7)]],
     closure: { s: sAtKm(data, 18), dir: 1, text: '18K～41.5K' },

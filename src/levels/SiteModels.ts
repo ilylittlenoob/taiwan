@@ -93,7 +93,9 @@ export function buildSites(sites: Sites, road: RoadPath, def: LevelDefinition, g
     }
     return g;
   };
-  const homes = new Map<string, THREE.Group>();
+  /** 各景點的房子，鍵是模型檔名 */
+  const homes = new Map<string, Map<string, THREE.Group>>();
+  const house = (set: string, id: string, g: THREE.Group) => (homes.get(set) ?? homes.set(set, new Map()).get(set)!).set(id, g);
   const herd = sites.list.flatMap((s) => s.meadows.flatMap((m) => planFlock(s, m, (x, z) => Math.hypot(ground(x + 1, z) - ground(x - 1, z), ground(x, z + 1) - ground(x, z - 1)) / 2)));
   const flock = herd.length ? new Flock(herd, ground, q) : null;
   const parts: THREE.BufferGeometry[] = [];
@@ -220,7 +222,7 @@ export function buildSites(sites: Sites, road: RoadPath, def: LevelDefinition, g
         g.position.set(...b.lodge);
         g.rotation.y = b.yaw;
         g.name = b.id;
-        homes.set(b.id, g);
+        house(site.id === 'cuifeng' ? 'cuifeng' : 'qingjing', b.id, g);
         root.add(g);
         continue;
       }
@@ -254,9 +256,60 @@ export function buildSites(sites: Sites, road: RoadPath, def: LevelDefinition, g
     }
   }
 
+  /** 馬路中間的槽化線：黃色外框與斜線 */
+  function island(mid: number): void {
+    const per = road.length / road.segments;
+    const n = Math.round(9 / per);
+    const half = (k: number) => 0.62 * (1 - (k / n) ** 2);
+    const pos: number[] = [];
+    const quad = (a: Vec, b: Vec, c: Vec, d: Vec) => pos.push(...a, ...b, ...c, ...a, ...c, ...d);
+    const at = (k: number, o: number) => road.point(mid + k, o, 0.018);
+    for (let k = -n; k < n; k++) {
+      const [w0, w1] = [half(k), half(k + 1)];
+      for (const e of [1, -1]) {
+        const c = [at(k, e * w0 - 0.06), at(k, e * w0 + 0.06), at(k + 1, e * w1 + 0.06), at(k + 1, e * w1 - 0.06)];
+        quad(c[0], c[1], c[2], c[3]);
+      }
+      const w = Math.min(w0, w1) - 0.1;
+      if (w > 0.15) {
+        const [p, r0] = [at(k, -w), at(k + 1, w)];
+        const f = road.at(mid + k);
+        quad(p, [p[0] + f.fx * 0.16, p[1], p[2] + f.fz * 0.16], [r0[0] + f.fx * 0.16, r0[1], r0[2] + f.fz * 0.16], r0);
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.computeVertexNormals();
+    // 每個三角形都要朝上
+    const P = g.attributes.position.array;
+    for (let t = 0; t < P.length; t += 9) {
+      const up = (P[t + 5] - P[t + 2]) * (P[t + 6] - P[t]) - (P[t + 3] - P[t]) * (P[t + 8] - P[t + 2]);
+      if (up < 0) for (let j = 0; j < 3; j++) [P[t + 3 + j], P[t + 6 + j]] = [P[t + 6 + j], P[t + 3 + j]];
+    }
+    g.computeVertexNormals();
+    const yellow = paint.clone();
+    yellow.color.setHex(0xe0a41c);
+    add(g, weathered(yellow, 'object'), false);
+  }
+
   function spot(s: Spot): void {
     const [x, y, z] = s.at;
     const at = (u: number, h: number, v: number) => put(x + u * Math.cos(s.yaw) + v * Math.sin(s.yaw), y + h, z - u * Math.sin(s.yaw) + v * Math.cos(s.yaw), s.yaw);
+    if (s.kind === 'gate') {
+      // 傘棚：柱子直立，地面上的東西順著路的坡度（斜切，不是傾斜）
+      const g = new THREE.Group();
+      const i = road.nearest(x, z).index;
+      const [a, b] = [road.at(i - 4), road.at(i + 4)];
+      const run = Math.hypot(b.x - a.x, b.z - a.z);
+      const grade = (((b.y - a.y) / run) * (Math.sin(s.yaw) * (b.x - a.x) + Math.cos(s.yaw) * (b.z - a.z))) / run;
+      g.matrixAutoUpdate = false;
+      g.position.set(x, y, z);
+      g.matrix.copy(put(x, y, z, s.yaw)).multiply(new THREE.Matrix4().set(1, 0, 0, 0, 0, 1, grade, 0, 0, 0, 1, 0, 0, 0, 0, 1));
+      house('cuifeng', s.id, g);
+      root.add(g);
+      island(i);
+      return;
+    }
     if (s.kind === 'mount') {
       const g = new THREE.Group();
       g.position.set(x, y, z);
@@ -360,7 +413,17 @@ export function buildSites(sites: Sites, road: RoadPath, def: LevelDefinition, g
     const p = road.at(i);
     const { dir } = def.closure;
     const yaw = Math.atan2(-p.fx * dir, -p.fz * dir);
-    for (const side of [1, -1]) {
+    // 翠峰的拒馬已經在管制點的模型裡；有雪時在外側多擺一排交通錐
+    if (def.island !== undefined) {
+      for (const side of [1, -1])
+        for (let k = -3; k <= 3; k++) {
+          const [x, y, z] = road.point(i + k * 3, side * 4.15);
+          const cone = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.72, 12), new THREE.MeshStandardMaterial({ color: 0xe2541b, roughness: 0.6 }));
+          cone.position.set(x, y + 0.36, z);
+          cone.castShadow = true;
+          winter.add(cone);
+        }
+    } else for (const side of [1, -1]) {
       // 柵欄平常收起來：沿著路邊放，不擋車道
       const [x, y, z] = road.point(i, side * (road.w.rail - 0.35));
       const bar = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.9, 3), new THREE.MeshStandardMaterial({ color: 0xd8401c, roughness: 0.6 }));
@@ -384,14 +447,15 @@ export function buildSites(sites: Sites, road: RoadPath, def: LevelDefinition, g
   const stele = mounts.get('sign-3275');
   if (stele) void dressWuling(root, stele, posts, q).catch((e) => console.error('武嶺亭載入失敗', e));
   if (flock) root.add(flock.root);
-  const lodges = homes.size || flock ? new Lodges(root, homes, flock, q) : null;
+  const lodges = [...homes].map(([set, list]) => new Lodges(set, root, list, set === 'qingjing' ? flock : null, q));
+  if (flock && !homes.has('qingjing')) lodges.push(new Lodges('qingjing', root, new Map(), flock, q));
   let shown = '';
   let dark = 0;
   return {
     root, mounts, cars, people,
     flock: flock?.root ?? null,
     move: (dt, eye) => {
-      lodges?.update(eye, dark);
+      for (const l of lodges) l.update(eye, dark);
       flock?.update(dt, eye);
     },
     update: (snow, light, night) => {

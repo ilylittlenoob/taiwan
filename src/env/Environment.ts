@@ -23,6 +23,8 @@ export interface FrameInfo {
   remaining: number;
   /** 埡口的霧 0~1 */
   pass?: number;
+  /** 霧林帶的薄霧：晴天也在（0～1） */
+  thin?: number;
   /** 在隧道裡 0~1：沒有雨雪 */
   tunnel?: number;
 }
@@ -160,7 +162,7 @@ export class Environment {
     }
     if (long) {
       // 平地的水氣比高山重；山頂看下去是霧茫茫的谷地，開下去之後谷地霧就不在了
-      const pass = (f.pass ?? 0) * smoothstep(0.1, 0.4, p.overcast) * open;
+      const pass = Math.max((f.pass ?? 0) * smoothstep(0.1, 0.4, p.overcast), f.thin ?? 0) * open;
       density = lerp(density, Math.max(density, 0.011), pass) + 0.00014 * (1 - smoothstep(-800, 1200, y));
       density *= lerp(0.3, 1, open);
       haze = Math.max(haze, pass * 0.9);

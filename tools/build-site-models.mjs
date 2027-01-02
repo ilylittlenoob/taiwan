@@ -1,6 +1,7 @@
-// 台14甲景點的模型：BPY_PYTHON=<python> node tools/build-site-models.mjs [wuling] [qingjing] [--raw 檔.glb]
+// 台14甲景點的模型：BPY_PYTHON=<python> node tools/build-site-models.mjs [wuling] [qingjing] [cuifeng] [--raw 檔.glb]
 //   wuling   武嶺亭與觀景平台的零件（tools/blender/wuling.py）→ public/models/wuling.glb、wuling-fine.glb
 //   qingjing 清境的五棟民宿與綿羊（tools/blender/qingjing.py）→ public/models/qingjing.glb、qingjing-fine.glb
+//   cuifeng  翠峰派出所與 18K 管制點的傘棚（tools/blender/cuifeng.py）→ public/models/cuifeng.glb、cuifeng-fine.glb
 // 每個模型減成幾級（節點 <名稱>_0..），最精細的一級另外放（只有網格，材質用名稱對應），中低畫質與手機不下載
 import { Logger, NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS, EXTMeshoptCompression } from '@gltf-transform/extensions';
@@ -20,6 +21,7 @@ const SETS = {
     ...Object.fromEntries(['manor', 'chalet', 'villa', 'glass', 'house'].map((n) => [n, HOUSE])),
     sheep: [lod(9_000, 0.001, 0.01), lod(2_400, 0.012, 0.01), lod(480, 0.06, 0.02)],
   },
+  cuifeng: { police: HOUSE, gate: HOUSE },
 };
 const root = path.join(import.meta.dirname, '..');
 const args = process.argv.slice(2);

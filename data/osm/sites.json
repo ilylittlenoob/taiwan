@@ -1893,6 +1893,95 @@
 "tourism": "viewpoint",
 "wheelchair": "yes"
 }
+},
+{
+"type": "way",
+"id": 428167128,
+"tags": {
+"access": "yes",
+"amenity": "parking",
+"fee": "no",
+"name": "停車場",
+"parking": "surface"
+},
+"geometry": [
+{
+"lat": 24.1035532,
+"lon": 121.1940738
+},
+{
+"lat": 24.1041915,
+"lon": 121.1948056
+},
+{
+"lat": 24.1040597,
+"lon": 121.1949723
+},
+{
+"lat": 24.1033658,
+"lon": 121.1943177
+},
+{
+"lat": 24.1031728,
+"lon": 121.1941856
+},
+{
+"lat": 24.1032841,
+"lon": 121.1940271
+},
+{
+"lat": 24.1034159,
+"lon": 121.1941002
+},
+{
+"lat": 24.1035532,
+"lon": 121.1940738
+}
+]
+},
+{
+"type": "way",
+"id": 428167130,
+"tags": {
+"addr:city": "南投縣",
+"addr:country": "TW",
+"addr:district": "仁愛鄉",
+"addr:full": "546南投縣仁愛鄉仁和路222號",
+"addr:housenumber": "222",
+"addr:postcode": "546",
+"addr:province": "台灣省",
+"addr:street": "仁和路",
+"amenity": "police",
+"building": "yes",
+"facebook": "https://www.facebook.com/people/%E7%BF%A0%E5%B3%B0%E6%B4%BE%E5%87%BA%E6%89%80/100064565864479/",
+"fax": "+886 49 2802603",
+"name": "翠峰派出所",
+"opening_hours": "24/7",
+"operator": "南投縣政府警察局仁愛分局",
+"phone": "+886 49 2802603"
+},
+"geometry": [
+{
+"lat": 24.1056223,
+"lon": 121.1973294
+},
+{
+"lat": 24.105483,
+"lon": 121.1974165
+},
+{
+"lat": 24.1055328,
+"lon": 121.1975121
+},
+{
+"lat": 24.1056721,
+"lon": 121.197425
+},
+{
+"lat": 24.1056223,
+"lon": 121.1973294
+}
+]
 }
 ]
 }

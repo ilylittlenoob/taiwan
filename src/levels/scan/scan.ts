@@ -224,6 +224,9 @@ export function scanLevel(def: LevelDefinition, opts: ScanOptions = {}): ScanRes
       }
       for (const b of sites.solids(site, surface).boxes) {
         const [x, y, z] = b.center;
+        // 管制點的柱子立在分向線上：車流會往外讓，兩邊各要留 3 m 以上
+        const q = road.nearest(x, z);
+        if (def.island !== undefined && Math.abs(q.sample.s - def.island) < 1 && Math.abs(q.offset) + b.half[0] < road.w.rail - 4.7) continue;
         if (lanes.inLane(x, y - b.half[1], z, road.nearest(x, z).index)) found.add('intrude', 'red', road.nearest(x, z).sample.s, x, y, z, 0, 'm', `${site.name}的設施在車道上`);
       }
     }

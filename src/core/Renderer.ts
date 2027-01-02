@@ -217,7 +217,8 @@ export class Renderer {
 
   /** 車身的即時環境反射：每 carReflection 幀更新 cube 的一面。 */
   updateReflections(q: Quality, car: Object3D): void {
-    if (!q.carReflection) return;
+    // 車子收起來時（「角色」頁）不用算，更不可以把它又打開
+    if (!q.carReflection || !car.visible) return;
     if (!this.cube) {
       const target = new WebGLCubeRenderTarget(256, { type: HalfFloatType, generateMipmaps: true, minFilter: LinearMipmapLinearFilter });
       this.cube = { target, camera: new CubeCamera(0.5, 1500, target), face: 0, tick: 0 };

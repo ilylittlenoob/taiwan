@@ -18,7 +18,7 @@ const CHUNK = 50;
 /** 植物的散布規則（純計算，地形 worker 也用） */
 export interface PlantRule {
   /** 對應的模型 */
-  model: 'bambooGrass' | 'fir' | 'farFir' | 'rhododendron' | 'rock' | 'broadleaf' | 'pine' | 'betel' | 'bamboo' | 'tea' | 'orchard' | 'banana' | 'cane';
+  model: 'bambooGrass' | 'fir' | 'farFir' | 'rhododendron' | 'rock' | 'broadleaf' | 'pine' | 'betel' | 'bamboo' | 'tea' | 'orchard' | 'banana' | 'cane' | 'cedar';
   /** F3 面板的計時名稱 */
   timer: string;
   /** 每段嘗試的數量 */
@@ -40,7 +40,7 @@ export interface PlantRule {
 
 /** 大小 1 時枝葉往外伸多遠（公尺），要和下面的模型一致；種的時候枝葉不可伸進路面 */
 const REACH: Record<PlantRule['model'], number> = {
-  bambooGrass: 0.8, fir: 2.6, farFir: 2.6, rhododendron: 1.2, rock: 1, broadleaf: 4, pine: 2.9, betel: 2.8, bamboo: 5, tea: 0.8, orchard: 1.8, banana: 2.3, cane: 1.2,
+  bambooGrass: 0.8, fir: 2.6, farFir: 2.6, rhododendron: 1.2, rock: 1, broadleaf: 4, pine: 2.9, betel: 2.8, bamboo: 5, tea: 0.8, orchard: 1.8, banana: 2.3, cane: 1.2, cedar: 2.4,
 };
 
 type PlantQuality = Pick<Quality, 'grass' | 'props' | 'detailedTrees'>;
@@ -113,6 +113,27 @@ export function plantRules(def: LevelDefinition, road: RoadPath, q: PlantQuality
       accept: (x, z, _alt, slope) => slope > 0.82 && farmAt(x, z) > 0.5 && fbm(x * 0.01 + 5, z * 0.01) >= 0.5 && fbm(x * 0.01 + 5, z * 0.01) < 0.62,
     },
   );
+  // 霧林帶：高大筆直的柳杉與檜木，底下是闊葉樹。只種在常起霧的路段（加在最後，其他植物的亂數才不會變）
+  const misty = (def.fogs ?? []).filter((f) => f.always);
+  if (misty.length)
+    rules.push(
+      {
+        model: 'cedar', timer: '柳杉', tries: Math.round(620 * q.props),
+        from: 8.5, to: 170, power: 1.3, size: [0.7, 1.35], range: 1500 * q.props + 300, cast: true, alt: [2180, 2560],
+        accept: (x, z, _alt, slope, roll) => slope > 0.4 && roll < 0.95 && fbm(x * 0.012 + 90, z * 0.012) > 0.3,
+      },
+      // 林下的箭竹與灌木
+      {
+        model: 'bambooGrass', timer: '草叢', tries: Math.round(1100 * q.grass),
+        from: 7, to: 36, power: 1.6, size: [0.7, 1.4], range: 200, cast: false, alt: [2180, 2450],
+        accept: (x, z, _alt, slope) => slope > 0.55 && fbm(x * 0.05, z * 0.05) > 0.3,
+      },
+      {
+        model: 'rhododendron', timer: '灌木', tries: Math.round(120 * q.props),
+        from: 8, to: 60, power: 1.4, size: [0.6, 1.5], range: 350, cast: true, alt: [2180, 2550],
+        accept: (_x, _z, _alt, slope, roll) => slope > 0.5 && roll < 0.9,
+      },
+    );
   // 這個關卡海拔範圍用不到的植物不建
   let [lo, hi] = [Infinity, -Infinity];
   for (const p of road.samples) [lo, hi] = [Math.min(lo, p.y + base), Math.max(hi, p.y + base)];
@@ -267,6 +288,7 @@ export function vegetationKit(def: LevelDefinition, road: RoadPath, field: Terra
     tea: () => ({ geometry: teaBush(), material: lowMat() }),
     orchard: () => ({ geometry: orchardTree(), material: lowMat() }),
     banana: () => ({ geometry: banana(), material: lowMat() }),
+    cedar: () => ({ geometry: cedar(), material: lowMat() }),
     cane: () => ({ geometry: cane(), material: lowMat() }),
   };
   const visuals = rules.map((r) => make[r.model]());
@@ -340,6 +362,46 @@ function pine(): THREE.BufferGeometry {
     const pad = new THREE.IcosahedronGeometry(1, 1).scale(s, 0.55, s * (0.7 + r() * 0.4)).translate((r() - 0.5) * 1.4, y, (r() - 0.5) * 1.4);
     parts.push(tint(pad, new THREE.Color(0.025, 0.06 + r() * 0.02, 0.035)));
   }
+  return merged(parts);
+}
+
+/** 柳杉：筆直的紅褐色樹幹，往下垂的枝葉一層一層疊成窄窄的圓錐，約 21 m。枝梢亮、裡面暗 */
+function cedar(): THREE.BufferGeometry {
+  const r = rng(61);
+  const parts = [tint(new THREE.CylinderGeometry(0.1, 0.42, 19, 7, 1, true).translate(0, 9.5, 0), 0x3c281e)];
+  const TIERS = 13;
+  const N = 11;
+  for (let i = 0; i < TIERS; i++) {
+    const t = i / (TIERS - 1);
+    const out = 2.3 * (1 - t) ** 0.8 + 0.3;
+    const y = 4.4 + i * 1.28;
+    const spin = r() * 6.28;
+    const pos: number[] = [];
+    const col: number[] = [];
+    // 一圈枝條：每枝往外伸再垂下來，枝與枝之間凹進去
+    const ring = Array.from({ length: N * 2 }, (_, k) => {
+      const a = spin + (k / (N * 2)) * Math.PI * 2;
+      const l = out * (k % 2 ? 0.5 : 0.82 + r() * 0.36);
+      return [Math.cos(a) * l, y - l * 0.42 - (k % 2 ? 0 : r() * 0.5), Math.sin(a) * l];
+    });
+    for (let k = 0; k < N * 2; k++) {
+      const [p, q] = [ring[k], ring[(k + 1) % (N * 2)]];
+      pos.push(0, y + 1.5, 0, ...q, ...p);
+      const shade = 0.8 + r() * 0.4;
+      for (const c of [0.35, k % 2 ? 1.1 : 0.55, k % 2 ? 0.55 : 1.1]) col.push(0.034 * c * shade, 0.082 * c * shade, 0.032 * c * shade);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    // 法線朝外上方，一層看起來是一團而不是一片片的紙
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(pos.flatMap((_, j) => {
+      if (j % 3) return [];
+      const n = new THREE.Vector3(pos[j], 0.9 + (pos[j + 1] - y) * 0.3, pos[j + 2]).normalize();
+      return [n.x, n.y, n.z];
+    }), 3));
+    parts.push(g);
+  }
+  for (const g of parts) for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'color'].includes(k)) g.deleteAttribute(k);
   return merged(parts);
 }
 

@@ -36,7 +36,7 @@ import type { MenuItem, MenuPage } from '../ui/Menu';
 import { TANK } from '../vehicle/CarStatus';
 import type { Lot } from '../levels/types';
 import { snowAt } from '../env/presets';
-import { kmAt, passFog, routeAt, type LevelDefinition, type LevelMode } from '../levels/types';
+import { kmAt, passFog, thinFog, routeAt, type LevelDefinition, type LevelMode } from '../levels/types';
 import { LANDMARKS, Landmarks } from './Landmarks';
 import { clock, dropSave, RouteTimer, type RunPlan } from './RouteTimer';
 import { Atlas, FAR, HIDE, NoMap, toEN, toLatLng, type EN, type Target } from '../nav/atlas';
@@ -1934,7 +1934,7 @@ export class Game {
     // 天黑或下起雨時自動開燈，天亮雨停後關掉；中間可以自己切換
     const dark = env.light.night > 0.5 || env.preset.rain > 0.3 || env.preset.fogDensity > 0.006;
     if (dark !== this.dark) this.dark = this.lights = dark;
-    env.update(time, { pass: passFog(level.def, at), tunnel: level.sheltered(at, cam.position), camera: cam, velocity: running && !this.foot ? car.velocity : new Vector3(), s: at, remaining: Math.min(road.closed ? Infinity : road.length - at, ...(level.def.sites ?? []).map((x) => Math.abs(x.s - at))) });
+    env.update(time, { pass: passFog(level.def, at), thin: thinFog(level.def, at), tunnel: level.sheltered(at, cam.position), camera: cam, velocity: running && !this.foot ? car.velocity : new Vector3(), s: at, remaining: Math.min(road.closed ? Infinity : road.length - at, ...(level.def.sites ?? []).map((x) => Math.abs(x.s - at))) });
     // 分段載入跟著車子（照片模式的鏡頭可以飛遠，改跟鏡頭）
     level.update(time, cam.position, this.photo ? null : this.foot ? here : s.car.position);
     const traffic = this.traffic instanceof Traffic ? this.traffic : null;

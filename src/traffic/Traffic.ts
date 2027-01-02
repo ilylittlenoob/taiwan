@@ -1,7 +1,7 @@
 import { passLight, passOn, type PassColor } from './passLight';
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
-import { clamp, rng } from '../core/math';
+import { clamp, rng, smoothstep } from '../core/math';
 import type { RoadPath } from '../levels/RoadPath';
 import { kmAt, type LevelDefinition } from '../levels/types';
 import { Crash, MASS, WRECK_FAR, type Mover } from './Crash';
@@ -224,8 +224,14 @@ export class Traffic {
   }
 
   /** 車子中心離道路中心線幾公尺（右側為正） */
-  private offsetOf(v: Pick<Vehicle, 'dir' | 'pos' | 'side'>): number {
-    return v.dir * (this.lanes[0] + v.pos * this.gapLane + v.side);
+  private offsetOf(v: Pick<Vehicle, 'dir' | 'pos' | 'side' | 's'>): number {
+    return v.dir * (this.lanes[0] + v.pos * this.gapLane + v.side + this.room(v.s));
+  }
+
+  /** 馬路中間有柱子的地方，往外讓幾公尺 */
+  private room(s: number): number {
+    const at = this.def.island;
+    return at === undefined ? 0 : 0.5 * (1 - smoothstep(8, 34, Math.abs(s - at)));
   }
 
   /** 鏡頭的位置與水平視角 */
@@ -398,7 +404,7 @@ export class Traffic {
     for (const p of this.person ? [this.me, this.person] : [this.me]) {
     const ahead = dir * (p.s - me.s) - len / 2 - p.hl;
     const aside = Math.abs(p.off - off) - half - p.hw;
-    const target = dir * (this.lanes[0] + me.target * this.gapLane + me.sideTo);
+    const target = dir * (this.lanes[0] + me.target * this.gapLane + me.sideTo + this.room(me.s));
     if (ahead > -(len / 2 + p.hl) && ahead < gap && Math.min(aside, Math.abs(p.off - target) - half - p.hw) < 0.3) {
       gap = Math.max(0.1, ahead);
       vo = Math.max(0, p.vs * dir);
@@ -492,7 +498,7 @@ export class Traffic {
     const { dir } = me;
     // 從後面追上來的：煞車只會更糟
     if (dir * (p.s - me.s) < 0 && p.vs * dir > 0) return Infinity;
-    const to = dir * (this.lanes[0] + me.target * this.gapLane + me.sideTo);
+    const to = dir * (this.lanes[0] + me.target * this.gapLane + me.sideTo + this.room(me.s));
     for (let t = 0; t <= 5; t += 0.2) {
       const s = me.s + dir * me.v * t;
       const q = p.s + p.vs * t;

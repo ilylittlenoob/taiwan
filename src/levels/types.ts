@@ -80,6 +80,8 @@ export interface LevelDefinition {
   /** 背陽、整段結冰的路段（冬季）[起, 訖] 里程（公尺） */
   glaze?: [number, number][];
   /** 雪季管制點：牌子與柵欄放在哪裡、給哪個方向看、封閉到哪裡 */
+  /** 馬路正中間有一根柱子（翠峰管制點的傘棚）：里程，車流經過時往外讓 */
+  island?: number;
   closure?: { s: number; dir: 1 | -1; text: string };
   /** 登山口指示牌的里程 */
   trailheads?: { name: string; s: number }[];
@@ -114,7 +116,7 @@ export interface LevelDefinition {
   /** 橋 [起, 訖] 里程（公尺）：底下不填土、立橋墩 */
   bridges?: [number, number][];
   /** 常年起霧的埡口：s 最濃，往兩邊 reach 公尺散開（陰天、午後才有） */
-  fogs?: { s: number; reach: number }[];
+  fogs?: { s: number; reach: number; /** 晴天也有多少薄霧（0～1） */ always?: number }[];
   /** 前後接著別的關卡，開過去不用載入畫面 */
   leg?: LegInfo;
   /** 從這個里程出發；省略就是路的起點 */
@@ -191,3 +193,6 @@ export function sAtKm(def: Pick<LevelDefinition, 'kmStart' | 'kms'>, km: number)
   const [s1, k1] = t[Math.min(i + 1, t.length - 1)];
   return k1 === k0 ? s0 + (km - k0) * 1000 : s0 + ((s1 - s0) * (km - k0)) / (k1 - k0);
 }
+
+/** 霧林帶：天氣好的時候也留著的薄霧 */
+export const thinFog = (def: LevelDefinition, s: number): number => Math.max(0, ...(def.fogs ?? []).map((f) => (f.always ?? 0) * (1 - smoothstep(0.35, 1, Math.abs(s - f.s) / f.reach))));
