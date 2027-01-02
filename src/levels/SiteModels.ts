@@ -10,7 +10,7 @@ import { panel } from './Props';
 import type { RoadPath } from './RoadPath';
 import { Flock, planFlock } from './Flock';
 import { Lodges } from './Lodges';
-import { CURB, edges, type Path, type Run, type Sites, type Spot, type Surface, type Vec } from './sites';
+import { CURB, edges, type Path, type Run, type Sites, type Spot, type Surface, type Tone, type Vec } from './sites';
 import { rockDetail } from './surfaceTextures';
 import type { LevelDefinition } from './types';
 import { dressWuling, metric, type Skin, SKIN, stoneRail } from './WulingModels';
@@ -40,6 +40,8 @@ export type Person = THREE.Matrix4 & { phone?: boolean; rider?: boolean };
 const FONT = '"Noto Sans TC","Microsoft JhengHei",sans-serif';
 const COLORS = { green: 0x18f070, yellow: 0xffb010, red: 0xff2414 } as const;
 const DARK = 0x3a3d40;
+/** 有自己一組模型檔的景點（public/models/<景點>.glb），其他的房子在 qingjing.glb */
+const MODELED = new Set(['cuifeng', 'yuanfeng']);
 
 export function buildSites(sites: Sites, road: RoadPath, def: LevelDefinition, ground: (x: number, z: number) => number, q: Quality): SiteModels {
   const root = new THREE.Group();
@@ -57,6 +59,11 @@ export function buildSites(sites: Sites, road: RoadPath, def: LevelDefinition, g
   const pebbles = grain(228, 130, 61);
   const gravel = weathered(new THREE.MeshStandardMaterial({ color: 0x9c8f78, map: pebbles, roughness: 0.96 }), 'object');
   const wood = weathered(new THREE.MeshStandardMaterial({ color: 0x7b5a3b, roughness: 0.9 }), 'object');
+  // 鳶峰：紅色壓花地坪、木紋混凝土露台、咖啡色欄杆
+  const tones: Record<Tone, THREE.Material> = {
+    brick: weathered(new THREE.MeshStandardMaterial({ color: 0x9c6450, map: pebbles, roughness: 0.9 }), 'object'),
+    plank: weathered(new THREE.MeshStandardMaterial({ color: 0x8b7468, map: pebbles, roughness: 0.9 }), 'object'),
+  };
   const paint = weathered(new THREE.MeshStandardMaterial({ color: 0xe2e2dc, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), 'object');
   const solid = weathered(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75 }), 'object');
   const add = (g: THREE.BufferGeometry, m: THREE.Material, cast = true) => {
@@ -121,10 +128,15 @@ export function buildSites(sites: Sites, road: RoadPath, def: LevelDefinition, g
         // 地坪的切縫對齊平台最長的一邊
         const [a, b] = p.poly.map((v, i) => [v, p.poly[(i + 1) % p.poly.length]]).sort((u, v) => Math.hypot(v[1][0] - v[0][0], v[1][1] - v[0][1]) - Math.hypot(u[1][0] - u[0][0], u[1][1] - u[0][1]))[0];
         clad(metric(mesh(sites.surface(p)), SKIN.paving.size, Math.atan2(b[0] - a[0], b[1] - a[1]), a), 'paving', false).userData.site = p.id;
-      } else if (site.blocks.some((b) => b.lodge && b.id === p.id)) {
-        const g = mesh(sites.surface(p), p.y);
+      } else if (p.tone || site.blocks.some((b) => b.lodge && b.id === p.id)) {
+        const g = mesh(sites.surface(p, p.tone && 'pad'), p.y);
+        // 紅磚色的停車場：接到馬路的那一段還是柏油
+        if (p.tone && p.entries.length) {
+          const way = add(mesh(sites.surface(p, 'entry'), p.y).translate(0, -0.02, 0), asphalt, false); // 和紅磚重疊的地方藏在底下
+          way.userData.site = p.id;
+        }
         g.setAttribute('uv', new THREE.Float32BufferAttribute(Array.from({ length: g.attributes.position.count }, (_, i) => [g.attributes.position.getX(i) / 2.4, g.attributes.position.getZ(i) / 2.4]).flat(), 2));
-        add(g, gravel, false).userData.site = p.id;
+        add(g, p.tone ? tones[p.tone] : gravel, false).userData.site = p.id;
       } else add(mesh(sites.surface(p), p.y), p.kind === 'parking' ? asphalt : p.kind === 'deck' ? wood : floor, false).userData.site = p.id;
       // 擋土牆：由鋪面邊緣往下到地面
       const walls: number[] = [];
@@ -137,7 +149,7 @@ export function buildSites(sites: Sites, road: RoadPath, def: LevelDefinition, g
       g.setAttribute('position', new THREE.Float32BufferAttribute(walls, 3));
       g.computeVertexNormals();
       if (fancy) clad(metric(g, SKIN.rubble.size), 'rubble');
-      else add(g, p.kind === 'deck' ? wood : stone);
+      else add(g, p.kind === 'deck' && !p.tone ? wood : stone);
     }
     // 停車格：兩側與底端的白線
     const lines: number[] = [];
@@ -182,6 +194,19 @@ export function buildSites(sites: Sites, road: RoadPath, def: LevelDefinition, g
       add(g, paint, false);
     }
     for (const t of site.stairs) {
+      if (t.ramp) {
+        // 架高的木棧坡道：板子、兩側的樑、每隔 30 公分一條防滑條
+        for (let i = 1; i < t.line.length; i++) beam(t.line[i - 1], t.line[i], -0.13, t.width + 0.1, 0.24, 0x7a5c4c, 0.1);
+        for (const [x, y, z] of t.line.slice(1, -1)) box(t.width + 0.1, 0.24, t.width * 0.3, 0x7a5c4c, put(x, y - 0.131, z, 0));
+        for (const s of t.steps) box(t.width - 0.3, 0.012, 0.05, 0xb9b3a8, put(s.x, s.y - 0.5 * 0.165 + 0.006, s.z, s.yaw));
+        for (let i = 1; i < t.line.length; i++)
+          for (const u of [0.1, 0.5, 0.9]) {
+            const [x, y, z] = [0, 1, 2].map((k) => t.line[i - 1][k] + (t.line[i][k] - t.line[i - 1][k]) * u);
+            const foot = ground(x, z) - 0.5;
+            if (y - 0.25 > foot) box(0.22, y - 0.25 - foot, 0.22, 0x8f8c84, put(x, (y - 0.25 + foot) / 2, z, 0));
+          }
+        continue;
+      }
       const steps: THREE.BufferGeometry[] = [];
       // 轉折處的外側：一根角柱填滿兩段之間的三角形
       for (const [x, y, z] of t.line.slice(1, -1)) {
@@ -204,8 +229,12 @@ export function buildSites(sites: Sites, road: RoadPath, def: LevelDefinition, g
       }
       if (f.stone) {
         const w = stoneRail(f.runs);
-        for (const k of ['rubble', 'concrete', 'steel'] as const) clad(w[k], k);
-        posts.push(...w.posts);
+        for (const k of f.bare ? (['rubble', 'concrete'] as const) : (['rubble', 'concrete', 'steel'] as const)) clad(w[k], k);
+        if (!f.bare) posts.push(...w.posts);
+        continue;
+      }
+      if (f.bars) {
+        bars(f.runs);
         continue;
       }
       for (const { a, b } of f.runs) {
@@ -222,10 +251,11 @@ export function buildSites(sites: Sites, road: RoadPath, def: LevelDefinition, g
         g.position.set(...b.lodge);
         g.rotation.y = b.yaw;
         g.name = b.id;
-        house(site.id === 'cuifeng' ? 'cuifeng' : 'qingjing', b.id, g);
+        house(MODELED.has(site.id) ? site.id : 'qingjing', b.id, g);
         root.add(g);
         continue;
       }
+      if (b.hidden) continue;
       const [x, y, z] = b.at;
       const [w, h, d] = b.size;
       box(w, h + b.foot, d, 0xb8b2a4, put(x, y + (h - b.foot) / 2, z, b.yaw));
@@ -239,7 +269,14 @@ export function buildSites(sites: Sites, road: RoadPath, def: LevelDefinition, g
       t.rotation.y = face;
       root.add(t);
     }
-    for (const s of site.spots) spot(s);
+    for (const s of site.spots)
+      if (s.kind === 'model') {
+        const g = new THREE.Group();
+        g.position.set(...s.at);
+        g.rotation.y = s.yaw;
+        house(site.id, s.id, g);
+        root.add(g);
+      } else spot(s);
     // 遊客：平台上與停車場靠路的一側
     for (const p of site.pads) {
       if (p.kind === 'yard') continue;
@@ -252,6 +289,22 @@ export function buildSites(sites: Sites, road: RoadPath, def: LevelDefinition, g
         if ([[0.6, 0], [-0.6, 0], [0, 0.6], [0, -0.6]].some(([u, v]) => sites.at(x + u, z + v)?.pad !== p)) continue;
         people.push(put(x, hit.y, z, r() * 6.28));
         n++;
+      }
+    }
+  }
+
+  /** 咖啡色的鐵欄杆：方柱、扁平的扶手、細直條 */
+  function bars(runs: Run[]): void {
+    const brown = 0x4a3026;
+    for (const { a, b } of runs) {
+      const l = Math.hypot(b[0] - a[0], b[2] - a[2]);
+      const yaw = Math.atan2(b[0] - a[0], b[2] - a[2]);
+      beam(a, b, 1.1, 0.11, 0.05, brown);
+      beam(a, b, 0.14, 0.04, 0.05, brown);
+      const n = Math.max(1, Math.round(l / (q.props > 0.6 ? 0.14 : 0.28)));
+      for (let k = 0; k < n; k++) {
+        const t = k / n;
+        box(k ? 0.018 : 0.07, k ? 0.96 : 1.1, k ? 0.018 : 0.07, brown, put(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t + (k ? 0.62 : 0.55), a[2] + (b[2] - a[2]) * t, yaw));
       }
     }
   }

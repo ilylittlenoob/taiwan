@@ -98,3 +98,25 @@ describe('武嶺 → 宜蘭', () => {
     expect(passFog(await loadTripLeg('lanyang', 9), 3000)).toBe(0);
   });
 });
+
+describe('選擇出發地點：武嶺 → 宜蘭', () => {
+  it('沿線都選得到，而且放在對的那一段', async () => {
+    const { Atlas } = await import('../src/nav/atlas');
+    const { tripLeg, loadTripLeg } = await import('../src/world/trip');
+    const atlas = new Atlas(() => null);
+    await atlas.ready();
+    for (const name of ['大禹嶺', '梨山', '思源埡口', '棲蘭', '宜蘭市']) {
+      const at = atlas.tripAt(atlas.trip!.places.find((p) => p.name === name)!.s);
+      const { target, landing } = await atlas.preview(at, undefined, false);
+      expect(target.kind === 'mountain' && target.leg, name).toBeTypeOf('number');
+      expect(landing.distance, name).toBeLessThan(10);
+      const leg = (target as { leg: number }).leg;
+      const def = await loadTripLeg('lanyang', leg);
+      expect(def.id).toBe(tripLeg(leg));
+      const near = Math.min(...def.points.map(([x, , z]) => Math.hypot(def.origin![0] + x - at[0], def.origin![1] - z - at[1])));
+      expect(near, name).toBeLessThan(10);
+    }
+    // 台14甲還是用原本的那一張
+    expect(atlas.locate([274109, 2668102])).not.toHaveProperty('leg');
+  }, 60000);
+});

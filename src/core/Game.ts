@@ -24,6 +24,7 @@ import { Finder, HOME_RANGE, scout, type Here } from '../nav/Finder';
 import { lastExit, MOUNTAIN, planJourney, routeLength, TOWN, type Final, type Hop, type Plan, type Spot } from '../nav/journey';
 import { entrance, loadTown, type RouteGoal } from '../levels/cities';
 import { legId, loadById, tripEntry } from '../levels/registry';
+import { tripLeg } from '../world/trip';
 import { loadHighwayOptions, loadHighwaySave, MotorwayTrip, saveHighway, saveHighwayOptions, type HighwaySave } from './MotorwayTrip';
 import { HIGHWAY_MODES, legAt, loadLeg, ROUTES } from '../levels/highway';
 import { Traffic, type RoadPlayer } from '../traffic/Traffic';
@@ -2598,9 +2599,10 @@ export class Game {
     const o = this.originOf(level);
     const s = level.road.at(this.roadIndex).s;
     const leg = level.def.motorway?.leg;
+    const hill = level.def.leg?.index;
     const target: Target | null = !o ? null
       : level instanceof CityLevel ? { kind: 'city', city: level.world.city.info.id, name: level.def.name, x, z }
-        : leg ? { kind: 'highway', route: leg.route, s: this.service ? leg.from + this.service.s : leg.from + s, service: !!this.service } : { kind: 'mountain', at: [o[0] + x, o[1] - z] };
+        : leg ? { kind: 'highway', route: leg.route, s: this.service ? leg.from + this.service.s : leg.from + s, service: !!this.service } : { kind: 'mountain', at: [o[0] + x, o[1] - z], leg: hill };
     return {
       session, entry, mode, target, at: o && [o[0] + x, o[1] - z], heading: headingOf(f.x, f.z), s,
       pose: { x, y, z, yaw: Math.atan2(f.x, f.z) }, state: this.state, timer: this.timer, trip: this.trip,
@@ -2720,6 +2722,10 @@ export class Game {
       const { leg } = await budget.run(legAt(to.route, to.s));
       if (def.motorway?.leg.route === to.route && def.motorway.leg.index === leg) return true;
       entry = { id: legId(to.route, leg), name: `國道：${ROUTES[to.route]}`, description: '', modes: HIGHWAY_MODES, route: to.route, load: () => loadLeg(to.route, leg) };
+    } else if (to.leg !== undefined) {
+      const id = tripLeg(to.leg);
+      if (def.id === id) return true;
+      entry = tripEntry(id);
     } else {
       // 短版武嶺只有鳶峰以上；超出範圍就換成全程
       if (def.id === 'wuling-full') return true;

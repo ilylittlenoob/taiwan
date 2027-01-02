@@ -24,6 +24,7 @@
 - **武嶺亭**：`BPY_PYTHON=<python> node tools/build-site-models.mjs` 由 `tools/blender/wuling.py` 產生 `public/models/wuling.glb`（中、遠三級與矮牆、地坪、欄杆的材質樣片）和 `wuling-fine.glb`（最精細一級，只有超高、高畫質下載）。看圖：`<python> tools/blender/wuling.py --fonts data/fonts --shots <資料夾> --views photo1,photo2,photo3,dragon,side,top`。使用者的照片放在 `refs/`（不提交），只能對照，不可當貼圖
 - **清境的民宿與綿羊**：`<python> tools/blender/qingjing.py --fonts data/fonts --out <raw.glb>`（約 2 分鐘）再 `node tools/build-site-models.mjs qingjing --raw <raw.glb>` → `public/models/qingjing.glb`、`qingjing-fine.glb`。五棟都是原創建築（使用者指定，不可複製真實民宿，店名是虛構的），每棟在腳本裡各寫完整、`_mid`、`_far` 三種（減面減不動有稜有角的房子）。共用的工具在 `tools/blender/scene.py`。看圖：`--shots <資料夾> --only chalet --views front,right,back,near`
 - **翠峰派出所與 18K 管制點**：`<python> tools/blender/cuifeng.py --fonts data/fonts --out <raw.glb>` 再 `node tools/build-site-models.mjs cuifeng --raw <raw.glb>` → `public/models/cuifeng.glb`、`cuifeng-fine.glb`。蓋房子的零件（牆、屋頂、門窗、風化）在 `tools/blender/houses.py`，清境與翠峰共用
+- **鳶峰**：`<python> tools/blender/yuanfeng.py --fonts data/fonts --out <raw.glb>` 再 `node tools/build-site-models.mjs yuanfeng --raw <raw.glb>` → `public/models/yuanfeng.glb`、`yuanfeng-fine.glb`（遊客中心與圓頂、彩色拱架、地名牌）。有自己模型檔的景點要加進 `SiteModels.ts` 的 `MODELED`
 - **城市關卡**（hsinchu、taipei＝臺北＋新北、taoyuan、taichung、tainan、kaohsiung）全部的設定在 `src/city/cities.json`：原點（TM2）、範圍、起點、地名、自動駕駛路線、地標，與路網的修正（`shift` 挪動、`drop` 拿掉、`lift` 抬高、`merge` 接起兩個節點、`flat` 把陡坡上的岔路口拉平）。遊戲與工具讀同一份。產生一個城市（都可帶城市代號，省略就是 hsinchu）：
   1. `python3 tools/fetch-overture.py <城市> <範圍>`：Overture 的道路、建築、土地使用、門牌、地點 → `data/overture/<城市>/`（不提交）
   2. `node tools/crop-dtm.mjs <城市>`：由 `data/dtm/`、`data/dsm/`（內政部 20 m，全島或分幅，解壓到子資料夾）裁出 `data/<城市>-dtm.bin.gz`（已提交，平常不用重跑）
@@ -93,7 +94,7 @@
 | 無縫台灣地圖：全島地形區塊、單一路網、掃描 | 底層完成（紅 0） |
 | 武嶺 → 大禹嶺 → 梨山 → 思源埡口 → 宜蘭市（149 km，和台14甲全程接在一起，往回開也可以，沒有載入畫面） | 道路與地形完成，待試玩；景點、建築、河川還沒做 |
 | 台中 → 國3 → 國6 → 埔里 → 霧社；宜蘭、花蓮、台東全縣；南迴 | 未開始 |
-| 台14甲景點重做（`docs/台14甲景點確認清單.md`） | 座標已確認。武嶺（停車場可以開進去、平台可以走上去）與昆陽的位置配置、隘口管制紅綠燈、水晶宮結冰、雪季管制點完成，武嶺亭（標高 3275 公尺的石牌）與觀景平台的矮牆、欄杆、地坪依使用者的三張照片用 Blender 建模，使用者已確認；公廁、階梯、停車場還沒有照片，是簡單量體。清境（五棟原創民宿、青青草原與觀山牧區的草地、步道、柵欄、會走動吃草的羊群）完成，使用者已確認；風車、綿羊城堡、票亭、高空觀景步道等照片。抵達景點的卡片與「探索進度」頁完成。翠峰（派出所、18K 管制點的傘棚、避車彎、17.5K 停車場、柳杉與薄霧的霧林帶）完成，待使用者確認。下一個是鳶峰 |
+| 台14甲景點重做（`docs/台14甲景點確認清單.md`） | 座標已確認。武嶺（停車場可以開進去、平台可以走上去）與昆陽的位置配置、隘口管制紅綠燈、水晶宮結冰、雪季管制點完成，武嶺亭（標高 3275 公尺的石牌）與觀景平台的矮牆、欄杆、地坪依使用者的三張照片用 Blender 建模，使用者已確認；公廁、階梯、停車場還沒有照片，是簡單量體。清境（五棟原創民宿、青青草原與觀山牧區的草地、步道、柵欄、會走動吃草的羊群）完成，使用者已確認；風車、綿羊城堡、票亭、高空觀景步道等照片。抵達景點的卡片與「探索進度」頁完成。翠峰（派出所、18K 管制點的傘棚、避車彎、柳杉與薄霧的霧林帶）完成，使用者已確認；鳶峰（停車場、觀景台、遊客中心與星空劇場外觀、圓頂天文台、彩色拱架）依使用者的照片完成，待使用者確認。下一個是昆陽 |
 | 服務區建築內部（加油車道、換車車庫） | 進行中（`levels/serviceArea.ts` 配置寫好，還沒接上） |
 | 四台原創賽博龐克車（夜刃、赤雷、風城、玄武）：Blender 腳本建模、四級精細度、剪刀門／一般車門、主動尾翼、會動的儀表螢幕與類比指針、全息地圖、底盤燈、可升降懸吊、混合動力 | 完成，待使用者看圖與試玩後修改 |
 | 其他十三台車改用 Blender 重做（外觀、內裝、指針儀表、四級精細度；掀燈、可動尾翼）；四台原創車減面後的破碎反光一起修好 | 完成，待試玩。AI 車流沒有重做 |
@@ -249,6 +250,7 @@ tests/
 - **號誌與路口**：`city/junctions.ts`（純計算）把靠得近的節點併成一個路口（`Junction`），時相、全紅、左轉箭頭、行人綠燈、幹道連續綠燈都由 `lightOf`、`walkOf` 算，燈（`SignalLights.ts`）、車流、行人（`crosswalk.ts`）讀同一份，不可各自計時。路口裡面的短路段（`inner`）不設燈號，進來的車才不會停在路口中間。`Zone` 是車子要一次通過的一塊，沒有號誌的岔路口也有。看 `tests/trafficSim.test.ts`。
 - **車道**：橫向位置一律用 `lanePath.ts` 的 `laneAt`（各處的路寬與左邊界不同）。對向的單行道畫得太近、或前面接成一條路時，`Edge.left`、`lefts` 把內側車道往右縮，不然兩個方向會對撞；標線（`tile.ts`）也讀它。停止線 `planCurve` 會再退到不擋橫向車道的地方。
 - **市區車流**（`CityTraffic.ts`）：進路口要先拿到通行權（`request`、`holds`），出口塞住不進去；拿到才走，所以不會在路口裡相撞。玩家是 `PlayerCar`，和一般車一樣被偵測（`foresee` 算 TTC，門檻在 `traffic/drive.ts` 的 `TTC`），煞車不超過 `BRAKE_LIMIT`。停著的玩家：按喇叭、等、`around` 借道繞過。150 m 內才有剛體，更遠的四步動一次。車子只在看不到的地方出現與收掉（`seen`）。
+- **出發地點的山路**：`atlas.ts` 的 `mountain`（台14甲全程）與 `trip`（武嶺 → 宜蘭，`Target` 帶 `leg`）；新增由全島路網產生的路線時要一起加進 `Atlas`、`StartMap` 的常用地點與 `localGeocoder`。看 `tests/world.test.ts`。
 - **地址查詢**：只有「選擇出發地點／快速傳送」按下「搜尋」時才會送到 Nominatim（內建門牌找不到才送），不可邊打字邊查，每秒最多一次，結果存快取；換別家就實作 `Geocoder` 並改 `StartMap` 的 `Chain`。搜尋與最近地點只存在 localStorage，不進存檔；家附近（`HIDE`）的一律不存，只顯示「家」。
 - **天氣**：場景一律讀 `env.preset`（每幀會變），不要讀 `mode.env`（關卡原本的設定）。天氣服務只能送 `stations.ts` 的固定座標。加法混色的 ShaderMaterial 不可寫入 alpha，畫面會出現暗斑。
 - **DTM 保留路堤、不含橋面**：從路堤下穿過的路，`build-city.py` 用兩側地面的高度（箱涵）；橋頭凹陷會填平。改這些規則後要重跑 `bake-city.mjs` 與新竹掃描（靜態＋六條自動駕駛）。
@@ -307,6 +309,7 @@ tests/
 - **國道換段不可卡**：下一段用 `Level.steps` 分成好幾個工作建，`Level.warm` 每幾步預建換段點附近一段，最後用 `Game.upload` 分批以真材質畫到 64×64 的畫布（ANGLE 第一次真的畫才轉換頂點資料）。改這裡要在瀏覽器量換段那一幀（窗格要看得到）。
 - **國道的浮動原點**：`highway.ts` 把路線切成 24 km 一段（前後重疊 3 km），每段的座標原點在該段中心。開到換段點前 3 km 在背景建好下一段，到換段點時 `Game.swapLeg` 換掉關卡並用 `VehicleSim.shift`、`ChaseCamera.shift` 平移車子與鏡頭。跨段的資料（通行費、罰單）一律用路線里程 `leg.from + s`（`MotorwayTrip`）。
 - **景點的鋪面**（`src/levels/sites.ts`，純計算）：`Sites` 掛在 `TerrainField.sites`，整地（`ground`、`level`、`lid`）、護欄開口（`openings`）、碰撞（`solids`）、畫面（`SiteModels.ts`）、掃描都讀它。`def.sites` 由 `sitesOn` 依座標找，重疊的兩段路才會一樣，不可手寫里程。`raised` 的平台底下不墊土、四周是擋土牆。武嶺亭掛在 `SiteModels.mounts` 的 `sign-3275`，由 `WulingModels.ts` 非同步載入（關卡釋放後 `userData.gone` 為 true 就丟掉）；標 `userData.skin` 的網格先用素色，載入後換上同名貼圖，`SKIN.size` 要和 `wuling.py` 的公尺數一致。觀景平台的欄杆（`stone`）是矮牆加欄杆，由 `stoneRail` 沿輪廓產生。`from: '配置'` 的項目沒有資料可核對。
+- **景點的階梯與擺設**：階梯的 `base` 是從另一塊鋪面走上來（沒填就是從路邊，護欄會留開口）、`ramp` 是坡道、`wall` 兩側石砌矮牆；鋪面的 `tone` 是顏色（brick、plank），`cut` 先挖低旁邊的坡；`spots` 的 `model` 只有模型，碰撞另外用 `hidden` 的 `blocks`；欄杆 `bars` 是直立鐵條、`bare` 只有矮牆。
 - **牧場**（`Meadow`、`Path`）：草地的範圍與步道取自 OSM，草色在 `TerrainMesh.paint`，草地上的地形網格一律 48 格。碰撞由 `RoadCollision.pastureSteps` 分很多幀建，不可放回 `solids`（一次要 0.4 秒）。步道高度在 `Sites.pave`：橫向跟著坡面傾斜，陡的一段做成階梯。柵欄（`hedge`）是實例化的，碰撞是薄面。羊在 `Flock.ts`，位置由 `planFlock` 決定，動作在 shader 裡算；量化過的模型座標要先換成小數再乘縮放。牧場裡的 OSM 房屋畫成一層木屋，等照片。
 - **馬路中間的柱子**（`def.island`，翠峰的傘棚，景點的 `gate`）：車流（含自動駕駛的影子車）由 `Traffic.room` 往外讓 0.5 m；碰撞在 `Sites.solids`，位置要和 `cuifeng.py` 的 `gate` 一致。看 `tests/sites.test.ts`。
 - **霧林帶**：`def.fogs` 填 `always`，晴天也留薄霧（`thinFog`），並種柳杉與林下的箭竹、灌木（`Vegetation.ts`）。

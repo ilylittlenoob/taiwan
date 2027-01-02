@@ -214,7 +214,8 @@ export function scanLevel(def: LevelDefinition, opts: ScanOptions = {}): ScanRes
           const high = index.top(s.x, s.z, GROUND);
           if (high && high.y > s.y) found.add('terrain', 'red', road.nearest(s.x, s.z).sample.s, s.x, high.y, s.z, high.y - s.y, 'm', `${site.name}地形穿出階梯`);
         }
-      for (const o of [...site.spots, ...site.blocks.map((b) => ({ ...b, free: b.foot }))]) {
+      // 模型的柱腳、基座都往地下多做了一截
+      for (const o of [...site.spots.map((v) => (v.kind === 'model' ? { ...v, free: 0.4 } : v)), ...site.blocks.map((b) => ({ ...b, free: b.foot }))]) {
         const [x, y, z] = o.at;
         const g = index.top(x, z, SOLID)?.y;
         const s = road.nearest(x, z).sample.s;

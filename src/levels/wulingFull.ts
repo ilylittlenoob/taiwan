@@ -112,8 +112,6 @@ export function buildWulingFull(data: WulingFullRoad, chunks: Map<string, Uint16
     route: '台14甲',
     lots: [
       lot('rest', places.qingjing, 60, 16),
-      lot('viewpoint', places.cuifeng, 46, 14),
-      lot('viewpoint', places.yuanfeng, 50, 15),
     ],
     sites: sitesOn(road, origin),
     island: islandOn(road, origin),

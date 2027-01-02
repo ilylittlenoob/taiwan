@@ -356,6 +356,7 @@ export class StartMap {
     return [
       { label: '家', act: () => this.pick({ at: this.atlas.home!, name: '家', home: true }), off: !this.atlas.home },
       ...['武嶺', '清境', '霧社'].map(stop),
+      ...(this.atlas.trip?.places ?? []).filter((p) => ['大禹嶺', '梨山', '思源埡口', '宜蘭市'].includes(p.name)).map((p): Row => ({ label: p.name, act: () => this.pick({ at: this.atlas.tripAt(p.s), name: p.name }, true) })),
       { label: '國道服務區', act: () => { this.lots = true; this.focus = 0; this.render(); }, off: !this.atlas.routes.length },
     ];
   }
@@ -592,6 +593,13 @@ export class StartMap {
       line(pts, COLORS.done, small ? 4 : 9);
       line(pts, '#f1e2b8', small ? 1.5 : 3);
     }
+    const t = this.atlas.trip;
+    if (t) {
+      const every = k < 0.02 ? 30 : k < 0.2 ? 4 : 1;
+      const pts = t.points.filter((_, i) => i % every === 0 || i === t.points.length - 1).map((p): EN => [p[0], p[1]]);
+      line(pts, COLORS.done, small ? 4 : 9);
+      line(pts, '#f1e2b8', small ? 1.5 : 3);
+    }
     this.labels(g, small);
     const here = this.host.here();
     if (here) arrow(g, ...this.toScreen(here.at), here.heading, '#58c7e8', 9);
@@ -643,6 +651,7 @@ export class StartMap {
       const s = m.road.at(m.road.nearestS(p.s));
       text(p.name, [m.origin[0] + s.x, m.origin[1] - s.z], true);
     }
+    for (const p of this.atlas.trip?.places ?? []) if (p.name !== '武嶺' && (!small || ['梨山', '宜蘭市'].includes(p.name))) text(p.name, this.atlas.tripAt(p.s), true);
     if (!small) for (const r of this.atlas.routes) for (const v of r.services) text(v.name, this.atlas.service(r.route, v.s), true);
   }
 

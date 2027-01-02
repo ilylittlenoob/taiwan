@@ -2,7 +2,7 @@ import type { City, Edge, Near } from '../city/CityData';
 import { clearance, lanesOf, parkable } from '../city/tile';
 import { clamp } from '../core/math';
 import type { RoadPath } from '../levels/RoadPath';
-import type { LevelDefinition } from '../levels/types';
+import { routeAt, type LevelDefinition } from '../levels/types';
 
 /**
  * 出生在路上（純計算）：把任意一點變成「某條車道的中央、車頭朝行車方向」的位置。
@@ -193,7 +193,7 @@ export function roadLanding(road: RoadPath, def: LevelDefinition, x: number, z: 
   const distance = Math.hypot(x - q.sample.x, z - q.sample.z);
   const m = def.motorway;
   const per = road.length / road.segments;
-  const name = def.motorway ? `國${def.motorway.ref} ${def.motorway.route}` : (def.route ?? def.name);
+  const name = def.motorway ? `國${def.motorway.ref} ${def.motorway.route}` : (def.roads ? routeAt(def, q.sample.s) : (def.route ?? def.name));
   // 服務區：停車場靠近入口的車道，不在主線上
   const lot = m && def.lots?.find((l) => l.kind === 'service' && Math.abs(road.at(q.index).s - l.s) < l.length / 2 + 40 && q.offset * l.side > road.w.edge - 1 && q.offset * l.side < road.w.edge + l.depth + 60);
   let forward = true;

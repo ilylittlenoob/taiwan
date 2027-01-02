@@ -118,6 +118,13 @@ function onRoad(km) {
   throw new Error(`沒有 ${km}K`);
 }
 
+/** 路邊朝著上山方向的牌子 */
+function signAt(at, km, right) {
+  const p = onRoad(km);
+  const rel = (back) => [0, 1].map((k) => round(p.at[k] - at[k] + p.r[k] * right - p.f[k] * back));
+  return { at: rel(0), face: rel(5) };
+}
+
 const sites = [
   await site('wuling', '武嶺', 24.137, 121.276, ({ ring, area, node, fit }) => {
     const parking = area(153345299);
@@ -211,7 +218,7 @@ const sites = [
     ];
     return { elevation: 1990, pads: homes.map((h) => h.pad), rails: homes.flatMap((h) => h.rails), blocks: homes.map((h) => h.block), bays: homes.flatMap((h) => h.bays), spots: [] };
   }),
-  await site('cuifeng', '翠峰', 24.10558, 121.19742, ({ area, fit }) => {
+  await site('cuifeng', '翠峰', 24.10558, 121.19742, ({ area }) => {
     const at = toTm2(24.10558, 121.19742).map((v) => round(v));
     const wall = area(428167130);
     const mid = [0, 1].map((k) => wall.reduce((s, p) => s + p[k], 0) / 4);
@@ -226,17 +233,67 @@ const sites = [
     };
     // 管制點右邊的避車彎：公告牌、路燈、等檢查的車
     const bay = [rel(-46, 5.9), rel(-40, 10.4), rel(-33, 10.4), rel(-26, 10.4), rel(-19, 10.4), rel(-12, 10.4), rel(-6, 5.9), rel(-16, 5.9), rel(-26, 5.9), rel(-36, 5.9)];
-    const lot = area(428167128);
     return {
       elevation: 2303,
       pads: [
         home.pad,
         { id: 'layby', kind: 'parking', from: '配置', poly: bay, along: true, entries: [{ at: rel(-26, 4.8), to: rel(-26, 8.3), width: 14 }] },
-        { id: 'lot', kind: 'parking', from: 'w428167128', poly: lot, ...fit(lot), entries: [{ at: [-295, -225], to: [-303, -214], width: 8 }], aisle: [[-303, -214], [-303, -211], [-266, -171], [-303, -211], [-322, -231]] },
       ],
       blocks: [home.block],
       bays: [...home.bays, ...[[-37, 1], [-30, 0], [-16, 1]].map(([s, taken]) => ({ at: rel(s, 8.4), face: rel(s + 3, 8.4), pad: 'layby', taken: !!taken }))],
       spots: [{ id: 'gate', kind: 'gate', name: '雪季管制點的傘棚', from: '照片', at: rel(0, 0), face: rel(-10, 0) }],
+    };
+  }),
+  await site('yuanfeng', '鳶峰', 24.11792, 121.23718, ({ area, fit }) => {
+    const at = toTm2(24.11792, 121.23718).map((v) => round(v));
+    const parking = area(237332579);
+    const view = area(237332550);
+    const ground = fit(parking);
+    // 遊客中心的兩個軸：a 往露台（東南）、b 往東北。輪廓取自 Overture（OSM 沒有這棟）
+    const ab = (a, b) => [round(0.808 * a + 0.589 * b), round(-0.589 * a + 0.808 * b)];
+    const FLOOR = 2753.4;
+    const terrace = [[-2.6, 56.5], [-2.6, 42.5], [7.3, 42.5], [7.3, 28], [8, 21.6], [25, 21.6], [25, 18.2], [29.8, 18.2], [31.6, 24], [32, 32], [31.4, 41], [29.4, 49], [26.4, 54.5], [20, 56.5]].map(([a, b]) => ab(a, b));
+    // 停車場東側、拱架底下那條步道，一直到坡道上端
+    const walk = [[7.6, 20.6], [26.6, -12.2], [30.4, -19.2], [36.4, -18.6], [37, -12.6], [31, -8.4], [16, 14.6], [11, 22.4]];
+    const ramp = [ab(27.4, 18.7), [32.9, -4], [34.4, -12.2]];
+    const solid = (id, name, a0, a1, b0, b1, height) => ({ id, kind: 'solid', hidden: true, name, from: 'overture', poly: [ab(a0, b0), ab(a0, b1), ab(a1, b1), ab(a1, b0)], pad: 'terrace', height });
+    return {
+      elevation: 2750,
+      pads: [
+        { id: 'parking', kind: 'parking', cut: true, tone: 'brick', from: 'w237332579', poly: parking, ...ground, entries: [{ at: [1, 27], to: [9, 11], width: 7 }, { at: [-47, -17], to: [-32, -18], width: 7 }], aisle: [[-32, -18], [-22, -16], [-7, -20], [15, -1], [9, 11], [3, 22]] },
+        { id: 'view', kind: 'platform', raised: true, from: 'w237332550', poly: view, ...flat(view, 2757.3) },
+        // 石階頂端的轉角：OSM 的階梯斜斜接到平台的西北角
+        { id: 'landing', kind: 'platform', raised: true, from: 'OSM', poly: [[6.88, -24.96], [5.49, -27.62], [9.92, -29.94], [9.5, -26.35]], ...flat(view, 2757.3) },
+        { id: 'walk', kind: 'deck', tone: 'plank', raised: true, from: '配置', poly: walk, follow: 'parking', lift: 0.12 },
+        { id: 'wc', kind: 'yard', tone: 'brick', from: '配置', poly: [[1.2, -23.9], [-8.2, -22.8], [-8.2, -32], [1.2, -32]], follow: 'parking', lift: -0.02 },
+        { id: 'terrace', kind: 'deck', tone: 'plank', raised: true, from: 'overture', poly: terrace, ...flat(terrace, FLOOR) },
+      ],
+      stairs: [
+        { id: 'steps', from: 'OSM', line: [[0.4, -23.25], [6.45, -26.42]], width: 2.6, pad: 'landing', base: 'parking', wall: true },
+        { id: 'ramp', from: '照片', line: ramp, width: 2.4, pad: 'walk', base: 'terrace', ramp: true },
+      ],
+      rails: [
+        { id: 'view', from: '照片', pad: 'view', bare: true, line: [[8.9, -29.4], [17, -44], [18, -46], [27, -42], [32, -28], [27, -17], [26, -17], [23, -16], [7.85, -25.47]] },
+        { id: 'left', from: '照片', pad: 'landing', bare: true, line: [[6.88, -24.96], [7.85, -25.47]] },
+        { id: 'right', from: '照片', pad: 'landing', bare: true, line: [[5.49, -27.62], [8.9, -29.4]] },
+        { id: 'terrace', from: '照片', pad: 'terrace', bars: true, line: terrace.slice(7).concat([terrace[0]]) },
+        { id: 'corner', from: '照片', pad: 'terrace', bars: true, line: [terrace[5], terrace[6]] },
+        { id: 'walk', from: '照片', pad: 'walk', bars: true, line: [walk[7], walk[6], walk[5]] },
+        { id: 'deck', from: '照片', pad: 'walk', bars: true, line: [walk[2], walk[3], walk[4]] },
+      ],
+      blocks: [
+        { id: 'center', kind: 'lodge', name: '鳶峰遊客中心（星空劇場）', from: 'overture', poly: [ab(9, 22.3), ab(24.7, 22.3), ab(24.7, 31.8), ab(9, 31.8)], pad: 'terrace', height: 4, origin: ab(10, 38) },
+        solid('hall', '鳶峰遊客中心', 8.1, 18, 31.4, 44.8, 4.6),
+        solid('north', '鳶峰遊客中心', -1.6, 16.4, 45, 54.2, 4),
+        solid('tower', '鳶峰遊客中心', 16.6, 20.3, 43.4, 46, 4.7),
+        solid('dome', '圓頂天文台', 21.5, 25.3, 47.3, 51.1, 3.2),
+        { id: 'toilet', kind: 'toilet', name: '公廁', from: 'w1016812033', poly: area(1016812033), pad: 'wc', height: 3 },
+      ],
+      spots: [
+        { id: 'arches', kind: 'model', name: '彩色拱架', from: '照片', at: [20.6, 2.6], face: [12.2, -2.9], pad: 'walk' },
+        { id: 'sign', kind: 'model', name: '鳶峰 24.3K', from: '照片', ...signAt(at, 24.079, 6.6) },
+        { id: 'board', kind: 'board', name: '合歡山暗空公園', from: '配置', at: [-26, -20.6], face: [-26, -10], pad: 'parking' },
+      ],
     };
   }),
 ];

@@ -57,6 +57,19 @@ const file = (id: string): Promise<TripFile> => {
 const legsOf = (t: TripFile) => Math.ceil(((t.points.length - 1) * t.step - t.overlap) / LEG);
 export const legCountOf = async (id: string): Promise<number> => legsOf(await file(id));
 
+/** 整條路線的中心線與地點，地圖和傳送用（不載入地形） */
+export interface TripLine {
+  step: number;
+  /** 東、北、海拔 */
+  points: [number, number, number][];
+  sections: { ref: string; from: number; to: number }[];
+  tunnels: [number, number][];
+  places: { name: string; s: number }[];
+}
+export const tripLine = async (id = TRIP_ID): Promise<TripLine> => file(id);
+/** 從這個里程出發要用哪一段：離換段點遠一點的那段 */
+export const tripLegAt = (t: TripLine, s: number): number => clamp(Math.floor((s - 1500) / LEG), 0, Math.ceil(((t.points.length - 1) * t.step - 3000) / LEG) - 1);
+
 /** 一段附近的地形：主要道路旁 20 m、其他 100 m，交界處漸變 */
 async function terrainOf(points: [number, number, number][]): Promise<(x: number, y: number, coarse?: boolean) => number> {
   const packs = new Set<string>();

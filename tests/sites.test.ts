@@ -8,6 +8,7 @@ import { planFlock } from '../src/levels/Flock';
 import { buildSiteCollision, pastureSteps } from '../src/levels/RoadCollision';
 import { stoneRail } from '../src/levels/WulingModels';
 import { kmAt } from '../src/levels/types';
+import { loadWuling } from '../src/levels/wuling';
 import { loadWulingFull } from '../src/levels/wulingFull';
 import { Traffic } from '../src/traffic/Traffic';
 import { clearance, passLight, passOn } from '../src/traffic/passLight';
@@ -81,10 +82,10 @@ describe('景點的平面配置', () => {
 });
 
 describe('開進停車場、走上平台', () => {
-  it('車子從路上的兩個入口開進武嶺停車場，停得住', () => {
+  it.each(['wuling', 'yuanfeng'])('車子從路上的兩個入口開進停車場，停得住：%s', (id) => {
     const w = world(full);
     const car = new VehicleSim(w, carById(DEFAULT_CAR));
-    for (const e of pad(full, 'wuling', 'parking').entries) {
+    for (const e of pad(full, id, 'parking').entries) {
       const yaw = Math.atan2(e.dx, e.dz);
       car.place(e.x - e.dx * 4, full.road.at(e.index).y + 0.1, e.z - e.dz * 4, yaw);
       w.step();
@@ -92,7 +93,7 @@ describe('開進停車場、走上平台', () => {
       for (let t = 0; t < 16; t += DT) {
         const along = (car.position.x - e.x) * e.dx + (car.position.z - e.z) * e.dz;
         const go = along < 14;
-        car.step({ ...neutralInput(), throttle: go && car.speed < 4 ? 0.45 : 0, brake: go ? 0 : 1 }, DT);
+        car.step({ ...neutralInput(), throttle: go && car.speed < 4 ? 0.45 : 0, brake: go || car.speed < 0.3 ? 0 : 1, handbrake: !go }, DT);
         w.step();
         car.sync();
         low = Math.min(low, car.position.y - (sitesOf(full).at(car.position.x, car.position.z, 1)?.y ?? full.road.at(e.index).y));
@@ -132,6 +133,49 @@ describe('開進停車場、走上平台', () => {
     to(walker.pos.x, walker.pos.z + 30, 10);
     expect(walker.pos.y + trip.def.baseAltitude!).toBeGreaterThan(3274.8);
     expect(s.at(walker.pos.x, walker.pos.z)?.pad.id).toBe('platform');
+  });
+});
+
+describe('鳶峰', () => {
+  it('由停車場走石階上觀景台，再沿坡道走到遊客中心的露台與天文台前面；兩張地圖的位置相同', async () => {
+    const s = sitesOf(full);
+    const site = s.list.find((x) => x.id === 'yuanfeng')!;
+    const ground = (x: number, z: number) => full.corridor!.height(x, z);
+    const w = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+    w.timestep = DT;
+    buildSiteCollision(w, s, ground, new Set());
+    w.step();
+    const near = (e: number, n: number) => local(full, 274109.08 + e, 2668102.92 + n);
+    const walk = (route: [number, number][], id: string) => {
+      const [x, z] = near(...route[0]);
+      const walker = new Walker(w, 1.7, { x, y: s.at(x, z, 1)!.y + 0.2, z }, 0);
+      for (const p of route.slice(1)) {
+        const [px, pz] = near(...p);
+        let d = Infinity;
+        for (let k = 0; k < 30 * 120 && d > 0.3; k++) {
+          const [dx, dz] = [px - walker.pos.x, pz - walker.pos.z];
+          d = Math.hypot(dx, dz);
+          walker.step(DT, (dx / d) * 2, (dz / d) * 2, ground);
+          w.step();
+        }
+        expect(d, `走到 ${p}`).toBeLessThan(0.35);
+      }
+      const at = s.at(walker.pos.x, walker.pos.z)!;
+      expect(at.pad.id).toBe(id);
+      expect(Math.abs(walker.pos.y - at.y)).toBeLessThan(0.3);
+    };
+    const steps = site.stairs[0].line.map((v): [number, number] => [v[0] + full.def.origin![0] - 274109.08, full.def.origin![1] - v[2] - 2668102.92]);
+    walk([[-1, -19], steps[0], steps[1], [20, -32]], 'view');
+    const ramp = site.stairs[1].line.map((v): [number, number] => [v[0] + full.def.origin![0] - 274109.08, full.def.origin![1] - v[2] - 2668102.92]).reverse();
+    walk([[14, -3], [24, -6], [32, -14.5], ...ramp, [40, 6], [47, 20]], 'terrace');
+    // 短版武嶺也有，位置一樣
+    const short = new Level(await loadWuling());
+    const [a, b] = [pad(full, 'yuanfeng', 'terrace'), pad(short, 'yuanfeng', 'terrace')];
+    expect(a.box[0] + full.def.origin![0]).toBeCloseTo(b.box[0] + short.def.origin![0], 1);
+    expect(a.y(0, 0) + full.def.baseAltitude!).toBeCloseTo(b.y(0, 0) + short.def.baseAltitude!, 1);
+  });
+  it('翠峰只有管制點與派出所', () => {
+    expect(sitesOf(full).list.find((x) => x.id === 'cuifeng')!.pads.map((p) => p.id).sort()).toEqual(['layby', 'police']);
   });
 });
 

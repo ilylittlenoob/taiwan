@@ -20,6 +20,12 @@ export class LocalGeocoder implements Geocoder {
     const hits = list.flatMap((p) => this.hit(p, q) ?? []);
     // 只有部分字相同的地點留兩個就好，讓線上查詢的結果排得進來
     let loose = 0;
+    // 武嶺到宜蘭沿線的地點
+    for (const p of q.length > 1 ? this.atlas.trip!.places : []) {
+      if (!normal(p.name).includes(q) || hits.some((h) => h.name === p.name)) continue;
+      const [lat, lng] = toLatLng(this.atlas.tripAt(p.s));
+      hits.unshift({ name: p.name, note: '武嶺 → 宜蘭', lat, lng, level: normal(p.name) === q ? 'exact' : 'place' });
+    }
     return hits.filter((h) => h.level !== 'place' || ++loose <= 2).slice(0, 5);
   }
 

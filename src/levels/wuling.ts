@@ -3,7 +3,7 @@ import { WULING_AFTERNOON, WULING_DAWN, WULING_WINTER, WULING_NIGHT } from '../e
 import { RoadPath } from './RoadPath';
 import { gatesOn, sitesOn } from './sites';
 import { sAtKm } from './types';
-import type { LevelDefinition, LevelMode, Lot } from './types';
+import type { LevelDefinition, LevelMode } from './types';
 
 /** tools/build-wuling.mjs 的輸出格式 */
 export interface WulingRoad {
@@ -56,15 +56,6 @@ export function buildWuling(data: WulingRoad, heights: Uint16Array): LevelDefini
 
   const road = new RoadPath(data.points, false);
   const { places } = data;
-  const lot = (kind: Lot['kind'], place: { name: string; s: number }, length: number, depth: number): Lot => {
-    // 放在地勢與路面較接近的一側，整地幅度最小
-    const i = road.nearestS(place.s);
-    const drop = (side: 1 | -1) => {
-      const [x, y, z] = road.point(i, side * (road.w.edge + depth / 2));
-      return Math.abs(macro(x, z) - y);
-    };
-    return { kind, name: place.name, s: place.s, side: drop(1) <= drop(-1) ? 1 : -1, length, depth };
-  };
   const origin: [number, number] = [data.origin.x, data.origin.y];
 
   return {
@@ -86,7 +77,6 @@ export function buildWuling(data: WulingRoad, heights: Uint16Array): LevelDefini
     kms: data.kms,
     glaze: data.kms && [[sAtKm(data, 31.4), sAtKm(data, 32.7)]],
     route: '台14甲',
-    lots: [lot('viewpoint', places.yuanfeng, 50, 15)],
     sites: sitesOn(road, origin),
     gates: gatesOn(road, origin),
     trailheads: [{ name: places.trailhead.name, s: places.trailhead.s }],

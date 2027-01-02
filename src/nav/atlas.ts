@@ -6,6 +6,7 @@ import { cityBase, homeSpot } from '../levels/cities';
 import { routeLine, routeMaps, ROUTES, type RouteMap } from '../levels/highway';
 import { motorway, RoadPath } from '../levels/RoadPath';
 import type { LevelDefinition } from '../levels/types';
+import { tripLegAt, tripLine, type TripLine } from '../world/trip';
 import { cityLanding, headingOf, roadLanding, type Landing } from './spawn';
 
 /**
@@ -17,7 +18,8 @@ export type EN = [number, number];
 /** 傳送的目標地圖；城市的 x、z 是那座城市的區域座標 */
 export type Target =
   | { kind: 'city'; city: string; name: string; x: number; z: number }
-  | { kind: 'mountain'; at: EN }
+  /** leg：武嶺 → 宜蘭的第幾段；沒有就是台14甲全程 */
+  | { kind: 'mountain'; at: EN; leg?: number }
   | { kind: 'highway'; route: string; s: number; service: boolean };
 
 /** 一塊做好的地圖範圍 */
@@ -58,6 +60,8 @@ export class Atlas {
   stay = true;
   regions: Area[] = [];
   mountain: { origin: EN; road: RoadPath; def: LevelDefinition } | null = null;
+  /** 武嶺 → 大禹嶺 → 梨山 → 宜蘭 */
+  trip: TripLine | null = null;
   routes: RouteMap[] = [];
   /** 家（或公開版的起點） */
   home: EN | null = null;
@@ -73,12 +77,13 @@ export class Atlas {
   /** 讀輕量的資料（範圍、國道、山路） */
   ready(): Promise<void> {
     this.started ??= (async () => {
-      const [road, routes, home] = await Promise.all([
+      const [road, routes, home, trip] = await Promise.all([
         fetch(`${import.meta.env.BASE_URL}levels/wuling-full/road.json`).then((r) => r.json() as Promise<{ origin: { x: number; y: number }; points: [number, number, number][] }>),
-        routeMaps(), homeSpot(), this.refresh(),
+        routeMaps(), homeSpot(), tripLine(), this.refresh(),
       ]);
       const line = new RoadPath(road.points, false);
       this.mountain = { origin: [road.origin.x, road.origin.y], road: line, def: { name: '台14甲', route: '台14甲', lots: [] } as unknown as LevelDefinition };
+      this.trip = trip;
       this.routes = routes;
       const [ox, oy] = citySetup('hsinchu').origin;
       this.home = [ox + home[0], oy - home[1]];
@@ -123,6 +128,18 @@ export class Atlas {
     return !!this.home && Math.hypot(at[0] - this.home[0], at[1] - this.home[1]) < range;
   }
 
+  /** 武嶺到宜蘭那條路在這一點前後 1.6 公里，和台14甲用同樣的方式找車道 */
+  private stretch(at: EN): { origin: EN; road: RoadPath; def: LevelDefinition } {
+    const { points, step, sections, tunnels } = this.trip!;
+    const { i } = this.tripNear(at);
+    const from = Math.max(0, i - 200);
+    const part = points.slice(from, i + 201);
+    const [ox, oy] = points[i];
+    const ref = sections.find((r) => i * step <= r.to)?.ref ?? '台7';
+    const inside = tunnels.map(([a, b]): [number, number] => [a - from * step, b - from * step]).filter(([a, b]) => b > 0 && a < part.length * step);
+    return { origin: [ox, oy], road: new RoadPath(part.map(([x, y, h]) => [x - ox, h, oy - y]), false), def: { name: ref, route: ref, lots: [], tunnels: inside } as unknown as LevelDefinition };
+  }
+
   /** 服務區停車場的位置 */
   service(route: string, s: number): EN {
     const [p, q] = [this.on(route, s), this.on(route, s + 16)];
@@ -148,6 +165,23 @@ export class Atlas {
     return best;
   }
 
+  /** 武嶺到宜蘭那條路上最近的一點 */
+  private tripNear([e, n]: EN): { i: number; distance: number } {
+    let [best, d2] = [0, Infinity];
+    this.trip!.points.forEach(([x, y], i) => {
+      const d = (x - e) ** 2 + (y - n) ** 2;
+      if (d < d2) [best, d2] = [i, d];
+    });
+    return { i: best, distance: Math.sqrt(d2) };
+  }
+
+  /** 路線上這個里程的位置 */
+  tripAt(s: number): EN {
+    const { points, step } = this.trip!;
+    const p = points[Math.max(0, Math.min(points.length - 1, Math.round(s / step)))];
+    return [p[0], p[1]];
+  }
+
   /** 這一點要用哪張地圖。special：國道主線也可以 */
   locate(at: EN, special = false): Target {
     for (const r of this.routes)
@@ -159,7 +193,11 @@ export class Atlas {
     const [mx, mz] = [at[0] - m.origin[0], m.origin[1] - at[1]];
     const q = m.road.nearest(mx, mz);
     const hill = Math.hypot(q.sample.x - mx, q.sample.z - mz);
-    if (hill < FAR) return { kind: 'mountain', at };
+    // 鳶峰到武嶺兩條路線重疊，用台14甲全程
+    const t = this.tripNear(at);
+    const onward: Target = { kind: 'mountain', at, leg: tripLegAt(this.trip!, t.i * this.trip!.step) };
+    if (hill < FAR && hill < t.distance + 30) return { kind: 'mountain', at };
+    if (t.distance < FAR) return onward;
     // 正在開 2087：傳送留在 2087
     if (this.future) {
       const { name, origin: [ox, oy], bounds: b } = citySetup(NEON);
@@ -174,7 +212,7 @@ export class Atlas {
     }
     const w = this.motorwayNear(at);
     if (special && w.distance < REACH) return { kind: 'highway', route: w.route, s: w.s, service: false };
-    if (hill < REACH) return { kind: 'mountain', at };
+    if (Math.min(hill, t.distance) < REACH) return hill < t.distance + 30 ? { kind: 'mountain', at } : onward;
     throw new NoMap(w.distance < 400 ? '這裡只有國道主線。要從國道出發，請打開「國道、橋、隧道也可以」' : '這裡還沒有地圖資料');
   }
 
@@ -226,7 +264,7 @@ export class Atlas {
       return { target, landing, at: [e, n], city, line: null };
     }
     if (target.kind === 'mountain') {
-      const { road, def, origin } = this.mountain!;
+      const { road, def, origin } = target.leg === undefined ? this.mountain! : this.stretch(at);
       const landing = roadLanding(road, def, at[0] - origin[0], origin[1] - at[1], { heading, special });
       if (!landing) throw new NoMap('附近沒有可以開車的路');
       const i = road.nearest(landing.x, landing.z).index;
