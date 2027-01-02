@@ -65,6 +65,35 @@ function inside(poly, x, y) {
   return hit;
 }
 
+const road = JSON.parse(fs.readFileSync('public/levels/wuling-full/road.json', 'utf8'));
+/**
+ * 清境的原創民宿：蓋在 OSM 一棟真實建築的位置上（只借位置），正面朝最近的馬路。
+ * box：模型座標裡房子的範圍 [x0, x1, z0, z1]（tools/blender/qingjing.py，+z 是正面）；floor：門口地面的海拔；
+ * bays：門前停車格的橫向位置，drive：車道口的橫向位置（面對房子的正面時，+ 是模型的 +x）
+ */
+function lodge(at, id, name, osm, [e, n], box, floor, { drive = 0, bays = [], raised = false, side = 2.5 } = {}) {
+  let near = null;
+  for (const p of road.points) {
+    const [x, y] = [road.origin.x + p[0], road.origin.y - p[2]];
+    const d = Math.hypot(x - e, y - n);
+    if (!near || d < near.d) near = { d, x, y };
+  }
+  const f = [(near.x - e) / near.d, (near.y - n) / near.d];
+  const side1 = [-f[1], f[0]];
+  /** 模型座標 (x, z) → 相對於景點的公尺。模型的原點在房子中央 */
+  const put = (x, z) => [round(e - at[0] + side1[0] * x + f[0] * z), round(n - at[1] + side1[1] * x + f[1] * z)];
+  const [x0, x1, z0, z1] = box;
+  const edge = near.d - 5.8;
+  const back = raised ? z1 : z0 - 1.2;
+  const poly = [put(x0 - side, back), put(x1 + side, back), put(x1 + side, edge), put(x0 - side, edge)];
+  return {
+    pad: { id, kind: 'yard', raised: raised || undefined, from: osm, poly, ...flat(poly, floor), entries: [{ at: put(drive, near.d - 2), to: put(drive, near.d - 9), width: 6 }] },
+    block: { id, kind: 'lodge', name, from: osm, poly: [put(x0, z0), put(x0, z1), put(x1, z1), put(x1, z0)], pad: id, height: 7, origin: put(0, 0) },
+    bays: bays.map(([x, taken, z = edge - 3.6]) => ({ at: put(x, z), face: put(x, z - 5), pad: id, taken: !!taken })),
+    rails: raised ? [{ id, from: '配置', pad: id, line: [put(x0 - side, edge - 0.5), put(x0 - side, back)] }, { id, from: '配置', pad: id, line: [put(x1 + side, back), put(x1 + side, edge - 0.5)] }] : [],
+  };
+}
+
 const flat = (poly, h) => ({ center: [0, 1].map((k) => round(poly.reduce((s, p) => s + p[k], 0) / poly.length)), h: [h, 0, 0, 0, 0, 0] });
 
 const sites = [
@@ -102,6 +131,8 @@ const sites = [
         { id: 'board-a', kind: 'board', from: 'n1660551529', at: node(1660551529), pad: 'platform', face: [-16, 14], name: '解說牌' },
         { id: 'board-b', kind: 'board', from: 'n12499322088', at: node(12499322088), pad: 'parking', face: [0, 10], name: '解說牌' },
         { id: 'map', kind: 'board', from: 'n4271028969', at: node(4271028969), pad: 'parking', face: [-50, 42], name: '地圖解說牌' },
+        // 騎上來的單車騎士在這裡休息
+        { id: 'bikes', kind: 'bikes', from: '配置', at: [33.4, 4.2], pad: 'toilet', face: [27, 9.9], name: '單車停放架' },
         { id: 'cabinet', kind: 'cabinet', from: 'n12499322087', at: node(12499322087), pad: 'toilet', face: [27, 20], name: '配電箱' },
       ],
     };
@@ -124,6 +155,39 @@ const sites = [
         { id: 'board', kind: 'board', from: '配置', at: [31.6, 1], pad: 'deck', face: [22, -6], name: '雲海展望' },
       ],
     };
+  }),
+  await site('ranch', '青青草原', 24.0588, 121.1636, ({ ring, area, fit }) => {
+    const [north, loop] = [area(237322280), area(237322282)];
+    return {
+      elevation: 1920,
+      pads: [
+        { id: 'north', kind: 'parking', from: 'w237322280', poly: north, ...fit(north), entries: [{ at: ring(450763293)[0], to: ring(450763293)[1], width: 7 }], aisle: ring(450763295) },
+        { id: 'loop', kind: 'parking', from: 'w237322282', poly: loop, ...fit(loop), entries: [{ at: ring(297183129)[5], to: ring(297183129)[4], width: 7 }], aisle: [...ring(297183129).slice(0, 5), ...ring(297183123)] },
+      ],
+      // 草地：不長樹、可以走上去。範圍與步道是 OSM 的輪廓；路面材質、欄杆等照片
+      meadows: [{ id: 'green', name: '青青草原', from: 'w237322272', poly: area(237322272), sheep: 64 }],
+      paths: [237322250, 237322251, 237322254, 237322261, 237322262, 237322263, 297183122, 450763294, 450762822, 610522556, 610522557, 610522558, 1193511491].map((w) => ({ from: `w${w}`, line: ring(w), width: w === 237322250 ? 2.2 : 1.8 })),
+      spots: [],
+    };
+  }),
+  await site('guanshan', '觀山牧區', 24.0528, 121.1625, ({ ring, area }) => ({
+    elevation: 1850,
+    pads: [],
+    meadows: [{ id: 'view', name: '觀山牧區', from: 'w237322265', poly: area(237322265), sheep: 30 }],
+    paths: [237322253, 450762749].map((w) => ({ from: `w${w}`, line: ring(w), width: w === 237322253 ? 2.2 : 1.8 })),
+    spots: [],
+  })),
+  await site('qingjing', '清境', 24.06542, 121.16737, () => {
+    const at = toTm2(24.06542, 121.16737).map((v) => round(v));
+    const spot = (i) => { const b = road.buildings[i]; return [road.origin.x + b.center[0], road.origin.y - b.center[1]]; };
+    const homes = [
+      lodge(at, 'chalet', '杉隙木屋', '配置', spot(210), [-8, 8, -5.5, 5.5], 1967.2, { drive: 6, bays: [[-7.5, 1], [-5, 0], [-2.5, 1]] }),
+      lodge(at, 'manor', '石楠之丘', '配置', spot(229), [-13, 12.4, -6.5, 6.5], 1979.9, { drive: 8, bays: [[-9, 1], [-6.5, 0], [-4, 1]] }),
+      lodge(at, 'glass', '懸谷玻璃屋', '配置', spot(127), [-8, 8, -7.5, 4.5], 1984.2, { raised: true, drive: 2, side: 1.5 }),
+      lodge(at, 'house', '阿霞的透天厝', '配置', spot(216), [-5.6, 5.6, -5.2, 5.2], 1992.5, { drive: 3 }),
+      lodge(at, 'villa', '紅簷小築', '配置', spot(222), [-10, 10.4, -6, 7.6], 1995.6, { drive: 6, bays: [[-8, 1], [-5.5, 1], [-3, 0]] }),
+    ];
+    return { elevation: 1990, pads: homes.map((h) => h.pad), rails: homes.flatMap((h) => h.rails), blocks: homes.map((h) => h.block), bays: homes.flatMap((h) => h.bays), spots: [] };
   }),
 ];
 

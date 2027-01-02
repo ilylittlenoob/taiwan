@@ -2,12 +2,15 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { rng } from '../core/math';
 import type { Quality } from '../core/quality';
+import { bicycle, crankset, CYCLE } from '../crowd/bicycle';
 import { weathered } from '../env/atmosphere';
 import type { PassColor } from '../traffic/passLight';
-import { tint } from './geometry';
+import { grain, tint } from './geometry';
 import { panel } from './Props';
 import type { RoadPath } from './RoadPath';
-import { CURB, type Sites, type Spot, type Surface, type Vec } from './sites';
+import { Flock, planFlock } from './Flock';
+import { Lodges } from './Lodges';
+import { CURB, edges, type Path, type Run, type Sites, type Spot, type Surface, type Vec } from './sites';
 import { rockDetail } from './surfaceTextures';
 import type { LevelDefinition } from './types';
 import { dressWuling, metric, type Skin, SKIN, stoneRail } from './WulingModels';
@@ -23,12 +26,16 @@ export interface SiteModels {
   /** 停著的車、遊客 */
   cars: THREE.Matrix4[];
   people: Person[];
-  /** snow 0~1：雪季管制點只在有雪或結冰時出現 */
-  update(snow: number, light: (dir: 1 | -1) => PassColor): void;
+  /** 會走動的羊（陰影每幀更新） */
+  flock: THREE.Group | null;
+  /** snow 0~1：雪季管制點只在有雪或結冰時出現；night 0~1：民宿的燈 */
+  update(snow: number, light: (dir: 1 | -1) => PassColor, night: number): void;
+  /** 每幀：依鏡頭位置載入民宿、羊群走動 */
+  move(dt: number, eye: THREE.Vector3): void;
 }
 
 /** 遊客：phone 指定拿手機拍照（true）或站著（false），沒寫就隨機 */
-export type Person = THREE.Matrix4 & { phone?: boolean };
+export type Person = THREE.Matrix4 & { phone?: boolean; rider?: boolean };
 
 const FONT = '"Noto Sans TC","Microsoft JhengHei",sans-serif';
 const COLORS = { green: 0x18f070, yellow: 0xffb010, red: 0xff2414 } as const;
@@ -46,6 +53,9 @@ export function buildSites(sites: Sites, road: RoadPath, def: LevelDefinition, g
   if (rock) stone.userData.textures = [rock];
   const asphalt = weathered(new THREE.MeshStandardMaterial({ color: 0x4d4e52, roughness: 0.92 }), 'object');
   const floor = weathered(new THREE.MeshStandardMaterial({ color: 0xa5a39c, roughness: 0.85 }), 'object');
+  // 民宿門前的碎石地
+  const pebbles = grain(228, 130, 61);
+  const gravel = weathered(new THREE.MeshStandardMaterial({ color: 0x9c8f78, map: pebbles, roughness: 0.96 }), 'object');
   const wood = weathered(new THREE.MeshStandardMaterial({ color: 0x7b5a3b, roughness: 0.9 }), 'object');
   const paint = weathered(new THREE.MeshStandardMaterial({ color: 0xe2e2dc, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), 'object');
   const solid = weathered(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75 }), 'object');
@@ -83,6 +93,9 @@ export function buildSites(sites: Sites, road: RoadPath, def: LevelDefinition, g
     }
     return g;
   };
+  const homes = new Map<string, THREE.Group>();
+  const herd = sites.list.flatMap((s) => s.meadows.flatMap((m) => planFlock(s, m, (x, z) => Math.hypot(ground(x + 1, z) - ground(x - 1, z), ground(x, z + 1) - ground(x, z - 1)) / 2)));
+  const flock = herd.length ? new Flock(herd, ground, q) : null;
   const parts: THREE.BufferGeometry[] = [];
   const box = (w: number, h: number, d: number, color: number, at: THREE.Matrix4) => {
     const g = tint(new THREE.BoxGeometry(w, h, d).toNonIndexed(), color).applyMatrix4(at);
@@ -106,6 +119,10 @@ export function buildSites(sites: Sites, road: RoadPath, def: LevelDefinition, g
         // 地坪的切縫對齊平台最長的一邊
         const [a, b] = p.poly.map((v, i) => [v, p.poly[(i + 1) % p.poly.length]]).sort((u, v) => Math.hypot(v[1][0] - v[0][0], v[1][1] - v[0][1]) - Math.hypot(u[1][0] - u[0][0], u[1][1] - u[0][1]))[0];
         clad(metric(mesh(sites.surface(p)), SKIN.paving.size, Math.atan2(b[0] - a[0], b[1] - a[1]), a), 'paving', false).userData.site = p.id;
+      } else if (site.blocks.some((b) => b.lodge && b.id === p.id)) {
+        const g = mesh(sites.surface(p), p.y);
+        g.setAttribute('uv', new THREE.Float32BufferAttribute(Array.from({ length: g.attributes.position.count }, (_, i) => [g.attributes.position.getX(i) / 2.4, g.attributes.position.getZ(i) / 2.4]).flat(), 2));
+        add(g, gravel, false).userData.site = p.id;
       } else add(mesh(sites.surface(p), p.y), p.kind === 'parking' ? asphalt : p.kind === 'deck' ? wood : floor, false).userData.site = p.id;
       // 擋土牆：由鋪面邊緣往下到地面
       const walls: number[] = [];
@@ -179,6 +196,10 @@ export function buildSites(sites: Sites, road: RoadPath, def: LevelDefinition, g
       clad(mergeGeometries(steps)!, 'concrete');
     }
     for (const f of site.rails) {
+      if (f.hedge) {
+        hedges(f.runs, solid).forEach((o) => root.add(o));
+        continue;
+      }
       if (f.stone) {
         const w = stoneRail(f.runs);
         for (const k of ['rubble', 'concrete', 'steel'] as const) clad(w[k], k);
@@ -192,7 +213,17 @@ export function buildSites(sites: Sites, road: RoadPath, def: LevelDefinition, g
         box(w * 1.3, 1.12, w * 1.3, color, put(a[0], a[1] + 0.56, a[2], Math.atan2(b[0] - a[0], b[2] - a[2])));
       }
     }
+    if (site.paths.length) clad(metric(trails(site.paths), SKIN.concrete.size), 'concrete').castShadow = false;
     for (const b of site.blocks) {
+      if (b.lodge) {
+        const g = new THREE.Group();
+        g.position.set(...b.lodge);
+        g.rotation.y = b.yaw;
+        g.name = b.id;
+        homes.set(b.id, g);
+        root.add(g);
+        continue;
+      }
       const [x, y, z] = b.at;
       const [w, h, d] = b.size;
       box(w, h + b.foot, d, 0xb8b2a4, put(x, y + (h - b.foot) / 2, z, b.yaw));
@@ -248,7 +279,32 @@ export function buildSites(sites: Sites, road: RoadPath, def: LevelDefinition, g
       box(0.17, 0.17, 0.36, 0xe8e8e4, at(0, 4.02, 0.62));
       box(0.34, 0.45, 0.2, 0xd8d8d2, at(0, 1.5, -0.14));
     } else if (s.kind === 'cabinet') box(0.8, 1.3, 0.4, 0x8a9a8c, at(0, 0.65, 0));
-    else if (s.kind === 'bench') {
+    else if (s.kind === 'bikes') {
+      // 四台公路車插在停放架上，騎士站在旁邊喘口氣、拍照
+      const [frame, crank] = [bicycle(q.props > 0.7), crankset(q.props > 0.7)];
+      const metal = weathered(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.25 }), 'object');
+      const colors = [0xb3202a, 0xe8e6df, 0x1d4f8f, 0x2f7d6b].map((c) => new THREE.Color(c));
+      const [bikes, cranks] = [frame, crank].map((g) => new THREE.InstancedMesh(g, metal, colors.length));
+      colors.forEach((c, n) => {
+        const m = at(-1.2 + n * 0.8, 0, 0.05).multiply(new THREE.Matrix4().makeRotationZ(n % 2 ? 0.1 : -0.08));
+        bikes.setMatrixAt(n, m);
+        bikes.setColorAt(n, c);
+        cranks.setMatrixAt(n, new THREE.Matrix4().makeRotationX(1 + n * 1.7).setPosition(...CYCLE.crank).premultiply(m));
+      });
+      for (const o of [bikes, cranks]) {
+        o.castShadow = o.receiveShadow = true;
+        root.add(o);
+      }
+      // 停放架：兩根橫桿、每台前輪兩側的立桿
+      for (const h of [0.08, 0.42]) box(3.5, 0.04, 0.04, 0x8c9296, at(0, h, -0.42));
+      for (let n = 0; n < 4; n++) for (const u of [-0.06, 0.06]) box(0.025, 0.42, 0.025, 0x8c9296, at(-1.2 + n * 0.8 + u, 0.21, -0.42));
+      for (const [u, v, yaw, phone] of [[-1.7, 1.9, 0.9, false], [-0.5, 2.3, -1.4, false], [1.3, 2.1, 0.2, true]] as const) {
+        const m = at(u, 0, v);
+        const [px, pz] = [m.elements[12], m.elements[14]];
+        const on = sites.at(px, pz);
+        if (on) people.push(Object.assign(put(px, on.y, pz, s.yaw + yaw), { phone, rider: true }));
+      }
+    } else if (s.kind === 'bench') {
       box(1.8, 0.07, 0.46, 0x7b5a3b, at(0, 0.42, 0));
       for (const u of [-0.7, 0.7]) box(0.1, 0.4, 0.4, 0x6a6762, at(u, 0.2, 0));
     } else {
@@ -327,10 +383,19 @@ export function buildSites(sites: Sites, road: RoadPath, def: LevelDefinition, g
   if (parts.length) add(mergeGeometries(parts)!, solid);
   const stele = mounts.get('sign-3275');
   if (stele) void dressWuling(root, stele, posts, q).catch((e) => console.error('武嶺亭載入失敗', e));
+  if (flock) root.add(flock.root);
+  const lodges = homes.size || flock ? new Lodges(root, homes, flock, q) : null;
   let shown = '';
+  let dark = 0;
   return {
     root, mounts, cars, people,
-    update: (snow, light) => {
+    flock: flock?.root ?? null,
+    move: (dt, eye) => {
+      lodges?.update(eye, dark);
+      flock?.update(dt, eye);
+    },
+    update: (snow, light, night) => {
+      dark = night;
       winter.visible = snow > 0.08;
       const now = `${light(1)} ${light(-1)}`;
       if (now === shown) return;
@@ -338,6 +403,68 @@ export function buildSites(sites: Sites, road: RoadPath, def: LevelDefinition, g
       for (const l of lamps) l.mat.color.setHex(light(l.dir) === l.color ? COLORS[l.color] : 0x141614);
     },
   };
+}
+
+/** 牧場的木柵欄：一段是一根立柱加三根橫木，順著坡面斜切，立柱保持直立 */
+function hedges(runs: Run[], material: THREE.Material): THREE.InstancedMesh[] {
+  const shape = mergeGeometries([
+    ...[0.34, 0.68, 1.02].map((h, k) => tint(new THREE.BoxGeometry(0.045, 0.11, 1.03).toNonIndexed(), [0x77603f, 0x7d6746, 0x806a4a][k]).translate(0.05, h, 0.5)),
+    tint(new THREE.CylinderGeometry(0.06, 0.065, 1.55, 7).toNonIndexed(), 0x6b5436).translate(0, 0.42, 0),
+  ])!;
+  shape.deleteAttribute('uv');
+  const out: THREE.InstancedMesh[] = [];
+  const M = new THREE.Matrix4();
+  for (let i = 0; i < runs.length; i += 60) {
+    const part = runs.slice(i, i + 60);
+    const o = new THREE.InstancedMesh(shape, material, part.length);
+    part.forEach(({ a, b }, n) => {
+      const d = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+      const l = Math.hypot(d.x, d.z) || 1;
+      o.setMatrixAt(n, M.makeBasis(new THREE.Vector3(d.z / l, 0, -d.x / l), new THREE.Vector3(0, 1, 0), d).setPosition(...a));
+    });
+    o.castShadow = o.receiveShadow = true;
+    o.userData.range = 420;
+    out.push(o);
+  }
+  return out;
+}
+
+/** 草地上的步道：石板路面，陡的一段是一階一階；兩側往下埋，坡地上才不會懸空 */
+function trails(paths: Path[]): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const quad = (a: Vec, b: Vec, c: Vec, d: Vec) => pos.push(...a, ...b, ...c, ...a, ...c, ...d);
+  const low = (v: Vec, y: number): Vec => [v[0], y, v[2]];
+  for (const p of paths)
+    for (let i = 1; i < p.line.length; i++) {
+      const [lb, lf, rf, rb] = edges(p, i);
+      const foot = Math.min(lb[1], lf[1], rb[1], rf[1]) - 0.5;
+      const n = p.steep[i - 1] ? Math.max(1, Math.round(Math.abs(lf[1] - lb[1]) / 0.16)) : 0;
+      if (!n) {
+        quad(lb, lf, rf, rb);
+        quad(lb, low(lb, foot), low(lf, foot), lf);
+        quad(rf, low(rf, foot), low(rb, foot), rb);
+        continue;
+      }
+      // 踏面取高的那一端，斜坡的碰撞面在底下
+      const mix = (a: Vec, b: Vec, t: number, y: number): Vec => [a[0] + (b[0] - a[0]) * t, y, a[2] + (b[2] - a[2]) * t];
+      const up = lf[1] > lb[1];
+      for (let k = 0; k < n; k++) {
+        const [t0, t1] = [k / n, (k + 1) / n];
+        const t = up ? t1 : t0;
+        const [y, w] = [lb[1] + (lf[1] - lb[1]) * t, rb[1] + (rf[1] - rb[1]) * t];
+        const drop = Math.abs(lf[1] - lb[1]) / n + 0.02;
+        const [a, b, c, d] = [mix(lb, lf, t0, y), mix(lb, lf, t1, y), mix(rb, rf, t1, w), mix(rb, rf, t0, w)];
+        quad(a, b, c, d);
+        if (up) quad(a, d, low(d, w - drop), low(a, y - drop));
+        else quad(c, b, low(b, y - drop), low(c, w - drop));
+        quad(a, low(a, foot), low(b, foot), b);
+        quad(c, low(c, foot), low(d, foot), d);
+      }
+    }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.computeVertexNormals();
+  return g;
 }
 
 const clearOf = (x: number, z: number, bays: { x: number; z: number }[]) => !bays.some((b) => Math.hypot(b.x - x, b.z - z) < 2.9);

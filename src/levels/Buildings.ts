@@ -70,17 +70,22 @@ function house(b: Building, corridor: Corridor): THREE.BufferGeometry | null {
   const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => [cx + (u * f.length * c - v * f.width * s) / 2, cz + (u * f.length * s + v * f.width * c) / 2]);
   // 蓋到路上的不放（OSM 輪廓和道路可能有幾公尺誤差）
   for (const [x, z] of [...corners, [cx, cz]]) if (corridor.field.sample(x, z).distance < corridor.road.w.rail + 1.2) return null;
+  // 自己建模的民宿、整平的停車場上不放
+  if (corridor.field.sites && [...corners, [cx, cz]].some(([x, z]) => corridor.field.sites!.at(x, z))) return null;
   const heights = corners.map(([x, z]) => corridor.height(x, z));
   const ground = Math.min(...heights);
   const top = Math.max(...heights);
   const r = rng(Math.round(cx * 7 + cz * 13));
-  const chalet = b.town === '清境' || /hotel|guest|chalet|hostel/.test(b.kind);
+  // 牧場裡的羊舍、票亭：一層的木造小屋（外觀還沒有資料）
+  const barn = !!corridor.field.sites?.ranch(cx, cz);
+  const chalet = barn || b.town === '清境' || /hotel|guest|chalet|hostel/.test(b.kind);
   const floor = chalet ? 3 : 3.2;
-  const height = b.levels * floor;
+  const levels = barn ? 1 : b.levels;
+  const height = levels * floor;
   // 坡地上的房子：低的一側露出基礎
   const base = ground - 0.4;
   const wallTop = top + height;
-  const wall = new THREE.Color(chalet ? CHALET_WALLS[Math.floor(r() * CHALET_WALLS.length)] : TOWN_WALLS[Math.floor(r() * TOWN_WALLS.length)]);
+  const wall = new THREE.Color(barn ? 0x8a6a48 : chalet ? CHALET_WALLS[Math.floor(r() * CHALET_WALLS.length)] : TOWN_WALLS[Math.floor(r() * TOWN_WALLS.length)]);
   const parts: THREE.BufferGeometry[] = [];
   const box = (w: number, h: number, d: number, x: number, y: number, z: number, color: THREE.Color) => {
     const g = new THREE.BoxGeometry(w, h, d).translate(x, y, z);
@@ -90,7 +95,7 @@ function house(b: Building, corridor: Corridor): THREE.BufferGeometry | null {
   box(f.length, wallTop - base, f.width, 0, (wallTop + base) / 2, 0, wall);
   // 每層樓的窗帶（長邊兩側）
   const glass = new THREE.Color(chalet ? 0x2b3138 : 0x30383e);
-  for (let k = 0; k < b.levels; k++) {
+  for (let k = 0; k < levels; k++) {
     const y = top + k * floor + floor * 0.55;
     for (const side of [-1, 1]) box(f.length * 0.82, floor * 0.36, 0.08, 0, y, side * (f.width / 2 + 0.03), glass);
     if (chalet) for (const side of [-1, 1]) box(f.length + 0.1, 0.12, 0.1, 0, top + k * floor, side * (f.width / 2 + 0.04), new THREE.Color(0x5a3b26));

@@ -24,6 +24,7 @@ import { tuningPage } from './tuning';
 import { ZERO } from '../vehicle/custom/store';
 import { keyGlyph, padGlyph } from './glyphs';
 import { Calibration, CALIBRATION, RANGES, wheelKey, wheelName, type WheelProfile } from '../input/WheelSource';
+import { LANDMARKS } from '../core/Landmarks';
 import type { Menu, MenuItem, MenuPage } from './Menu';
 
 /** 選單需要遊戲做的事 */
@@ -60,6 +61,8 @@ export interface GameActions {
   pauseExtra(): MenuItem[];
   /** 下車走動中；上下車 */
   onFoot(): boolean;
+  /** 去過的景點代號 */
+  explored(): ReadonlySet<string>;
   exit(): void;
   /** 國道：玩法選項、存檔、出發 */
   highway: {
@@ -94,6 +97,7 @@ export function titlePage(a: GameActions): MenuPage {
       { label: '選擇關卡', confirm: () => a.menu.push(() => levelPage(a)) },
       { label: '車庫', hint: `目前：${carById(a.settings.car).name}`, confirm: () => { a.showGarage(true); a.menu.push(() => garagePage(a)); } },
       { label: '角色', hint: '自訂駕駛：身材、五官、髮型、膚色、服裝，也能匯入自己的模型', confirm: () => { a.studio.open(); a.menu.push(() => characterPage(a)); } },
+      { label: '探索進度', hint: '去過的景點：名稱、海拔與簡介', confirm: () => a.menu.push(() => explorePage(a.explored())) },
       { label: '設定', confirm: () => a.menu.push(() => settingsPage(a)) },
       { label: '關於', confirm: () => a.menu.push(aboutPage) },
     ],
@@ -552,6 +556,14 @@ function capture(a: GameActions, device: 'pad' | 'keyboard' | 'wheel', label: st
     }
     a.menu.back();
   });
+}
+
+function explorePage(found: ReadonlySet<string>): MenuPage {
+  return {
+    title: `探索進度　${LANDMARKS.filter((l) => found.has(l.id)).length}／${LANDMARKS.length}`,
+    body: LANDMARKS.map((l) => (found.has(l.id) ? `<h3>${l.name}　${l.elevation} m</h3><p>${l.intro}</p>` : `<h3>${l.name}</h3><p>還沒去過</p>`)).join(''),
+    items: [],
+  };
 }
 
 function aboutPage(): MenuPage {

@@ -60,6 +60,8 @@ export class Hud {
   private car!: CarSpec;
   private promptKey = '';
   private toastTimer = 0;
+  private readonly card = document.createElement('div');
+  private cardTimer = 0;
   private readonly flashEl = document.createElement('div');
 
   constructor(root: HTMLElement) {
@@ -76,7 +78,9 @@ export class Hud {
     toast.className = 'toast';
     toast.setAttribute('role', 'status');
     this.flashEl.className = 'flash';
-    root.append(this.el, toast, this.flashEl);
+    this.card.className = 'arrival';
+    this.card.setAttribute('role', 'status');
+    root.append(this.el, toast, this.card, this.flashEl);
     const $ = (s: string) => this.el.querySelector<HTMLElement>(s)!;
     this.parts = { speed: $('.speed'), gear: $('.gear'), mode: $('.mode'), info: $('.info'), prompts: $('.prompts'), dial: $('.dial'), door: $('.door'), pilot: $('.pilot'), toast };
     this.setCar(carById(DEFAULT_CAR));
@@ -140,6 +144,19 @@ export class Hud {
     f.classList.remove('on');
     void f.offsetWidth;
     f.classList.add('on');
+  }
+
+  /** 抵達景點的卡片 */
+  arrive(name: string, elevation: number, intro: string, note: string): void {
+    const c = this.card;
+    c.replaceChildren(...([['strong', name], ['span', `海拔 ${elevation.toLocaleString('en-US')} m`], ['p', intro], ['small', note]] as const).map(([tag, text]) => Object.assign(document.createElement(tag), { textContent: text })));
+    c.classList.add('show');
+    clearTimeout(this.cardTimer);
+    this.cardTimer = window.setTimeout(() => this.dismiss(), 7000);
+  }
+
+  dismiss(): void {
+    this.card.classList.remove('show');
   }
 
   toast(text: string): void {

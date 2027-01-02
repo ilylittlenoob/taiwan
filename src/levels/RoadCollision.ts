@@ -117,6 +117,17 @@ export function buildSiteCollision(world: RAPIER.World, sites: Sites, ground: (x
   return out;
 }
 
+/** 草地與牧場柵欄的碰撞，一次一塊 */
+export function* pastureSteps(world: RAPIER.World, sites: Sites, ground: (x: number, z: number) => number, add: (c: RAPIER.Collider) => void, span?: Span): Generator<void> {
+  for (const s of sites.list) {
+    if (span && (s.index < span.from || s.index >= span.to)) continue;
+    for (const { face, wall } of sites.pasture(s, ground)) {
+      add(world.createCollider(RAPIER.ColliderDesc.trimesh(new Float32Array(face.pos), new Uint32Array(face.idx)).setFriction(0.5).setCollisionGroups(groups(wall ? BARRIER_GROUP : ROAD_GROUP, SOLID))));
+      yield;
+    }
+  }
+}
+
 /** 建立路面與兩側護欄的碰撞體，回傳護欄的 handle。 */
 export function buildRoadCollision(world: RAPIER.World, road: RoadPath, span: Span = road.all, made: RAPIER.Collider[] = [], edges?: Record<Side, EdgePlan>): Set<number> {
   const { verts, idx } = roadColliderMesh(road, span);

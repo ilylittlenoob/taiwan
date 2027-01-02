@@ -62,14 +62,14 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
     if (m.type === 'tiles') {
       const span = { from: m.from, to: m.to };
       const verge = vergeGeometries(corridor, span).map((g) => {
-        paint(g, base);
+        paint(g, base, field.sites);
         return pack(g, true, transfer);
       });
       const plants = placePlants(rules, corridor.road, field, base, span);
       for (const p of plants) transfer.push(p.matrices.buffer);
       const parts = joinTiles(terrainGeometries(def, corridor, q, span, plan).filter((p) => p.tag === 'tile'))
         .map((p) => {
-          paint(p.geometry, base);
+          paint(p.geometry, base, field.sites);
           return pack(p.geometry, p.cast, transfer);
         });
       const houses = def.scenery && houseMesh(def.scenery, corridor, span);
@@ -79,7 +79,7 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
       const parts = m.spans.map((span) => {
         const g = coarseTiles(corridor, plan, span);
         if (!g) return null;
-        paint(g, base);
+        paint(g, base, field.sites);
         return pack(g, false, transfer);
       });
       post({ type: 'coarse', job: m.job, parts }, transfer);

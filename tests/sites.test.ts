@@ -1,9 +1,11 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import fs from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { LANDMARKS, Landmarks } from '../src/core/Landmarks';
 import { neutralInput } from '../src/input/bindings';
 import { Level } from '../src/levels/Level';
-import { buildSiteCollision } from '../src/levels/RoadCollision';
+import { planFlock } from '../src/levels/Flock';
+import { buildSiteCollision, pastureSteps } from '../src/levels/RoadCollision';
 import { stoneRail } from '../src/levels/WulingModels';
 import { kmAt } from '../src/levels/types';
 import { loadWulingFull } from '../src/levels/wulingFull';
@@ -61,11 +63,12 @@ describe('景點的平面配置', () => {
     expect(Math.hypot(s.at[0] - x, s.at[2] - z)).toBeLessThan(0.3);
     expect(s.at[1] + trip.def.baseAltitude!).toBeCloseTo(3275, 1);
   });
+  // 緊貼路緣 0.3 m 內是路基，由關卡掃描檢查
   it('整地後的地形都在鋪面底下，平台不會被墊成一座山', () => {
     for (const l of [trip, full])
       for (const p of sitesOf(l).pads)
         for (let x = p.box[0]; x < p.box[2]; x += 1.5)
-          for (let z = p.box[1]; z < p.box[3]; z += 1.5) if (sitesOf(l).at(x, z)?.pad === p) expect(l.corridor!.height(x, z), `${p.site} ${p.id}`).toBeLessThan(p.y(x, z));
+          for (let z = p.box[1]; z < p.box[3]; z += 1.5) if (sitesOf(l).at(x, z)?.pad === p && Math.abs(l.road.nearest(x, z).offset) > l.road.w.edge + 0.3) expect(l.corridor!.height(x, z), `${p.site} ${p.id}`).toBeLessThan(p.y(x, z));
     const p = pad(trip, 'wuling', 'platform');
     expect(trip.corridor!.height((p.box[0] + p.box[2]) / 2, p.box[3] + 12)).toBeLessThan(p.y(0, 0) - 3);
   });
@@ -129,6 +132,98 @@ describe('開進停車場、走上平台', () => {
     to(walker.pos.x, walker.pos.z + 30, 10);
     expect(walker.pos.y + trip.def.baseAltitude!).toBeGreaterThan(3274.8);
     expect(s.at(walker.pos.x, walker.pos.z)?.pad.id).toBe('platform');
+  });
+});
+
+describe('清境與青青草原', () => {
+  const site = (id: string) => sitesOf(full).list.find((s) => s.id === id)!;
+  const ground = (x: number, z: number) => full.corridor!.height(x, z);
+
+  it('五棟民宿各不相同、都在自己的鋪面上，門前進得去；模型檔有各級精細度', () => {
+    const lodges = site('qingjing').blocks.filter((b) => b.lodge);
+    expect(new Set(lodges.map((b) => b.id)).size).toBe(5);
+    for (const b of lodges) {
+      const p = pad(full, 'qingjing', b.id);
+      expect(Math.abs(p.y(b.at[0], b.at[2]) - b.at[1]), b.id).toBeLessThan(0.4);
+      expect(p.entries.length, b.id).toBeGreaterThan(0);
+      expect(Math.abs(full.road.nearest(b.at[0], b.at[2]).offset), b.id).toBeLessThan(60);
+      const file = fs.readFileSync('public/models/qingjing.glb');
+      const nodes = (JSON.parse(file.subarray(20, 20 + file.readUInt32LE(12)).toString()).nodes as { name: string }[]).map((n) => n.name);
+      for (const k of [1, 2, 3]) expect(nodes).toContain(`${b.id}_${k}`);
+    }
+  });
+
+  it('車子開得進青青草原的停車場與民宿門口，停得住', () => {
+    const w = world(full);
+    const car = new VehicleSim(w, carById(DEFAULT_CAR));
+    for (const p of sitesOf(full).pads.filter((q) => ['ranch', 'qingjing'].includes(q.site) && q.entries.length)) {
+      const e = p.entries[0];
+      full.prepare(e.x, e.z);
+      car.place(e.x - e.dx * 4, full.road.at(e.index).y + 0.1, e.z - e.dz * 4, Math.atan2(e.dx, e.dz));
+      w.step();
+      let low = Infinity;
+      for (let t = 0; t < 9; t += DT) {
+        const go = (car.position.x - e.x) * e.dx + (car.position.z - e.z) * e.dz < 4;
+        car.step({ ...neutralInput(), throttle: go && car.speed < 3 ? 0.45 : 0, brake: go ? 0 : 1 }, DT);
+        w.step();
+        car.sync();
+        low = Math.min(low, car.position.y - (sitesOf(full).at(car.position.x, car.position.z, 1)?.y ?? full.road.at(e.index).y));
+      }
+      expect(sitesOf(full).at(car.position.x, car.position.z)?.pad.id, `${p.site} ${p.id}`).toBe(p.id);
+      expect(car.uprightness).toBeGreaterThan(0.95);
+      expect(low, p.id).toBeGreaterThan(-0.4);
+    }
+  });
+
+  it('沿著最長的步道走到底：不會掉下去，也不會被擋住', () => {
+    const w = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+    w.timestep = DT;
+    for (const _ of pastureSteps(w, sitesOf(full), ground, () => undefined)) void _;
+    w.step();
+    const long = (p: { line: number[][] }) => p.line.slice(1).reduce((n, v, i) => n + Math.hypot(v[0] - p.line[i][0], v[2] - p.line[i][2]), 0);
+    const path = [...site('ranch').paths].sort((a, b) => long(b) - long(a))[0];
+    expect(long(path)).toBeGreaterThan(150);
+    const line = path.line.slice(0, 160);
+    const walker = new Walker(w, 1.7, { x: line[1][0], y: line[1][1] + 0.3, z: line[1][2] }, 0);
+    for (const p of line.slice(4).filter((_, i) => i % 3 === 0)) {
+      let d = Infinity;
+      for (let k = 0; k < 6 * 120 && d > 0.3; k++) {
+        const [dx, dz] = [p[0] - walker.pos.x, p[2] - walker.pos.z];
+        d = Math.hypot(dx, dz);
+        walker.step(DT, (dx / d) * 3, (dz / d) * 3, ground);
+        w.step();
+      }
+      expect(d).toBeLessThan(0.3);
+      expect(Math.abs(walker.pos.y - p[1])).toBeLessThan(0.7);
+    }
+  });
+
+  it('羊都在草地裡，離步道與停車場有距離，也不會疊在一起', () => {
+    for (const s of [site('ranch'), site('guanshan')])
+      for (const m of s.meadows) {
+        const herd = planFlock(s, m, () => 0.1);
+        expect(herd.length).toBe(m.sheep);
+        herd.forEach((a, i) => {
+          expect(sitesOf(full).meadow(a.x, a.z)).toBe(true);
+          expect(sitesOf(full).at(a.x, a.z)).toBeNull();
+          for (const b of herd.slice(i + 1)) expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeGreaterThan(0.6);
+        });
+      }
+  });
+});
+
+describe('抵達景點', () => {
+  it('每個景點都有簡介；停在原地不會重複跳卡片，第二次來不算新發現', () => {
+    for (const l of LANDMARKS) expect(l.intro.length, l.name).toBeGreaterThan(10);
+    const log = new Landmarks();
+    const sites = [{ id: 'ranch', s: 1000 }, { id: 'qingjing', s: 2000 }];
+    expect(log.arrive(sites, 500)).toBeNull();
+    expect(log.arrive(sites, 950)).toMatchObject({ first: true, place: { name: '青青草原' } });
+    expect(log.arrive(sites, 1150)).toBeNull();
+    expect(log.arrive(sites, 1000)).toBeNull();
+    expect(log.arrive(sites, 1500)).toBeNull();
+    expect(log.arrive(sites, 1000)).toMatchObject({ first: false });
+    expect(log.found.size).toBe(1);
   });
 });
 

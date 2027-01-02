@@ -30,7 +30,7 @@ interface PadData {
   entries?: { at: Pt; to: Pt; width: number; foot?: boolean }[];
   aisle?: Pt[];
 }
-export type SpotKind = 'mount' | 'camera' | 'board' | 'cabinet' | 'bench';
+export type SpotKind = 'mount' | 'camera' | 'board' | 'cabinet' | 'bench' | 'bikes';
 interface SiteData {
   id: string;
   name: string;
@@ -39,7 +39,13 @@ interface SiteData {
   pads: PadData[];
   stairs?: { id: string; line: Pt[]; width: number; pad: string }[];
   rails?: { id: string; pad: string; line: Pt[]; gap?: { at: Pt; width: number }; wood?: boolean }[];
-  blocks?: { id: string; kind: string; name: string; poly: Pt[]; pad?: string; height: number }[];
+  /** origin：民宿模型的原點（輪廓中心不一定是原點） */
+  blocks?: { id: string; kind: string; name: string; poly: Pt[]; pad?: string; height: number; origin?: Pt }[];
+  /** 指定位置的停車格（民宿門口）：face 是車頭的方向 */
+  bays?: { at: Pt; face: Pt; pad: string; taken: boolean }[];
+  /** 草地：不長樹、可以走上去、有羊 */
+  meadows?: { id: string; name: string; poly: Pt[]; sheep: number }[];
+  paths?: { line: Pt[]; width: number }[];
   signals?: { at: Pt }[];
   spots?: { id: string; kind: string; at: Pt; pad: string; face: Pt; name: string }[];
 }
@@ -105,6 +111,24 @@ export interface Block {
   size: Vec;
   /** 地基要往下做多深 */
   foot: number;
+  /** 民宿：模型的位置（y 是門口的地面），外觀在 Lodges.ts */
+  lodge?: Vec;
+}
+export interface Meadow {
+  id: string;
+  name: string;
+  poly: Pt[];
+  box: [number, number, number, number];
+  sheep: number;
+}
+/** 草地上的步道：每公尺一點；陡的一段做成階梯 */
+export interface Path {
+  line: Vec[];
+  width: number;
+  /** 從第 i 點到下一點是不是階梯 */
+  steep: boolean[];
+  /** 橫向傾斜（往 edges 的左側每公尺升高多少）：順著坡面，不會一側懸空 */
+  tilt: number[];
 }
 export interface Site {
   id: string;
@@ -115,10 +139,12 @@ export interface Site {
   pads: Pad[];
   stairs: Stair[];
   /** stone：亂石矮牆加欄杆（整修後的觀景平台） */
-  rails: { runs: Run[]; wood: boolean; stone?: boolean }[];
+  rails: { runs: Run[]; wood: boolean; stone?: boolean; /** 牧場的柵欄 */ hedge?: boolean }[];
   blocks: Block[];
   spots: Spot[];
   bays: Bay[];
+  meadows: Meadow[];
+  paths: Path[];
 }
 
 const BAY = { width: 2.5, length: 5 };
@@ -174,10 +200,6 @@ export class Sites {
         const near = p.poly.map((v) => this.find(...local(v)));
         // 路的盡頭以外（上一版的關卡只到武嶺）
         if (near.every((q) => q.index < 3 || q.index > road.samples.length - 4)) continue;
-        const poly = this.clear(p.poly.map(local), p.raised ? 0 : 0.2);
-        const xs = poly.map((v) => v[0]);
-        const zs = poly.map((v) => v[1]);
-        const entries = (p.entries ?? []).map((e) => this.entry(local(e.at), local(e.to), e.width, !!e.foot, poly));
         const c = p.center && local(p.center);
         const other = p.follow ? pads.find((o) => o.id === p.follow) : null;
         const plain = (x: number, z: number): number => {
@@ -187,6 +209,16 @@ export class Sites {
           const h = p.h!;
           return h[0] + h[1] * u + h[2] * v + h[3] * u * u + h[4] * u * v + h[5] * v * v - base;
         };
+        // 路比鋪面高的地方，要留出邊坡的寬度（出入口那一段是接平的，不用留）
+        const gates = (p.entries ?? []).map((e) => local(e.at));
+        const poly = this.clear(p.poly.map(local), p.raised ? 0 : 0.2, (x, z) => {
+          if (p.raised || p.along || other) return 0;
+          const near = Math.min(...gates.map((g) => Math.hypot(g[0] - x, g[1] - z)));
+          return clamp((this.beside(x, z) - plain(x, z) - 0.2) * 1.5, 0, 5) * smoothstep(5, 14, near);
+        });
+        const xs = poly.map((v) => v[0]);
+        const zs = poly.map((v) => v[1]);
+        const entries = (p.entries ?? []).map((e) => this.entry(local(e.at), local(e.to), e.width, !!e.foot, poly));
         /** 出入口附近接到路面的高度 */
         const y = (x: number, z: number): number => {
           let v = plain(x, z);
@@ -214,7 +246,8 @@ export class Sites {
         const on = pad(b.pad);
         const ground = on ? on.y(...mid) : NaN;
         const yaw = Math.atan2(q[0] - p[0], q[1] - p[1]);
-        return { id: b.id, name: b.name, at: [mid[0], ground, mid[1]], yaw, size: [Math.hypot(r[0] - q[0], r[1] - q[1]), b.height, Math.hypot(q[0] - p[0], q[1] - p[1])], foot: 1 };
+        const o = b.origin && local(b.origin);
+        return { id: b.id, name: b.name, lodge: o && [o[0], ground, o[1]], at: [mid[0], ground, mid[1]], yaw, size: [Math.hypot(r[0] - q[0], r[1] - q[1]), b.height, Math.hypot(q[0] - p[0], q[1] - p[1])], foot: 1 };
       });
       const spots = (d.spots ?? []).flatMap((s): Spot[] => {
         const on = pad(s.pad);
@@ -223,7 +256,17 @@ export class Sites {
         const f = local(s.face);
         return [{ id: s.id, kind: s.kind as SpotKind, name: s.name, at: [x, out(on, x, z) < 1.5 ? on.y(x, z) : NaN, z], yaw: Math.atan2(f[0] - x, f[1] - z) }];
       });
-      return { id: d.id, name: d.name, elevation: d.elevation, index: center.index, pads, stairs, rails, blocks, spots, bays: pads.flatMap((p) => (p.kind === 'parking' ? planBays(p, blocks, spots, d.id === 'wuling' ? 0.8 : 0.55) : [])) };
+      const fixed = (d.bays ?? []).flatMap((b): Bay[] => {
+        const [[x, z], f] = [local(b.at), local(b.face)];
+        return pad(b.pad) ? [{ x, z, yaw: Math.atan2(f[0] - x, f[1] - z), taken: b.taken }] : [];
+      });
+      const meadows = (d.meadows ?? []).map((m): Meadow => {
+        const poly = m.poly.map(local);
+        const [xs, zs] = [poly.map((v) => v[0]), poly.map((v) => v[1])];
+        return { id: m.id, name: m.name, poly, sheep: m.sheep, box: [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)] };
+      });
+      const paths = (d.paths ?? []).map((p): Path => ({ line: even(p.line.map(local)), width: p.width, steep: [], tilt: [] }));
+      return { id: d.id, name: d.name, elevation: d.elevation, index: center.index, pads, stairs, rails, blocks, spots, meadows, paths, bays: fixed.concat(pads.flatMap((p) => (p.kind === 'parking' ? planBays(p, blocks, spots, d.id === 'wuling' ? 0.8 : 0.55) : []))) };
     });
   }
 
@@ -231,13 +274,126 @@ export class Sites {
   settle(ground: (x: number, z: number) => number): void {
     for (const s of this.list) {
       for (const b of s.blocks) {
-        if (!Number.isNaN(b.at[1])) continue;
+        const set = !Number.isNaN(b.at[1]);
+        if (set && !b.lodge) continue;
         const [c, n] = [Math.cos(b.yaw), Math.sin(b.yaw)];
         const h = [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, 0]].map(([u, v]) => ground(b.at[0] + (u * b.size[0] * c + v * b.size[2] * n) / 2, b.at[2] + (-u * b.size[0] * n + v * b.size[2] * c) / 2));
-        b.at[1] = Math.max(...h) + 0.1;
+        // 民宿的高度照鋪面；架在坡上的底下是柱子
+        if (!set) b.at[1] = Math.max(...h) + 0.1;
         b.foot = b.at[1] - Math.min(...h) + 0.6;
       }
       for (const p of s.spots) if (Number.isNaN(p.at[1])) p.at[1] = ground(p.at[0], p.at[2]);
+      for (const p of s.paths) this.pave(p, ground);
+      for (const m of s.meadows) s.rails.push({ wood: true, hedge: true, runs: this.hedge(s, m, ground) });
+    }
+  }
+
+  /** 步道的高度：比兩側的地面都高一點，再磨平；陡的地方做成階梯 */
+  private pave(p: Path, ground: (x: number, z: number) => number): void {
+    const n = p.line.length;
+    const high = p.line.map(([x, , z], i) => {
+      const [a, b] = [p.line[Math.max(0, i - 1)], p.line[Math.min(n - 1, i + 1)]];
+      const l = Math.hypot(b[0] - a[0], b[2] - a[2]) || 1;
+      const [ox, oz] = [((b[2] - a[2]) / l) * (p.width / 2), (-(b[0] - a[0]) / l) * (p.width / 2)];
+      const [mid, left, right] = [ground(x, z), ground(x + ox, z + oz), ground(x - ox, z - oz)];
+      const t = clamp((left - right) / p.width, -0.3, 0.3);
+      p.tilt.push(t);
+      return Math.max(mid, left - (t * p.width) / 2, right + (t * p.width) / 2) + 0.1;
+    });
+    // 沿路磨平傾斜，鋪面才不會扭來扭去
+    const raw = [...p.tilt];
+    raw.forEach((_, i) => {
+      const k = raw.slice(Math.max(0, i - 2), i + 3);
+      p.tilt[i] = k.reduce((a, b) => a + b, 0) / k.length;
+    });
+    // 接到停車場的鋪面時和它同高
+    const on = p.line.map(([x, , z]) => this.at(x, z, 0.4));
+    p.line.forEach((v, i) => {
+      const k = high.slice(Math.max(0, i - 2), i + 3);
+      const near = on[i];
+      if (near) p.tilt[i] = 0;
+      v[1] = near && !near.pad.raised ? near.y + 0.03 : Math.max(high[i], k.reduce((a, b) => a + b, 0) / k.length);
+    });
+    p.steep = p.line.slice(1).map((b, i) => Math.abs(b[1] - p.line[i][1]) / Math.hypot(b[0] - p.line[i][0], b[2] - p.line[i][2]) > 0.2);
+  }
+
+  /** 牧場的木柵欄：沿著草地的邊緣，讓開路面、步道與停車場 */
+  private hedge(s: Site, m: Meadow, ground: (x: number, z: number) => number): Run[] {
+    const runs: Run[] = [];
+    const line = even(this.clear([...m.poly], 1.8).concat([m.poly[0]]), 2.4);
+    const open = (x: number, z: number) => Math.abs(this.find(x, z).offset) < this.road.w.edge + 1.2 || !!this.at(x, z, 1) || s.paths.some((p) => p.line.some((v) => Math.hypot(v[0] - x, v[2] - z) < p.width / 2 + 0.7));
+    const ok = line.map(([x, , z]) => !open(x, z));
+    for (let i = 1; i < line.length; i++) {
+      const [a, b] = [line[i - 1], line[i]];
+      if (!ok[i - 1] || !ok[i] || open((a[0] + b[0]) / 2, (a[2] + b[2]) / 2)) continue;
+      runs.push({ a: [a[0], ground(a[0], a[2]), a[2]], b: [b[0], ground(b[0], b[2]), b[2]] });
+    }
+    return runs;
+  }
+
+  /** 是不是在草地上 */
+  meadow(x: number, z: number): boolean {
+    return this.list.some((s) => s.meadows.some((m) => x > m.box[0] && x < m.box[2] && z > m.box[1] && z < m.box[3] && inside(m.poly, x, z)));
+  }
+
+  /** 牧場裡面或旁邊 15 m 內 */
+  ranch(x: number, z: number): boolean {
+    return this.meadow(x, z) || this.list.some((s) => s.meadows.some((m) => x > m.box[0] - 15 && x < m.box[2] + 15 && z > m.box[1] - 15 && z < m.box[3] + 15 && rim(m.poly, x, z) < 15));
+  }
+
+  /** 這塊地形要不要細一點：人走得到的草地 */
+  detailed(x0: number, z0: number, size: number): boolean {
+    return this.list.some((s) => s.meadows.some((m) => x0 < m.box[2] && x0 + size > m.box[0] && z0 < m.box[3] && z0 + size > m.box[1]));
+  }
+
+  /** 步道的碰撞面 */
+  private trail(p: Path): Surface {
+    const g = new Surface();
+    for (let i = 1; i < p.line.length; i++) {
+      const q = edges(p, i);
+      g.quad(q[0], q[1], q[2], q[3]);
+    }
+    return g;
+  }
+
+  /** 草地的碰撞面：4 m 一格，只到輪廓為止（外面 2 m，柵欄外不會踩空） */
+  private *lawn(m: Meadow, ground: (x: number, z: number) => number): Generator<Surface> {
+    const C = 4;
+    // 一塊 48 m，分開算才不會卡住
+    const B = 12;
+    const [x0, z0] = [Math.floor(m.box[0] / C) - 1, Math.floor(m.box[1] / C) - 1];
+    const [x1, z1] = [Math.ceil(m.box[2] / C) + 1, Math.ceil(m.box[3] / C) + 1];
+    const seen = new Map<number, number>();
+    const h = (i: number, j: number) => {
+      const key = (i - x0) * 4096 + j - z0;
+      let y = seen.get(key);
+      if (y === undefined) seen.set(key, (y = ground(i * C, j * C)));
+      return y;
+    };
+    for (let bi = x0; bi < x1; bi += B)
+      for (let bj = z0; bj < z1; bj += B) {
+        const g = new Surface();
+        for (let i = bi; i < Math.min(x1, bi + B); i++)
+          for (let j = bj; j < Math.min(z1, bj + B); j++) {
+            const mid: Pt = [(i + 0.5) * C, (j + 0.5) * C];
+            if (!inside(m.poly, ...mid) && rim(m.poly, ...mid) > C) continue;
+            if (Math.abs(this.find(...mid).offset) < this.road.w.edge + C * 0.8) continue;
+            g.quad([i * C, h(i, j), j * C], [i * C, h(i, j + 1), (j + 1) * C], [(i + 1) * C, h(i + 1, j + 1), (j + 1) * C], [(i + 1) * C, h(i + 1, j), j * C]);
+          }
+        if (g.idx.length) yield g;
+      }
+  }
+
+  /** 草地與木柵欄的碰撞：範圍很大，一塊一塊給（行駛中分散到很多幀）。wall：擋住人的直立面 */
+  *pasture(s: Site, ground: (x: number, z: number) => number): Generator<{ face: Surface; wall: boolean }> {
+    for (const m of s.meadows) for (const face of this.lawn(m, ground)) yield { face, wall: false };
+    for (const r of s.rails) {
+      if (!r.hedge) continue;
+      for (let i = 0; i < r.runs.length; i += 200) {
+        const face = new Surface();
+        for (const { a, b } of r.runs.slice(i, i + 200)) face.panel(a, b, 1.15);
+        yield { face, wall: true };
+      }
     }
   }
 
@@ -272,15 +428,15 @@ export class Sites {
   }
 
   /** 輪廓不可以伸進路面：太近的點往外推（每 2 m 看一次） */
-  private clear(poly: Pt[], gap: number): Pt[] {
+  private clear(poly: Pt[], gap: number, slope: (x: number, z: number) => number = () => 0): Pt[] {
     const out: Pt[] = [];
-    const min = this.road.w.edge + gap;
     poly.forEach((a, i) => {
       const b = poly[(i + 1) % poly.length];
       const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 2));
       for (let k = 0; k < n; k++) {
         const [x, z] = [lerp(a[0], b[0], k / n), lerp(a[1], b[1], k / n)];
         const q = this.find(x, z);
+        const min = this.road.w.edge + gap + (Math.abs(q.offset) < this.road.w.edge + 8 ? slope(x, z) : 0);
         if (Math.abs(q.offset) >= min) {
           if (k === 0 || Math.abs(q.offset) < min + 2) out.push([x, z]);
           continue;
@@ -479,7 +635,7 @@ export class Sites {
     const wall = (a: Vec, b: Vec, height: number, half: number) =>
       boxes.push({ center: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2 + height / 2, (a[2] + b[2]) / 2], half: [half, height / 2 + Math.abs(a[1] - b[1]) / 2, Math.hypot(b[0] - a[0], b[2] - a[2]) / 2 + 0.05], yaw: Math.atan2(b[0] - a[0], b[2] - a[2]) });
     for (const p of s.pads) if (!p.raised) for (const r of this.rims(p, ground)) if (r.low) wall(r.a, r.b, CURB.height, CURB.half);
-    for (const r of s.rails) for (const q of r.runs) wall(q.a, q.b, 1.15, r.stone ? 0.18 : 0.08);
+    for (const r of s.rails) if (!r.hedge) for (const q of r.runs) wall(q.a, q.b, 1.15, r.stone ? 0.18 : 0.08);
     for (const b of s.blocks) boxes.push({ center: [b.at[0], b.at[1] + b.size[1] / 2, b.at[2]], half: [b.size[0] / 2, b.size[1] / 2, b.size[2] / 2], yaw: b.yaw });
     for (const p of s.spots) {
       const [w, h, d] = SPOT[p.kind];
@@ -491,14 +647,14 @@ export class Sites {
       const y = this.at(b.x, b.z, 1)!.y;
       boxes.push({ center: [b.x, y + 0.75, b.z], half: [0.9, 0.72, 2.15], yaw: b.yaw });
     }
-    return { faces: [...s.pads.map((p) => this.surface(p)), ...s.stairs.map((t) => this.ramp(t))], boxes };
+    return { faces: [...s.pads.map((p) => this.surface(p)), ...s.stairs.map((t) => this.ramp(t)), ...s.paths.map((p) => this.trail(p))], boxes };
   }
 }
 
 /** 停車場外緣的矮牆 */
 export const CURB = { height: 0.72, half: 0.18 };
 /** 各種設施的寬、高、深 */
-export const SPOT: Record<SpotKind, Vec> = { mount: [2.84, 0.45, 0.96], camera: [0.14, 4.2, 0.14], board: [1.5, 1.4, 0.14], cabinet: [0.8, 1.3, 0.4], bench: [1.8, 0.45, 0.5] };
+export const SPOT: Record<SpotKind, Vec> = { mount: [2.84, 0.45, 0.96], camera: [0.14, 4.2, 0.14], board: [1.5, 1.4, 0.14], cabinet: [0.8, 1.3, 0.4], bench: [1.8, 0.45, 0.5], bikes: [3.4, 1, 1.7] };
 
 /** 離這塊鋪面（含出入口）多遠；裡面是 0 */
 export function out(p: Pad, x: number, z: number): number {
@@ -510,6 +666,28 @@ export function out(p: Pad, x: number, z: number): number {
     d = Math.min(d, Math.hypot(Math.max(0, -t, t - e.reach), Math.max(0, l - e.width / 2)));
   }
   return d;
+}
+
+/** 步道第 i-1 到 i 點之間的四個角：左前、左後、右後、右前 */
+export function edges(p: Path, i: number): [Vec, Vec, Vec, Vec] {
+  const side = (k: number, s: number): Vec => {
+    const [a, b] = [p.line[Math.max(0, k - 1)], p.line[Math.min(p.line.length - 1, k + 1)]];
+    const l = Math.hypot(b[0] - a[0], b[2] - a[2]) || 1;
+    const [x, y, z] = p.line[k];
+    return [x + ((b[2] - a[2]) / l) * s * (p.width / 2), y + (p.tilt[k] ?? 0) * s * (p.width / 2), z - ((b[0] - a[0]) / l) * s * (p.width / 2)];
+  };
+  return [side(i - 1, 1), side(i, 1), side(i, -1), side(i - 1, -1)];
+}
+
+/** 折線重新取點，間隔約 step 公尺，轉角保留 */
+function even(line: Pt[], step = 1): Vec[] {
+  const out: Vec[] = [];
+  for (let i = 1; i < line.length; i++) {
+    const [a, b] = [line[i - 1], line[i]];
+    const n = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / step));
+    for (let k = i > 1 ? 1 : 0; k <= n; k++) out.push([lerp(a[0], b[0], k / n), 0, lerp(a[1], b[1], k / n)]);
+  }
+  return out;
 }
 
 /** 階梯第 i 點左右兩側的位置 */
@@ -631,6 +809,13 @@ export class Surface {
     this.pos.push(...a, ...b, ...c, ...d);
     this.face(k, k + 1, k + 2);
     this.face(k, k + 2, k + 3);
+  }
+
+  /** 直立的面（碰撞用，兩面都擋） */
+  panel(a: Vec, b: Vec, h: number): void {
+    const k = this.pos.length / 3;
+    this.pos.push(a[0], a[1] - 0.3, a[2], b[0], b[1] - 0.3, b[2], b[0], b[1] + h, b[2], a[0], a[1] + h, a[2]);
+    this.idx.push(k, k + 1, k + 2, k, k + 2, k + 3);
   }
 
   private face(a: number, b: number, c: number): void {

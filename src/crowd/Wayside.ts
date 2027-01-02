@@ -20,7 +20,8 @@ const MAX = 40;
 
 export interface Spots {
   /** phone：指定拿手機拍照或站著，沒寫就隨機 */
-  person: (THREE.Matrix4 & { phone?: boolean })[];
+  /** rider：穿戴單車安全帽 */
+  person: (THREE.Matrix4 & { phone?: boolean; rider?: boolean })[];
   scooter: THREE.Matrix4[];
   sedan: THREE.Matrix4[];
 }
@@ -45,7 +46,7 @@ export class Wayside {
     const look = crowdLook(q);
     this.crowd = new Crowd(MAX, look);
     this.scooters = new Scooters(MAX, look);
-    this.people = spots.person.map((at) => ({ at, who: someone(r), phone: r() < 0.4 ? at.phone ?? true : at.phone ?? false, phase: r(), pace: 0.16 + r() * 0.08 }));
+    this.people = spots.person.map((at) => ({ at, who: at.rider ? { ...someone(r, true), helmet: 2 as const } : someone(r), phone: r() < 0.4 ? at.phone ?? true : at.phone ?? false, phase: r(), pace: 0.16 + r() * 0.08 }));
     this.bikes = spots.scooter.map((at) => ({ at, id: BIKES[Math.floor(r() * BIKES.length)], color: SCOOTERS[Math.floor(r() * SCOOTERS.length)] }));
     this.riders = Array.from({ length: riders }, (_, i) => {
       const who = someone(r, true);

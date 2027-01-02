@@ -191,7 +191,7 @@ export function placePlants(rules: PlantRule[], road: RoadPath, field: TerrainFi
         }
         const g = field.sample(x, z);
         // 內側急彎會把點推到另一段路上；停車場也不種
-        if (g.distance < Math.max(k.from - 0.5, road.w.rail + REACH[k.model] * size) || g.flat > 0.02) continue;
+        if (g.distance < Math.max(k.from - 0.5, road.w.rail + REACH[k.model] * size) || g.flat > 0.02 || field.sites?.meadow(x, z)) continue;
         const altitude = g.height + base;
         if (k.alt) {
           const wobble = (fbm(x * 0.004 + kindIndex, z * 0.004, 2) - 0.5) * 160;

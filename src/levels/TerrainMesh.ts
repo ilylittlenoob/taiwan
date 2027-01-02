@@ -9,6 +9,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Side } from './roadside';
 import type { Span } from './RoadPath';
 import type { Corridor } from './Corridor';
+import type { Sites } from './sites';
 import type { LevelDefinition } from './types';
 
 const TILE = 160;
@@ -20,7 +21,7 @@ const TILE = 160;
 export function buildTerrain(def: LevelDefinition, corridor: Corridor, q: Quality): THREE.Group {
   const group = new THREE.Group();
   const { ground, verge } = terrainMaterials(q);
-  for (const part of joinTiles(terrainGeometries(def, corridor, q))) group.add(terrainMesh(part, def, ground, verge));
+  for (const part of joinTiles(terrainGeometries(def, corridor, q))) group.add(terrainMesh(part, def, ground, verge, corridor.field.sites));
   return group;
 }
 
@@ -40,8 +41,8 @@ export function terrainMaterials(q: Quality): { ground: THREE.Material; verge: T
 }
 
 /** 上色並做成網格；已經上過色（worker 算好）就直接用 */
-export function terrainMesh(part: TerrainPart, def: LevelDefinition, ground: THREE.Material, verge: THREE.Material): THREE.Mesh {
-  if (!part.geometry.getAttribute('color')) paint(part.geometry, def.baseAltitude ?? 0);
+export function terrainMesh(part: TerrainPart, def: LevelDefinition, ground: THREE.Material, verge: THREE.Material, sites?: Sites | null): THREE.Mesh {
+  if (!part.geometry.getAttribute('color')) paint(part.geometry, def.baseAltitude ?? 0, sites);
   const m = new THREE.Mesh(part.geometry, part.tag === 'verge' ? verge : ground);
   m.receiveShadow = true;
   m.castShadow = part.cast;
@@ -235,7 +236,7 @@ export function* tileSteps(def: LevelDefinition, corridor: Corridor, q: TerrainQ
       const near = toRoad(cx, cz);
       const d = Math.max(0, near.d - TILE * 0.71);
       if (d > reach) continue;
-      tiles.set(`${i},${j}`, { i, j, d, n: d < 40 ? 48 : snapSegments((d < 300 ? 16 : 8) / q.terrainCell), owner: near.owner });
+      tiles.set(`${i},${j}`, { i, j, d, n: d < 40 || corridor.field.sites?.detailed(x0 + i * TILE, z0 + j * TILE, TILE) ? 48 : snapSegments((d < 300 ? 16 : 8) / q.terrainCell), owner: near.owner });
     }
   }
   return { x0, z0, nx, nz, tiles };
@@ -333,7 +334,7 @@ export const farmAt = (x: number, z: number) => smoothstep(0.56, 0.62, fbm(x * 0
 const PLOTS: [number, number, number][] = [[0.2, 0.3, 0.1], [0.12, 0.24, 0.06], [0.2, 0.15, 0.09], [0.16, 0.13, 0.18], [0.24, 0.32, 0.12]];
 
 /** 依海拔、坡度與雜訊上色：冷杉林、箭竹草原、枯草、裸岩；低海拔是闊葉林與農地。UV 用世界座標，各塊貼圖才會連續。 */
-export function paint(g: THREE.BufferGeometry, base: number): void {
+export function paint(g: THREE.BufferGeometry, base: number, sites?: Sites | null): void {
   const p = g.attributes.position;
   const n = g.attributes.normal;
   const col = new Float32Array(p.count * 3);
@@ -358,6 +359,13 @@ export function paint(g: THREE.BufferGeometry, base: number): void {
       const plot = PLOTS[Math.abs(Math.floor(x / 14) * 73856093 ^ Math.floor(z / 9) * 19349663) % PLOTS.length];
       const field = tea ? [0.06, 0.15, 0.04] : plot;
       rgb = rgb.map((v, k) => lerp(v, field[k] * shade, farm));
+    }
+    if (sites?.meadow(x, z)) {
+      // 牧場的短草：亮綠，坡面一塊一塊深淺不同，踩過的地方偏黃
+      const worn = smoothstep(0.62, 0.78, fbm(x * 0.05 - 7, z * 0.05 + 3)) * 0.5;
+      const tone = 0.72 + 0.5 * fbm(x * 0.03, z * 0.03, 3);
+      const turf = [0.1, 0.205, 0.035].map((v, k) => lerp(v, [0.2, 0.21, 0.07][k], worn) * tone * shade);
+      rgb = rgb.map((v, k) => lerp(turf[k], v, rock * 0.5));
     }
     col.set(rgb, i * 3);
     uv.set([x * 0.2, z * 0.2], i * 2);

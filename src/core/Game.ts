@@ -37,6 +37,7 @@ import { TANK } from '../vehicle/CarStatus';
 import type { Lot } from '../levels/types';
 import { snowAt } from '../env/presets';
 import { kmAt, passFog, routeAt, type LevelDefinition, type LevelMode } from '../levels/types';
+import { LANDMARKS, Landmarks } from './Landmarks';
 import { clock, dropSave, RouteTimer, type RunPlan } from './RouteTimer';
 import { Atlas, FAR, HIDE, NoMap, toEN, toLatLng, type EN, type Target } from '../nav/atlas';
 import { cityLanding, headingOf, roadLanding, type Landing } from '../nav/spawn';
@@ -268,6 +269,7 @@ export class Game {
   private ahead: Ahead | null = null;
   private gateScan = 0;
   private timer: RouteTimer | null = null;
+  readonly landmarks = new Landmarks();
   /** 國道：通行費、罰單、行程統計 */
   private trip: MotorwayTrip | null = null;
   /** 國道玩法選項；目前所在的服務區；這一步有沒有撞到護欄；油量警告是否已顯示 */
@@ -378,6 +380,7 @@ export class Game {
       photo: () => this.openPhoto(ui),
       showGarage: (on) => this.showGarage(on),
       onFoot: () => !!this.foot,
+      explored: () => this.landmarks.found,
       pilot: { mode: () => (this.state === 'title' || this.foot ? null : this.copilot.mode), toggle: (m) => this.assist(m) },
       exit: () => {
         this.resume();
@@ -1925,6 +1928,9 @@ export class Game {
       const at2 = new Vector3(cam.position.x + Math.sin(angle) * distance, cam.position.y + 600, cam.position.z + Math.cos(angle) * distance);
       if (running) this.audio.ambience?.thunder(at2, distance);
     });
+    const place = running && level.def.sites ? this.landmarks.arrive(level.def.sites, at) : null;
+    if (place) this.hud.arrive(place.place.name, place.place.elevation, place.place.intro, `${place.first ? '新發現　' : ''}探索進度 ${this.landmarks.found.size}／${LANDMARKS.length}`);
+    else if (this.state === 'title') this.hud.dismiss();
     // 天黑或下起雨時自動開燈，天亮雨停後關掉；中間可以自己切換
     const dark = env.light.night > 0.5 || env.preset.rain > 0.3 || env.preset.fogDensity > 0.006;
     if (dark !== this.dark) this.dark = this.lights = dark;
@@ -1932,7 +1938,7 @@ export class Game {
     // 分段載入跟著車子（照片模式的鏡頭可以飛遠，改跟鏡頭）
     level.update(time, cam.position, this.photo ? null : this.foot ? here : s.car.position);
     const traffic = this.traffic instanceof Traffic ? this.traffic : null;
-    level.mood(s.env.preset.snow, (dir) => traffic?.gateLight(dir) ?? 'off');
+    level.mood(s.env.preset.snow, (dir) => traffic?.gateLight(dir) ?? 'off', env.light.night);
     this.renderer.car = root;
     this.renderer.cockpit = inside;
     this.visual.cockpit = this.renderer.cockpit;

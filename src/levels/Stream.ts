@@ -9,7 +9,7 @@ import type { Quality } from '../core/quality';
 import { buildingKit, buildingSection, type BuildingKit } from './Buildings';
 import type { Level } from './Level';
 import { propSteps } from './Props';
-import { buildGroundCollision, buildRoadCollision, buildSiteCollision } from './RoadCollision';
+import { buildGroundCollision, buildRoadCollision, buildSiteCollision, pastureSteps } from './RoadCollision';
 import { roadKit, roadSteps, type RoadKit } from './RoadMesh';
 import type { Span } from './RoadPath';
 import { planProps, type RoadProp } from './roadside';
@@ -317,8 +317,8 @@ export class LevelStream {
     const { def } = this.level;
     const { ground, verge: front } = this.kits;
     const tiles = new THREE.Group();
-    for (const p of parts) tiles.add(terrainMesh(p, def, ground, front));
-    for (const g of verge) tiles.add(terrainMesh({ geometry: g, cast: true, tag: 'verge' }, def, ground, front));
+    for (const p of parts) tiles.add(terrainMesh(p, def, ground, front, this.level.terrain?.sites));
+    for (const g of verge) tiles.add(terrainMesh({ geometry: g, cast: true, tag: 'verge' }, def, ground, front, this.level.terrain?.sites));
     yield;
     tiles.add(plants);
     if (houses && this.view) tiles.add(this.view.houses(houses));
@@ -387,6 +387,8 @@ export class LevelStream {
       made.push(...buildGroundCollision(p.world, ground));
       if (ground !== s.verge) for (const g of ground) g.dispose();
       s.colliders = made;
+      // 草地很大，接著分很多幀慢慢建
+      if (sites?.list.some((x) => x.meadows.length && x.index >= s.span.from && x.index < s.span.to)) this.work.add(this.graze(s, made));
     } else {
       for (const c of s.colliders!) {
         p.barriers.delete(c.handle);
@@ -394,6 +396,14 @@ export class LevelStream {
       }
       s.colliders = null;
     }
+  }
+
+  private *graze(s: Section, made: RAPIER.Collider[]): Generator<Step> {
+    const { world } = this.physics!;
+    const { terrain, corridor } = this.level;
+    const steps = pastureSteps(world, terrain!.sites!, (x, z) => corridor!.height(x, z), (c) => made.push(c), s.span);
+    // 途中開走了（碰撞體已經收掉）就停
+    while (s.colliders === made && this.physics?.world === world && !steps.next().done) yield;
   }
 
   /** 低畫質換成便宜材質；共用的材質只換一次 */

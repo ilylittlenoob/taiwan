@@ -16,7 +16,7 @@ import { buildTerrain, farGeometry, tileSteps, terrainMaterials, terrainMesh, ve
 import { streamParts, LevelStream } from './Stream';
 import { landCover } from './scenery/ground';
 import { SceneryView } from './scenery/SceneryView';
-import { buildGroundCollision, buildRoadCollision, buildSiteCollision } from './RoadCollision';
+import { buildGroundCollision, buildRoadCollision, buildSiteCollision, pastureSteps } from './RoadCollision';
 import type { PassColor } from '../traffic/passLight';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import type { City } from '../city/CityData';
@@ -125,7 +125,7 @@ export class Level {
 
   /** 關卡裡會動的東西：烘焙陰影時要避開 */
   get movers(): Object3D[] {
-    return this.landmarks ? [this.landmarks.life.movers] : [];
+    return this.landmarks ? [this.landmarks.life.movers, ...(this.landmarks.sites?.flock ? [this.landmarks.sites.flock] : [])] : [];
   }
   /** 目前的路名；沒有時畫面顯示里程 */
   place(_x: number, _z: number): string | null {
@@ -159,6 +159,7 @@ export class Level {
     const ground = this.groundGeometries();
     buildGroundCollision(world, ground);
     if (this.terrain?.sites) buildSiteCollision(world, this.terrain.sites, (x, z) => this.corridor!.height(x, z), barriers);
+    if (this.terrain?.sites) for (const _ of pastureSteps(world, this.terrain.sites, (x, z) => this.corridor!.height(x, z), () => undefined)) void _;
     for (const g of ground) g.dispose();
     return barriers;
   }
@@ -306,11 +307,12 @@ export class Level {
     this.seen.copy(camera);
     this.blades?.update(camera, jump);
     this.landmarks?.life.update(dt, camera);
+    this.landmarks?.sites?.move(dt, camera);
   }
 
   /** 隨天氣與車流變的東西：雪季管制點、隘口的紅綠燈 */
-  mood(snow: number, light: (dir: 1 | -1) => PassColor): void {
-    this.landmarks?.sites?.update(snow, light);
+  mood(snow: number, light: (dir: 1 | -1) => PassColor, night: number): void {
+    this.landmarks?.sites?.update(snow, light, night);
   }
 
   /** 在隧道內的程度 0~1，洞口附近漸變 */

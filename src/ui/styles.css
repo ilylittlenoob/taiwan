@@ -177,6 +177,36 @@ kbd {
   opacity: 1;
 }
 
+/* 抵達景點 */
+.arrival {
+  position: absolute;
+  top: 72px;
+  left: 50%;
+  display: grid;
+  grid-template-columns: auto auto;
+  justify-content: start;
+  align-items: baseline;
+  gap: 4px 14px;
+  width: min(420px, 80vw);
+  padding: 14px 20px;
+  background: var(--panel);
+  border-radius: 6px;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, -8px);
+  transition: opacity 0.4s, transform 0.4s;
+}
+
+.arrival.show {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.arrival strong { font-size: 24px; }
+.arrival p, .arrival small { grid-column: 1 / -1; margin: 0; }
+.arrival p { line-height: 1.6; }
+.arrival small { opacity: 0.7; }
+
 .x-b { background: #b3312a; }
 .x-x { background: #2b62b8; }
 .ps-o { color: #f08a8a; }
