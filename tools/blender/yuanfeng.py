@@ -133,7 +133,7 @@ def center():
     # 天文台前的矮柵門與告示牌
     F = lambda u, v, w=0: (13.5 + u, v, 15.9 + w)
     H.bar(F, .0, 1.35, .0, 2.3, 0, .05, 'steel', 0x24365c); text(H, F, .03, 1.32, 1.72, 2.2, .056, 0); text(H, F, .03, 1.32, 1.2, 1.55, .056, 1); H.bar(F, .0, .06, 0, .4, -.5, 0, 'steel', BROWN); H.bar(F, 1.29, 1.35, 0, .4, -.5, 0, 'steel', BROWN)
-    F = lambda u, v, w=0: (-5.2 + u, v, 10.36 + w); text(H, F, 0, .0 + .62, 1.5, 1.72, .01, 2)
+    F = lambda u, v, w=0: (-6.2 + u, v, 10.35 + w); text(H, F, 0, .6, 1.5, 1.72, .01, 2)
     return H, worn(1.1, .45, .6)
 
 def arches():
