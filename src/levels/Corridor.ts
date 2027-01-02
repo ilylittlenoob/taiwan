@@ -54,6 +54,7 @@ export class Corridor {
     this.reach = { [-1]: new Float32Array(n), 1: new Float32Array(n) } as Record<Side, Float32Array>;
     this.open = { [-1]: new Uint8Array(n), 1: new Uint8Array(n) } as Record<Side, Uint8Array>;
     for (const side of [-1, 1] as Side[]) for (let i = 0; i < n; i++) this.plan(side, i);
+    field.sites?.settle((x, z) => this.height(x, z));
   }
 
   private cut(s: number): boolean {
@@ -159,7 +160,8 @@ export class Corridor {
       sum += w * this.legHeight(leg.i, leg.t, off, natural);
       weight += w;
     }
-    return weight ? sum / weight : natural;
+    const h = weight ? sum / weight : natural;
+    return this.field.sites ? this.field.sites.level(x, z, h) : h;
   }
 
   /** 附近每一段路上最近的位置 */

@@ -1104,7 +1104,9 @@ export class Game {
     // 翻車或掉出道路時自動放回
     // 國道服務區的停車場不算開出路外
     const parked = !!level.def.motorway && (level.def.lots ?? []).some((l) => Math.abs(q.sample.s - l.s) < l.length / 2 && q.offset * l.side > 0 && q.offset * l.side < road.w.edge + l.depth + 1);
-    const lost = car.uprightness < 0.3 || (!parked && Math.abs(q.offset) > road.w.edge + 2) || car.position.y < q.sample.y - 4;
+    // 景點的停車場可以開進去
+    const lot = !level.def.city && (this.shoulder ?? 1) < 0;
+    const lost = car.uprightness < 0.3 || (!parked && !lot && Math.abs(q.offset) > road.w.edge + 2) || car.position.y < q.sample.y - (lot ? 30 : 4);
     this.stuckTime = lost ? this.stuckTime + dt : 0;
     if (this.stuckTime > 1.5) this.resetCar();
   }
@@ -1551,7 +1553,7 @@ export class Game {
     const m = def.motorway;
     const map = m?.map.find((r) => r.route === m.leg.route);
     const here = at + (m?.leg.from ?? 0);
-    const list = map ? [...map.exits, ...map.services] : [...(def.checkpoints ?? []), ...(def.lots ?? []), ...(def.trailheads ?? [])];
+    const list = map ? [...map.exits, ...map.services] : [...(def.checkpoints ?? []), ...(def.lots ?? []), ...(def.sites ?? []), ...(def.trailheads ?? [])];
     const seen = new Set<string>();
     const ahead = list.filter((p) => p.name && p.s > here + 300 && !seen.has(p.name) && seen.add(p.name)).sort((a, b) => a.s - b.s)
       .map((p): Place => ({ name: p.name, at: [p.s, NaN], note: metres(p.s - here) }));
@@ -1799,7 +1801,8 @@ export class Game {
     const { level, env } = this.session!;
     const e = env.preset;
     const snow = e.snow * snowAt(e, this.pos.y);
-    const ice = snow * level.iceAt(this.roadIndex);
+    // 靠山壁的那一側冰比較厚，走哪一邊抓地力不同
+    const ice = snow && snow * level.iceAt(this.roadIndex, level.def.city ? 0 : level.road.nearest(this.pos.x, this.pos.z, this.roadIndex).offset);
     return lerp((1 - 0.24 * Math.max(e.wet, e.rain)) * (1 - 0.25 * snow), 0.5, ice);
   }
 
@@ -1925,9 +1928,11 @@ export class Game {
     // 天黑或下起雨時自動開燈，天亮雨停後關掉；中間可以自己切換
     const dark = env.light.night > 0.5 || env.preset.rain > 0.3 || env.preset.fogDensity > 0.006;
     if (dark !== this.dark) this.dark = this.lights = dark;
-    env.update(time, { pass: passFog(level.def, at), tunnel: level.sheltered(at, cam.position), camera: cam, velocity: running && !this.foot ? car.velocity : new Vector3(), s: at, remaining: road.closed ? Infinity : road.length - at });
+    env.update(time, { pass: passFog(level.def, at), tunnel: level.sheltered(at, cam.position), camera: cam, velocity: running && !this.foot ? car.velocity : new Vector3(), s: at, remaining: Math.min(road.closed ? Infinity : road.length - at, ...(level.def.sites ?? []).map((x) => Math.abs(x.s - at))) });
     // 分段載入跟著車子（照片模式的鏡頭可以飛遠，改跟鏡頭）
     level.update(time, cam.position, this.photo ? null : this.foot ? here : s.car.position);
+    const traffic = this.traffic instanceof Traffic ? this.traffic : null;
+    level.mood(s.env.preset.snow, (dir) => traffic?.gateLight(dir) ?? 'off');
     this.renderer.car = root;
     this.renderer.cockpit = inside;
     this.visual.cockpit = this.renderer.cockpit;
@@ -1998,7 +2003,7 @@ export class Game {
       x: this.me.x, z: this.me.z, yaw: Math.atan2(f.x, f.z),
       streets: level instanceof CityLevel ? level.streets : undefined,
       guide: this.guide(at), goal: this.goalPoint(level),
-      stops: def.city ? [] : [...(def.lots ?? []), ...(def.trailheads ?? [])],
+      stops: def.city ? [] : [...(def.lots ?? []), ...(def.sites ?? []), ...(def.trailheads ?? [])],
       spec: car.car, sim: car, status: this.status, windowOpen: this.windowOpen,
     };
     // 車內視角：網址播放的畫面直接貼在中控台螢幕上

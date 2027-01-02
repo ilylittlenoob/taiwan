@@ -1,6 +1,7 @@
 import { clamp, fbm, lerp, smoothstep } from '../core/math';
 import { type RoadPath } from './RoadPath';
 import type { LevelDefinition } from './types';
+import { Sites } from './sites';
 import { roofTop, TUNNEL } from './tunnelShape';
 
 /** 道路兩側由路邊坡面負責的範圍；更遠才交給地形網格 */
@@ -34,12 +35,15 @@ export class TerrainField {
   readonly deck: Uint8Array;
   /** 每個取樣點是否在隧道裡（[起, 訖] 里程之間） */
   readonly tunnel: Uint8Array;
+  /** 沿路景點的鋪面 */
+  readonly sites: Sites | null;
 
   constructor(
     private readonly road: RoadPath,
-    def: Pick<LevelDefinition, 'macro' | 'terrain' | 'lots' | 'motorway' | 'tunnels' | 'bridges'>,
+    def: Pick<LevelDefinition, 'macro' | 'terrain' | 'lots' | 'motorway' | 'tunnels' | 'bridges' | 'sites' | 'origin' | 'baseAltitude'>,
   ) {
     const macro = (this.macro = def.macro!);
+    this.sites = def.sites?.length && def.origin ? new Sites(road, def.sites.map((s) => s.id), def.origin, def.baseAltitude ?? 0) : null;
     this.deck = elevated(road, def, macro);
     this.tunnel = inTunnels(road, def.tunnels);
     // 隧道上方至少留拱頂加覆土的高度，但不把山削低到路面
@@ -83,6 +87,8 @@ export class TerrainField {
     // 修正量在遠處淡出，不影響遠山
     const fix = nearest < 0 ? 0 : (sum / weight) * (1 - smoothstep(this.blend[0], this.blend[1], distance));
     const height = base + fix + rough;
+    const pad = this.sites?.ground(x, z, height);
+    if (pad) return { ...pad, distance };
     const lot = nearest < 0 ? null : this.lotAt(x, z, nearest, distance);
     return lot ? { height: lerp(height, lot.y, lot.k), distance, flat: lot.k } : { height, distance, flat: 0 };
   }
@@ -170,19 +176,35 @@ function elevated(road: RoadPath, def: Pick<LevelDefinition, 'motorway' | 'bridg
   return out;
 }
 
+/** 沿路的結冰程度；lean 是往右側（負的是左側）偏多少 */
+export type Ice = Float32Array & { lean?: Float32Array };
+
 /**
  * 每個道路取樣點的結冰程度 0~1：南側有高坡擋住陽光的路段。z 向南為正。
  */
-export function shadedIce(road: RoadPath, terrain: TerrainField | null): Float32Array {
+export function shadedIce(road: RoadPath, terrain: TerrainField | null, glaze: [number, number][] = []): Ice {
   const raw = road.samples.map((p) => {
     if (!terrain) return 0;
     let slope = -1;
     for (const d of [22, 45, 80]) slope = Math.max(slope, (terrain.sample(p.x, p.z + d).height - p.y) / d);
-    return smoothstep(0.1, 0.32, slope);
+    let k = smoothstep(0.1, 0.32, slope);
+    // 「水晶宮」這種整段背陽的路：到處都有冰，厚薄不一
+    for (const [a, b] of glaze) k = Math.max(k, smoothstep(0, 60, Math.min(p.s - a, b - p.s)) * (0.5 + 0.5 * fbm(p.s * 0.02, 3.7, 2)));
+    return k;
   });
-  return Float32Array.from(raw, (_, i) => {
+  const ice: Ice = Float32Array.from(raw, (_, i) => {
     let s = 0;
     for (let j = -6; j <= 6; j++) s += raw[clamp(i + j, 0, raw.length - 1)] / 13;
     return s;
   });
+  // 曬不到太陽的是靠山壁、靠南的那一側
+  ice.lean = Float32Array.from(road.samples, (p) => {
+    if (!terrain) return 0;
+    const at = (o: number) => terrain.sample(p.x + p.rx * o, p.z + p.rz * o).height;
+    return clamp(clamp((at(14) - at(-14)) / 14, -1, 1) * 0.5 + p.rz * 0.3 + (fbm(p.s * 0.045, 9.1, 2) - 0.5) * 0.4, -0.8, 0.8);
+  });
+  return ice;
 }
+
+/** 橫向 lateral（-1 左緣～1 右緣）的結冰程度：兩側厚薄不同 */
+export const frostAt = (ice: Ice, i: number, lateral: number): number => clamp((ice[i] ?? 0) * (1 + (ice.lean?.[i] ?? 0) * lateral), 0, 1);

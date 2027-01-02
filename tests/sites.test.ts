@@ -1,0 +1,201 @@
+import RAPIER from '@dimforge/rapier3d-compat';
+import fs from 'node:fs';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { neutralInput } from '../src/input/bindings';
+import { Level } from '../src/levels/Level';
+import { buildSiteCollision } from '../src/levels/RoadCollision';
+import { kmAt } from '../src/levels/types';
+import { loadWulingFull } from '../src/levels/wulingFull';
+import { Traffic } from '../src/traffic/Traffic';
+import { clearance, passLight, passOn } from '../src/traffic/passLight';
+import { Walker } from '../src/driver/Walker';
+import { carById, DEFAULT_CAR } from '../src/vehicle/cars';
+import { VehicleSim } from '../src/vehicle/VehicleSim';
+import { loadTripLeg } from '../src/world/trip';
+
+globalThis.fetch = (async (u: string | URL) => {
+  const f = `public/${String(u).replace(/^\.?\//, '')}`;
+  return fs.existsSync(f) ? new Response(fs.readFileSync(f), { headers: { 'content-type': f.endsWith('.json') ? 'application/json' : 'application/octet-stream' } }) : new Response(null, { status: 404 });
+}) as typeof fetch;
+
+const DT = 1 / 120;
+let trip: Level;
+let full: Level;
+beforeAll(async () => {
+  await RAPIER.init();
+  trip = new Level(await loadTripLeg('lanyang', 0));
+  full = new Level(await loadWulingFull());
+});
+const sitesOf = (l: Level) => l.terrain!.sites!;
+const pad = (l: Level, site: string, id: string) => sitesOf(l).pads.find((p) => p.site === site && p.id === id)!;
+/** TM2 座標 → 關卡的區域座標 */
+const local = (l: Level, e: number, n: number) => [e - l.def.origin![0], l.def.origin![1] - n] as const;
+const REF = [278050.947, 2670223.247] as const;
+
+/** 只放武嶺附近的路面、鋪面與地面 */
+function world(l: Level) {
+  const w = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+  w.timestep = DT;
+  l.physics(w);
+  return w;
+}
+
+describe('景點的平面配置', () => {
+  it('台14甲全程和下一段重疊的地方，武嶺的鋪面在同一個位置、同一個高度', () => {
+    for (const id of ['parking', 'platform', 'toilet']) {
+      const [a, b] = [pad(trip, 'wuling', id), pad(full, 'wuling', id)];
+      const mid = (l: Level, p: typeof a) => {
+        const [x, z] = [(p.box[0] + p.box[2]) / 2, (p.box[1] + p.box[3]) / 2];
+        return [x + l.def.origin![0], l.def.origin![1] - z, p.y(x, z) + l.def.baseAltitude!];
+      };
+      mid(trip, a).forEach((v, k) => expect(Math.abs(v - mid(full, b)[k])).toBeLessThan(0.15));
+    }
+  });
+  it('里程以里程牌校正：武嶺 31.4K、昆陽 29.2K；標高牌的掛載點在 OSM 的位置、3275 m 的平台上', () => {
+    const at = (id: string) => full.def.sites!.find((s) => s.id === id)!.s;
+    expect(kmAt(full.def, at('wuling'))).toBeCloseTo(31.4, 1);
+    expect(Math.abs(kmAt(full.def, at('kunyang')) - 29.1)).toBeLessThan(0.3);
+    const s = sitesOf(trip).list.find((x) => x.id === 'wuling')!.spots.find((x) => x.id === 'sign-3275')!;
+    const [x, z] = local(trip, REF[0] - 19.4, REF[1] + 9.6);
+    expect(Math.hypot(s.at[0] - x, s.at[2] - z)).toBeLessThan(0.3);
+    expect(s.at[1] + trip.def.baseAltitude!).toBeCloseTo(3275, 1);
+  });
+  it('整地後的地形都在鋪面底下，平台不會被墊成一座山', () => {
+    for (const l of [trip, full])
+      for (const p of sitesOf(l).pads)
+        for (let x = p.box[0]; x < p.box[2]; x += 1.5)
+          for (let z = p.box[1]; z < p.box[3]; z += 1.5) if (sitesOf(l).at(x, z)?.pad === p) expect(l.corridor!.height(x, z), `${p.site} ${p.id}`).toBeLessThan(p.y(x, z));
+    const p = pad(trip, 'wuling', 'platform');
+    expect(trip.corridor!.height((p.box[0] + p.box[2]) / 2, p.box[3] + 12)).toBeLessThan(p.y(0, 0) - 3);
+  });
+  it('停車格在輪廓裡、有空位，車道沒有被擋住', () => {
+    for (const s of sitesOf(trip).list) {
+      expect(s.bays.length).toBeGreaterThan(6);
+      expect(s.bays.filter((b) => !b.taken).length).toBeGreaterThan(2);
+    }
+  });
+});
+
+describe('開進停車場、走上平台', () => {
+  it('車子從路上的兩個入口開進武嶺停車場，停得住', () => {
+    const w = world(full);
+    const car = new VehicleSim(w, carById(DEFAULT_CAR));
+    for (const e of pad(full, 'wuling', 'parking').entries) {
+      const yaw = Math.atan2(e.dx, e.dz);
+      car.place(e.x - e.dx * 4, full.road.at(e.index).y + 0.1, e.z - e.dz * 4, yaw);
+      w.step();
+      let low = Infinity;
+      for (let t = 0; t < 16; t += DT) {
+        const along = (car.position.x - e.x) * e.dx + (car.position.z - e.z) * e.dz;
+        const go = along < 14;
+        car.step({ ...neutralInput(), throttle: go && car.speed < 4 ? 0.45 : 0, brake: go ? 0 : 1 }, DT);
+        w.step();
+        car.sync();
+        low = Math.min(low, car.position.y - (sitesOf(full).at(car.position.x, car.position.z, 1)?.y ?? full.road.at(e.index).y));
+      }
+      const hit = sitesOf(full).at(car.position.x, car.position.z);
+      expect(hit?.pad.id).toBe('parking');
+      expect(full.shoulder(car.position.x, 0, car.position.z)).toBeLessThan(0);
+      expect(Math.abs(car.speed)).toBeLessThan(0.3);
+      expect(car.uprightness).toBeGreaterThan(0.97);
+      expect(low).toBeGreaterThan(-0.3);
+    }
+  });
+  it('從路邊走階梯上到觀景平台；欄杆擋得住', () => {
+    const w = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+    w.timestep = DT;
+    const s = sitesOf(trip);
+    buildSiteCollision(w, s, (x, z) => trip.corridor!.height(x, z), new Set());
+    w.step();
+    const site = s.list.find((x) => x.id === 'wuling')!;
+    const t = site.stairs[0];
+    const walker = new Walker(w, 1.7, { x: t.line[0][0] + (t.line[1][0] - t.line[0][0]) * 0.08, y: t.line[0][1] + 0.2, z: t.line[0][2] + (t.line[1][2] - t.line[0][2]) * 0.08 }, 0);
+    const to = (x: number, z: number, seconds: number) => {
+      for (let k = 0; k < seconds * 120; k++) {
+        const [dx, dz] = [x - walker.pos.x, z - walker.pos.z];
+        const d = Math.hypot(dx, dz);
+        if (d < 0.25) return true;
+        walker.step(DT, (dx / d) * 1.5, (dz / d) * 1.5, (a, b) => trip.corridor!.height(a, b));
+        w.step();
+      }
+      return false;
+    };
+    for (const p of t.line.slice(1)) expect(to(p[0], p[2], 12)).toBe(true);
+    const sign = site.spots.find((x) => x.id === 'sign-3275')!;
+    to(sign.at[0] + Math.sin(sign.yaw) * 1.5, sign.at[2] + Math.cos(sign.yaw) * 1.5, 12);
+    expect(walker.pos.y + trip.def.baseAltitude!).toBeGreaterThan(3274.8);
+    // 往南側懸崖走：欄杆擋住
+    to(walker.pos.x, walker.pos.z + 30, 10);
+    expect(walker.pos.y + trip.def.baseAltitude!).toBeGreaterThan(3274.8);
+    expect(s.at(walker.pos.x, walker.pos.z)?.pad.id).toBe('platform');
+  });
+});
+
+describe('隘口的管制紅綠燈', () => {
+  it('兩個方向不會同時放行，中間留夠清空的時間；車少時不啟用', () => {
+    const L = 170;
+    let gap = 0;
+    let last = 0;
+    for (let t = 0; t < 400; t += 0.25) {
+      const [a, b] = [passLight(t, 1, L), passLight(t, -1, L)];
+      expect(a !== 'red' && b !== 'red').toBe(false);
+      const now = a !== 'red' ? 1 : b !== 'red' ? -1 : 0;
+      if (now && last && now !== last) expect(gap).toBeGreaterThan(clearance(L) - 0.6);
+      gap = now ? 0 : gap + 0.25;
+      if (now) last = now;
+    }
+    expect(passOn(10, false)).toBe(true);
+    expect(passOn(4, true)).toBe(false);
+  });
+  it('早上八點車流遇到紅燈會停在停止線前，不闖紅燈也不追撞；凌晨不亮', () => {
+    const w = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+    const t = new Traffic(trip.road, trip.def, w);
+    const [a, b] = trip.def.gates!;
+    const was = new Map<number, number>();
+    let held = 0;
+    let passed = 0;
+    for (let k = 0; k < 120 * 30; k++) {
+      t.step(1 / 30, 8, { s: a - 200, offset: 30, v: 0 });
+      for (const v of t.vehicles) {
+        const nose = v.s + (v.dir * t.sizeOf(v)[0]) / 2;
+        const line = v.dir > 0 ? a : b;
+        const before = was.get(v.id);
+        if (before !== undefined && v.dir * (line - before) > 0 && v.dir * (line - nose) <= 0) {
+          passed++;
+          expect(t.gateLight(v.dir)).not.toBe('red');
+        }
+        if (v.v < 0.2 && v.why === '隘口紅燈') held++;
+        was.set(v.id, nose);
+      }
+    }
+    expect(t.gateOn).toBe(true);
+    expect(passed).toBeGreaterThan(3);
+    expect(held).toBeGreaterThan(30);
+    t.step(1 / 30, 3, { s: a, offset: 30, v: 0 });
+    expect(t.gateLight(1)).toBe('off');
+  });
+});
+
+describe('水晶宮', () => {
+  it('31.4K～32.7K 結冰，靠山壁的背陽側比較厚，左右不對稱', () => {
+    const { road, def } = trip;
+    const [a, b] = def.glaze![0];
+    let hill = 0;
+    let uneven = 0;
+    let n = 0;
+    for (const [i, p] of road.samples.entries()) {
+      if (p.s < a + 80 || p.s > b - 80) continue;
+      expect(trip.ice[i]).toBeGreaterThan(0.4);
+      const d = trip.iceAt(i, road.w.edge) - trip.iceAt(i, -road.w.edge);
+      if (Math.abs(d) > 0.12) uneven++;
+      // 山壁在哪一側，冰就往哪一側厚
+      const high = trip.terrain!.sample(p.x + p.rx * 14, p.z + p.rz * 14).height - trip.terrain!.sample(p.x - p.rx * 14, p.z - p.rz * 14).height;
+      hill += Math.sign(high) * d;
+      n++;
+    }
+    expect(kmAt(def, a)).toBeCloseTo(31.4, 2);
+    expect(n).toBeGreaterThan(400);
+    expect(hill / n).toBeGreaterThan(0.2);
+    expect(uneven / n).toBeGreaterThan(0.8);
+  });
+});

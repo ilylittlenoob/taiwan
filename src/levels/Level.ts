@@ -11,12 +11,13 @@ import { buildProps } from './Props';
 import { buildFlatGround, buildRoadMesh, embankmentGeometries } from './RoadMesh';
 import type { RoadPath, RoadQuery } from './RoadPath';
 import { planProps, type EdgePlan, type Side } from './roadside';
-import { shadedIce, TerrainField } from './TerrainField';
+import { frostAt, type Ice, shadedIce, TerrainField } from './TerrainField';
 import { buildTerrain, farGeometry, tileSteps, terrainMaterials, terrainMesh, vergeGeometries } from './TerrainMesh';
 import { streamParts, LevelStream } from './Stream';
 import { landCover } from './scenery/ground';
 import { SceneryView } from './scenery/SceneryView';
-import { buildGroundCollision, buildRoadCollision } from './RoadCollision';
+import { buildGroundCollision, buildRoadCollision, buildSiteCollision } from './RoadCollision';
+import type { PassColor } from '../traffic/passLight';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import type { City } from '../city/CityData';
 import type { CityKit } from '../city/kit';
@@ -58,7 +59,7 @@ export interface StreetNet {
 
 interface LevelParts extends LevelCore {
   block: CameraBlock;
-  ice: Float32Array;
+  ice: Ice;
   echo: Float32Array;
   streams: [number, number, number][];
 }
@@ -70,7 +71,7 @@ export function* levelParts(def: LevelDefinition): Generator<void, LevelParts> {
   const { road, terrain, edges, corridor } = core;
   const block = new CameraBlock(road, corridor, edges, def.tunnels);
   yield;
-  const ice = shadedIce(road, terrain);
+  const ice = shadedIce(road, terrain, def.glaze);
   yield;
   const echo = enclosure(road, terrain);
   yield;
@@ -82,7 +83,7 @@ export class Level {
   /** 城市關卡是導航路線，會重新規劃 */
   road: RoadPath;
   readonly terrain: TerrainField | null;
-  readonly ice: Float32Array;
+  readonly ice: Ice;
   /** 沿路的山壁包圍程度 0~1（回聲）與溪溝位置，聲音用 */
   protected readonly echo: Float32Array;
   readonly streams: [number, number, number][];
@@ -138,8 +139,8 @@ export class Level {
   reflect(_gl: WebGLRenderer, _scene: Scene, _camera: PerspectiveCamera): void {}
 
   /** 取樣點的結冰程度與回聲。導航會換路線，索引可能超出原本的長度，不可直接讀陣列（讀到空值，車子的位置會變成 NaN） */
-  iceAt(i: number): number {
-    return this.ice[i] ?? 0;
+  iceAt(i: number, offset = 0): number {
+    return frostAt(this.ice, i, Math.min(1, Math.max(-1, offset / this.road.w.edge)));
   }
 
   echoAt(i: number): number {
@@ -157,6 +158,7 @@ export class Level {
     const barriers = buildRoadCollision(world, this.road, this.road.all, [], this.edges);
     const ground = this.groundGeometries();
     buildGroundCollision(world, ground);
+    if (this.terrain?.sites) buildSiteCollision(world, this.terrain.sites, (x, z) => this.corridor!.height(x, z), barriers);
     for (const g of ground) g.dispose();
     return barriers;
   }
@@ -190,8 +192,9 @@ export class Level {
   }
 
   /** 到路面邊緣的距離（路上為負）；null 表示由 road 的橫向位置判斷 */
-  shoulder(_x: number, _y: number, _z: number): number | null {
-    return null;
+  shoulder(x: number, _y: number, z: number): number | null {
+    // 停車場的鋪面和路面一樣
+    return this.terrain?.sites?.at(x, z) ? -2 : null;
   }
 
   /** 車子要放到 (x, z)：分段載入的關卡先把附近建好 */
@@ -223,7 +226,7 @@ export class Level {
       this.release = plants.dispose;
       root.add(plants.root);
       if (q.blades) root.add((this.blades = new GrassBlades(road, terrain, corridor!, def.baseAltitude ?? 0, q.blades)).root);
-      this.landmarks = buildLandmarks(def, road, q);
+      this.landmarks = buildLandmarks(def, road, q, terrain, corridor);
       root.add(this.landmarks.root);
     }
     if (q.cheapMaterials) cheapen(root);
@@ -272,7 +275,7 @@ export class Level {
     yield;
     if (q.blades) root.add((this.blades = new GrassBlades(road, terrain!, corridor!, def.baseAltitude ?? 0, q.blades)).root);
     yield;
-    this.landmarks = buildLandmarks(def, road, q);
+    this.landmarks = buildLandmarks(def, road, q, terrain, corridor);
     root.add(this.landmarks.root);
     if (q.cheapMaterials) {
       cheapen(far);
@@ -303,6 +306,11 @@ export class Level {
     this.seen.copy(camera);
     this.blades?.update(camera, jump);
     this.landmarks?.life.update(dt, camera);
+  }
+
+  /** 隨天氣與車流變的東西：雪季管制點、隘口的紅綠燈 */
+  mood(snow: number, light: (dir: 1 | -1) => PassColor): void {
+    this.landmarks?.sites?.update(snow, light);
   }
 
   /** 在隧道內的程度 0~1，洞口附近漸變 */

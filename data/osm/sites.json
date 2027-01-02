@@ -1,0 +1,325 @@
+{
+"source": "© OpenStreetMap contributors（ODbL）",
+"elements": [
+{
+"type": "node",
+"id": 1660551529,
+"lat": 24.1370571,
+"lon": 121.2758275,
+"tags": {
+"information": "board",
+"tourism": "information"
+}
+},
+{
+"type": "node",
+"id": 4271028969,
+"lat": 24.1373905,
+"lon": 121.2753388,
+"tags": {
+"information": "map",
+"name": "地圖解說牌",
+"tourism": "information"
+}
+},
+{
+"type": "node",
+"id": 12499322087,
+"lat": 24.1370653,
+"lon": 121.2762664,
+"tags": {
+"man_made": "street_cabinet",
+"street_cabinet": "power"
+}
+},
+{
+"type": "node",
+"id": 12499322088,
+"lat": 24.1372318,
+"lon": 121.2760082,
+"tags": {
+"information": "board",
+"tourism": "information"
+}
+},
+{
+"type": "node",
+"id": 12499322089,
+"lat": 24.1370715,
+"lon": 121.2759059,
+"tags": {
+"camera:mount": "pole",
+"man_made": "surveillance",
+"surveillance": "outdoor",
+"surveillance:type": "camera"
+}
+},
+{
+"type": "node",
+"id": 12499322090,
+"lat": 24.1370871,
+"lon": 121.2758087,
+"tags": {
+"historic": "memorial",
+"inscription": "武嶺 標高3275公尺",
+"memorial": "stele"
+}
+},
+{
+"type": "way",
+"id": 153345299,
+"tags": {
+"amenity": "parking",
+"fee": "no",
+"name": "武嶺停車場",
+"name:en": "Wuling Parking Lot",
+"name:zh": "武嶺停車場",
+"parking": "surface"
+},
+"geometry": [
+{
+"lat": 24.137285,
+"lon": 121.275343
+},
+{
+"lat": 24.1371995,
+"lon": 121.2760656
+},
+{
+"lat": 24.1373879,
+"lon": 121.2759642
+},
+{
+"lat": 24.1374006,
+"lon": 121.2759908
+},
+{
+"lat": 24.1376758,
+"lon": 121.2758735
+},
+{
+"lat": 24.1375257,
+"lon": 121.2756314
+},
+{
+"lat": 24.1375004,
+"lon": 121.2753076
+},
+{
+"lat": 24.137285,
+"lon": 121.275343
+}
+]
+},
+{
+"type": "way",
+"id": 237332541,
+"tags": {
+"amenity": "toilets",
+"building": "yes",
+"drinking_water": "no",
+"fee": "no",
+"toilets:disposal": "flush",
+"toilets:position": "seated;urinal;squat"
+},
+"geometry": [
+{
+"lat": 24.1369404,
+"lon": 121.2763566
+},
+{
+"lat": 24.1369311,
+"lon": 121.2762839
+},
+{
+"lat": 24.136987,
+"lon": 121.2762754
+},
+{
+"lat": 24.1369963,
+"lon": 121.2763481
+},
+{
+"lat": 24.1369404,
+"lon": 121.2763566
+}
+]
+},
+{
+"type": "way",
+"id": 237332549,
+"tags": {
+"access": "yes",
+"amenity": "toilets",
+"building": "yes",
+"fee": "no",
+"female": "yes",
+"male": "yes",
+"toilets:disposal": "flush",
+"toilets:handwashing": "yes"
+},
+"geometry": [
+{
+"lat": 24.1231751,
+"lon": 121.2721361
+},
+{
+"lat": 24.123117,
+"lon": 121.272167
+},
+{
+"lat": 24.1231561,
+"lon": 121.2722554
+},
+{
+"lat": 24.1232104,
+"lon": 121.2722265
+},
+{
+"lat": 24.1231751,
+"lon": 121.2721361
+}
+]
+},
+{
+"type": "way",
+"id": 244295299,
+"tags": {
+"access": "yes",
+"amenity": "parking",
+"fee": "no",
+"name": "停車場",
+"name:en": "Kunyang Parking Lot",
+"name:zh": "昆陽停車場",
+"parking": "surface"
+},
+"geometry": [
+{
+"lat": 24.1222768,
+"lon": 121.2724151
+},
+{
+"lat": 24.1224284,
+"lon": 121.2727865
+},
+{
+"lat": 24.122374,
+"lon": 121.2728338
+},
+{
+"lat": 24.1222243,
+"lon": 121.2728756
+},
+{
+"lat": 24.1220066,
+"lon": 121.2728665
+},
+{
+"lat": 24.1219783,
+"lon": 121.2727803
+},
+{
+"lat": 24.1220484,
+"lon": 121.2727084
+},
+{
+"lat": 24.1221463,
+"lon": 121.2725674
+},
+{
+"lat": 24.1222768,
+"lon": 121.2724151
+}
+]
+},
+{
+"type": "way",
+"id": 966135031,
+"tags": {
+"name": "武嶺瞭望臺",
+"tourism": "viewpoint"
+},
+"geometry": [
+{
+"lat": 24.1371233,
+"lon": 121.2757643
+},
+{
+"lat": 24.1370887,
+"lon": 121.2757578
+},
+{
+"lat": 24.137065,
+"lon": 121.2757533
+},
+{
+"lat": 24.1370405,
+"lon": 121.27591
+},
+{
+"lat": 24.1370988,
+"lon": 121.2759209
+},
+{
+"lat": 24.1371233,
+"lon": 121.2757643
+}
+]
+},
+{
+"type": "way",
+"id": 1104102903,
+"tags": {
+"amenity": "parking",
+"parking": "surface"
+},
+"geometry": [
+{
+"lat": 24.1364992,
+"lon": 121.2786689
+},
+{
+"lat": 24.1364696,
+"lon": 121.2786393
+},
+{
+"lat": 24.1365289,
+"lon": 121.2784473
+},
+{
+"lat": 24.1365482,
+"lon": 121.2784233
+},
+{
+"lat": 24.1366719,
+"lon": 121.2785631
+},
+{
+"lat": 24.1364992,
+"lon": 121.2786689
+}
+]
+},
+{
+"type": "way",
+"id": 1351047887,
+"tags": {
+"highway": "steps"
+},
+"geometry": [
+{
+"lat": 24.1371459,
+"lon": 121.2757127
+},
+{
+"lat": 24.1371087,
+"lon": 121.2757183
+},
+{
+"lat": 24.1370887,
+"lon": 121.2757578
+}
+]
+}
+]
+}

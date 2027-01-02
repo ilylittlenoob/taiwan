@@ -1,7 +1,8 @@
 import { clamp, lerp, smoothstep } from '../core/math';
 import { WULING_AFTERNOON, WULING_DAWN, WULING_NIGHT, WULING_WINTER, descend, type EnvironmentPreset } from '../env/presets';
 import { RoadPath } from './RoadPath';
-import type { Building, Checkpoint, LevelDefinition, LevelMode, Lot } from './types';
+import { gatesOn, sitesOn } from './sites';
+import { sAtKm, type Building, type Checkpoint, type LevelDefinition, type LevelMode, type Lot } from './types';
 
 /** tools/build-wuling-full.mjs 的輸出格式 */
 export interface WulingFullRoad {
@@ -81,6 +82,7 @@ export function buildWulingFull(data: WulingFullRoad, chunks: Map<string, Uint16
   const { macro, far } = terrainSampler(data, chunks, farBin);
   const road = new RoadPath(data.points, false);
   const { places } = data;
+  const origin: [number, number] = [data.origin.x, data.origin.y];
   const lot = (kind: Lot['kind'], place: { name: string; s: number }, length: number, depth: number): Lot => {
     const i = road.nearestS(place.s);
     const drop = (side: 1 | -1) => {
@@ -104,7 +106,7 @@ export function buildWulingFull(data: WulingFullRoad, chunks: Map<string, Uint16
     macro,
     terrain: { margin: 1300, blend: [35, 110], rough: 3, far: { size: 13000, cell: 100, height: far } },
     baseAltitude: data.origin.elevation,
-    origin: [data.origin.x, data.origin.y],
+    origin,
     kmStart: data.kmStart,
     kms: data.kms,
     route: '台14甲',
@@ -112,11 +114,13 @@ export function buildWulingFull(data: WulingFullRoad, chunks: Map<string, Uint16
       lot('rest', places.qingjing, 60, 16),
       lot('viewpoint', places.cuifeng, 46, 14),
       lot('viewpoint', places.yuanfeng, 50, 15),
-      lot('rest', places.kunyang, 46, 14),
-      lot('summit', { name: places.wuling.name, s: end }, 74, 24),
     ],
+    sites: sitesOn(road, origin),
+    gates: gatesOn(road, origin),
+    glaze: [[sAtKm(data, 31.4), sAtKm(data, 32.7)]],
+    closure: { s: sAtKm(data, 18), dir: 1, text: '18K～41.5K' },
     highway: true,
-    signs: { route: '14甲', speedLimit: 40, altitudeStep: 100, summit: { title: '武　嶺', subtitle: '3275 M' } },
+    signs: { route: '14甲', speedLimit: 40, altitudeStep: 100 },
     stream: { section: 500 },
     checkpoints,
     segments: [

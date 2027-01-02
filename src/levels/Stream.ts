@@ -9,7 +9,7 @@ import type { Quality } from '../core/quality';
 import { buildingKit, buildingSection, type BuildingKit } from './Buildings';
 import type { Level } from './Level';
 import { propSteps } from './Props';
-import { buildGroundCollision, buildRoadCollision } from './RoadCollision';
+import { buildGroundCollision, buildRoadCollision, buildSiteCollision } from './RoadCollision';
 import { roadKit, roadSteps, type RoadKit } from './RoadMesh';
 import type { Span } from './RoadPath';
 import { planProps, type RoadProp } from './roadside';
@@ -381,6 +381,8 @@ export class LevelStream {
       const lots = this.level.def.motorway ? lotSurfaces(road, this.level.def.lots ?? [], s.span) : [];
       made.push(...buildGroundCollision(p.world, lots));
       for (const g of lots) g.dispose();
+      const { sites } = this.level.terrain!;
+      if (sites) made.push(...buildSiteCollision(p.world, sites, (x, z) => corridor!.height(x, z), p.barriers, s.span));
       const ground = s.verge ?? vergeGeometries(corridor!, s.span);
       made.push(...buildGroundCollision(p.world, ground));
       if (ground !== s.verge) for (const g of ground) g.dispose();

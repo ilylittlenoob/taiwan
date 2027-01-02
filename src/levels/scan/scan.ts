@@ -83,7 +83,7 @@ export const LIMITS = {
 } as const;
 
 const GROUND = new Set(['tile', 'far', 'verge', 'flat']);
-const SOLID = new Set(['road', 'tile', 'far', 'verge', 'flat', 'wall', 'concrete', 'gutter']);
+const SOLID = new Set(['road', 'pad', 'tile', 'far', 'verge', 'flat', 'wall', 'concrete', 'gutter']);
 
 export interface ScanOptions {
   /** 遊戲內掃描時直接用已建好的資料 */
@@ -115,6 +115,11 @@ export function scanLevel(def: LevelDefinition, opts: ScanOptions = {}): ScanRes
       p.geometry.dispose();
     }
   } else for (const g of embankmentGeometries(road)) index.addGeometry(g, 'flat');
+  const sites = terrain?.sites;
+  const surface = (x: number, z: number) => corridor!.height(x, z);
+  if (sites && corridor)
+    for (const s of sites.list)
+      for (const f of sites.solids(s, surface).faces) index.addMesh(new Float32Array(f.pos), new Uint32Array(f.idx), 'pad');
   debug.index = index;
   debug.corridor = corridor;
   debug.road = road;
@@ -171,7 +176,7 @@ export function scanLevel(def: LevelDefinition, opts: ScanOptions = {}): ScanRes
   }
 
   // ── 5. 物件浮空或埋入、6. 物件擋路 ──
-  const ice = shadedIce(road, terrain);
+  const ice = shadedIce(road, terrain, def.glaze);
   const props = planProps(road, def, { edges, ice });
   const lanes = new LaneIndex(road);
   // 物件底部有一點面積，取周圍幾點中最高的面
@@ -194,6 +199,34 @@ export function scanLevel(def: LevelDefinition, opts: ScanOptions = {}): ScanRes
     if (g - y > LIMITS.buried) found.add('buried', 'red', s, x, y, z, g - y, 'm', `${name}埋進地裡 ${(g - y).toFixed(2)} m`, true, { key: propKey(p), dy: g - y });
     if (lanes.inLane(x, y, z, p.index)) found.add('intrude', 'red', s, x, y, z, 0, 'm', `${name}在車道上`, true);
   }
+  // 景點的鋪面：地形不可以穿出來；設施要站在鋪面上，不可以伸進車道
+  if (sites && corridor)
+    for (const site of sites.list) {
+      for (const p of site.pads)
+        for (let x = p.box[0]; x < p.box[2]; x += 0.7)
+          for (let z = p.box[1]; z < p.box[3]; z += 0.7) {
+            const at = sites.at(x, z);
+            const high = at?.pad === p && index.top(x, z, GROUND);
+            if (high && high.y > at.y + 0.02) found.add('terrain', 'red', road.nearest(x, z).sample.s, x, high.y, z, high.y - at.y, 'm', `${site.name}（${p.id}）地形穿出鋪面 ${(high.y - at.y).toFixed(2)} m`);
+          }
+      for (const t of site.stairs)
+        for (const s of t.steps) {
+          const high = index.top(s.x, s.z, GROUND);
+          if (high && high.y > s.y) found.add('terrain', 'red', road.nearest(s.x, s.z).sample.s, s.x, high.y, s.z, high.y - s.y, 'm', `${site.name}地形穿出階梯`);
+        }
+      for (const o of [...site.spots, ...site.blocks.map((b) => ({ ...b, free: b.foot }))]) {
+        const [x, y, z] = o.at;
+        const g = index.top(x, z, SOLID)?.y;
+        const s = road.nearest(x, z).sample.s;
+        if (g === undefined) continue;
+        if (y - g > ('free' in o ? o.free : LIMITS.float)) found.add('float', 'red', s, x, y, z, y - g, 'm', `${site.name}${o.name}浮空 ${(y - g).toFixed(2)} m`);
+        if (g - y > LIMITS.buried) found.add('buried', 'red', s, x, y, z, g - y, 'm', `${site.name}${o.name}埋進地裡 ${(g - y).toFixed(2)} m`);
+      }
+      for (const b of sites.solids(site, surface).boxes) {
+        const [x, y, z] = b.center;
+        if (lanes.inLane(x, y - b.half[1], z, road.nearest(x, z).index)) found.add('intrude', 'red', road.nearest(x, z).sample.s, x, y, z, 0, 'm', `${site.name}的設施在車道上`);
+      }
+    }
   // 隧道：洞身裡與洞口前 15 m，拱圈內不能有地形或路緣坡面
   const per = road.length / road.segments;
   for (const [a, b] of def.tunnels ?? []) {

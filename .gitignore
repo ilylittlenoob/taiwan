@@ -20,3 +20,5 @@ data/anime/
 data/osm/lanes-*.json
 # 可以重新產生（tools/world/build-roads.py）
 /data/world
+# 使用者的景點參考照片，只用來對照，不提交
+/refs

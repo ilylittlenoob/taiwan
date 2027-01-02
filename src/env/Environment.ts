@@ -144,6 +144,7 @@ export class Environment {
       } else {
         // 晴天的霧帶約每 600 m 一段，隨時間沿路飄移；接近終點時散開，留下展望
         const wave = Math.sin((f.s - 330 + this.time * 2.5) / 95);
+        // （沿路的景點也一樣）
         target = smoothstep(0.7, 1, wave) * smoothstep(120, 320, f.remaining) * 0.6;
       }
       // 跨海拔的長路：在雲海上方照舊，穿過雲層時伸手不見五指，到了雲下就散開

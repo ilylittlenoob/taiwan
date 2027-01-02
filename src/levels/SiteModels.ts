@@ -1,0 +1,307 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { rng } from '../core/math';
+import type { Quality } from '../core/quality';
+import { weathered } from '../env/atmosphere';
+import type { PassColor } from '../traffic/passLight';
+import { tint } from './geometry';
+import { panel } from './Props';
+import type { RoadPath } from './RoadPath';
+import { CURB, type Sites, type Spot, type Surface, type Vec } from './sites';
+import { rockDetail } from './surfaceTextures';
+import type { LevelDefinition } from './types';
+
+/**
+ * 沿路景點的畫面。現在是「位置配置」階段：鋪面、擋土牆、欄杆、階梯是實際的輪廓與高度，
+ * 公廁、告示牌、標高牌是簡單的量體。正式的模型做好後，標高牌換掉 mounts 裡的內容就好。
+ */
+export interface SiteModels {
+  root: THREE.Group;
+  /** 可替換的掛載點（例如 sign-3275）：y = 0 是平台面，+Z 是正面 */
+  mounts: Map<string, THREE.Group>;
+  /** 停著的車、遊客 */
+  cars: THREE.Matrix4[];
+  people: THREE.Matrix4[];
+  /** snow 0~1：雪季管制點只在有雪或結冰時出現 */
+  update(snow: number, light: (dir: 1 | -1) => PassColor): void;
+}
+
+const FONT = '"Noto Sans TC","Microsoft JhengHei",sans-serif';
+const COLORS = { green: 0x18f070, yellow: 0xffb010, red: 0xff2414 } as const;
+const DARK = 0x3a3d40;
+
+export function buildSites(sites: Sites, road: RoadPath, def: LevelDefinition, ground: (x: number, z: number) => number, q: Quality): SiteModels {
+  const root = new THREE.Group();
+  const mounts = new Map<string, THREE.Group>();
+  const cars: THREE.Matrix4[] = [];
+  const people: THREE.Matrix4[] = [];
+  const r = rng(3275);
+  const rock = q.road ? rockDetail() : null;
+  const stone = weathered(new THREE.MeshStandardMaterial({ color: rock ? 0xa09d94 : 0x8f8c84, roughness: 0.95, side: THREE.DoubleSide }), 'object', rock ? { rock } : {});
+  if (rock) stone.userData.textures = [rock];
+  const asphalt = weathered(new THREE.MeshStandardMaterial({ color: 0x4d4e52, roughness: 0.92 }), 'object');
+  const floor = weathered(new THREE.MeshStandardMaterial({ color: 0xa5a39c, roughness: 0.85 }), 'object');
+  const wood = weathered(new THREE.MeshStandardMaterial({ color: 0x7b5a3b, roughness: 0.9 }), 'object');
+  const paint = weathered(new THREE.MeshStandardMaterial({ color: 0xe2e2dc, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), 'object');
+  const solid = weathered(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75 }), 'object');
+  const add = (g: THREE.BufferGeometry, m: THREE.Material, cast = true) => {
+    const o = new THREE.Mesh(g, m);
+    o.receiveShadow = true;
+    o.castShadow = cast;
+    root.add(o);
+    return o;
+  };
+  const mesh = (s: Surface, y?: (x: number, z: number) => number) => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(s.pos, 3));
+    g.setIndex(s.idx);
+    g.computeVertexNormals();
+    if (y) {
+      // 出入口的鋪面和主體是分開的兩片：法線由高度算，接縫才看不出來
+      const n = g.attributes.normal;
+      for (let i = 0; i < n.count; i++) {
+        const [x, z] = [s.pos[i * 3], s.pos[i * 3 + 2]];
+        const [u, v] = [y(x - 0.5, z) - y(x + 0.5, z), y(x, z - 0.5) - y(x, z + 0.5)];
+        const l = Math.hypot(u, 1, v);
+        n.setXYZ(i, u / l, 1 / l, v / l);
+      }
+    }
+    return g;
+  };
+  const parts: THREE.BufferGeometry[] = [];
+  const box = (w: number, h: number, d: number, color: number, at: THREE.Matrix4) => {
+    const g = tint(new THREE.BoxGeometry(w, h, d).toNonIndexed(), color).applyMatrix4(at);
+    g.deleteAttribute('uv');
+    parts.push(g);
+  };
+  /** 從 a 到 b 的長條，中心比兩端高 lift */
+  const M = new THREE.Matrix4();
+  const beam = (a: Vec, b: Vec, lift: number, w: number, h: number, color: number, pad = 0.02) => {
+    const d = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    const l = d.length();
+    M.makeRotationFromEuler(new THREE.Euler(-Math.asin(d.y / l), Math.atan2(d.x, d.z), 0, 'YXZ')).setPosition((a[0] + b[0]) / 2, (a[1] + b[1]) / 2 + lift, (a[2] + b[2]) / 2);
+    box(w, h, l + pad, color, M);
+  };
+  const put = (x: number, y: number, z: number, yaw: number) => new THREE.Matrix4().makeRotationY(yaw).setPosition(x, y, z);
+
+  for (const site of sites.list) {
+    for (const p of site.pads) {
+      add(mesh(sites.surface(p), p.y), p.kind === 'parking' ? asphalt : p.kind === 'deck' ? wood : floor, false).userData.site = p.id;
+      // 擋土牆：由鋪面邊緣往下到地面
+      const walls: number[] = [];
+      for (const w of sites.rims(p, ground)) {
+        const [a, b] = [w.a, w.b];
+        walls.push(...a, b[0], w.foot, b[2], ...b, ...a, a[0], w.foot, a[2], b[0], w.foot, b[2]);
+        if (w.low && !p.raised) beam(a, b, CURB.height / 2, CURB.half * 2, CURB.height, 0x96938a, 0.1);
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(walls, 3));
+      g.computeVertexNormals();
+      add(g, p.kind === 'deck' ? wood : stone);
+    }
+    // 停車格：兩側與底端的白線
+    const lines: number[] = [];
+    for (const b of site.bays) {
+      const y = (x: number, z: number) => (sites.at(x, z, 1)?.y ?? 0) + 0.02;
+      const [s, c] = [Math.sin(b.yaw), Math.cos(b.yaw)];
+      const at = (u: number, v: number): Vec => {
+        const [x, z] = [b.x + u * c + v * s, b.z - u * s + v * c];
+        return [x, y(x, z), z];
+      };
+      const strip = (u0: number, v0: number, u1: number, v1: number) => {
+        const n = Math.ceil(Math.hypot(u1 - u0, v1 - v0));
+        for (let k = 0; k < n; k++) {
+          const [lx, lz] = [Math.abs(u1 - u0) > Math.abs(v1 - v0) ? 0 : 0.05, Math.abs(u1 - u0) > Math.abs(v1 - v0) ? 0.05 : 0];
+          const q0 = [u0 + ((u1 - u0) * k) / n, v0 + ((v1 - v0) * k) / n];
+          const q1 = [u0 + ((u1 - u0) * (k + 1)) / n, v0 + ((v1 - v0) * (k + 1)) / n];
+          const [A, B, C, D] = [at(q0[0] - lx, q0[1] - lz), at(q1[0] - lx, q1[1] + lz), at(q1[0] + lx, q1[1] + lz), at(q0[0] + lx, q0[1] - lz)];
+          lines.push(...A, ...B, ...C, ...A, ...C, ...D);
+        }
+      };
+      strip(-1.25, -2.5, -1.25, 2.5);
+      strip(1.25, -2.5, 1.25, 2.5);
+      if (b.taken) {
+        const [f, k] = [at(0, 1.4), at(0, -1.4)];
+        const [l, m] = [at(0.8, 0), at(-0.8, 0)];
+        const fz = new THREE.Vector3(f[0] - k[0], f[1] - k[1], f[2] - k[2]).normalize();
+        const fx = new THREE.Vector3(l[0] - m[0], l[1] - m[1], l[2] - m[2]).normalize();
+        const up = new THREE.Vector3().crossVectors(fz, fx).normalize();
+        fx.crossVectors(up, fz);
+        cars.push(new THREE.Matrix4().makeBasis(fx, up, fz).setPosition(b.x, at(0, 0)[1] - 0.02, b.z));
+      }
+    }
+    if (lines.length) {
+      const g = new THREE.BufferGeometry();
+      // 朝上的三角形
+      for (let i = 0; i < lines.length; i += 9) {
+        const n = (lines[i + 5] - lines[i + 2]) * (lines[i + 6] - lines[i]) - (lines[i + 3] - lines[i]) * (lines[i + 8] - lines[i + 2]);
+        if (n < 0) for (let k = 0; k < 3; k++) [lines[i + 3 + k], lines[i + 6 + k]] = [lines[i + 6 + k], lines[i + 3 + k]];
+      }
+      g.setAttribute('position', new THREE.Float32BufferAttribute(lines, 3));
+      g.computeVertexNormals();
+      add(g, paint, false);
+    }
+    for (const t of site.stairs)
+      for (const s of t.steps) {
+        const foot = Math.min(ground(s.x, s.z), s.y - 0.3) - 0.5;
+        box(t.width, s.y - foot, s.depth + 0.06, 0x9c9a93, put(s.x, (s.y + foot) / 2, s.z, s.yaw));
+      }
+    for (const f of site.rails)
+      for (const { a, b } of f.runs) {
+        const color = f.wood ? 0x6b4a2c : DARK;
+        const w = f.wood ? 0.09 : 0.05;
+        for (const h of [0.4, 0.75, 1.1]) beam(a, b, h, w, w, color);
+        box(w * 1.3, 1.12, w * 1.3, color, put(a[0], a[1] + 0.56, a[2], Math.atan2(b[0] - a[0], b[2] - a[2])));
+      }
+    for (const b of site.blocks) {
+      const [x, y, z] = b.at;
+      const [w, h, d] = b.size;
+      box(w, h + b.foot, d, 0xb8b2a4, put(x, y + (h - b.foot) / 2, z, b.yaw));
+      box(w + 0.9, 0.22, d + 0.9, 0x4a5a50, put(x, y + h + 0.1, z, b.yaw));
+      const t = sign(1.6, 0.5, [b.name], '#1d4f8f', '#fff');
+      // 牌子掛在離路較近的長邊
+      const n = road.nearest(x, z).sample;
+      const face = [0, Math.PI / 2, Math.PI, -Math.PI / 2].map((k) => b.yaw + k).sort((p, o) => Math.sin(o) * (n.x - x) + Math.cos(o) * (n.z - z) - Math.sin(p) * (n.x - x) - Math.cos(p) * (n.z - z))[0];
+      const half = Math.abs(Math.sin(face - b.yaw)) > 0.5 ? w / 2 : d / 2;
+      t.position.set(x + Math.sin(face) * (half + 0.06), y + h - 0.6, z + Math.cos(face) * (half + 0.06));
+      t.rotation.y = face;
+      root.add(t);
+    }
+    for (const s of site.spots) spot(s);
+    // 遊客：平台上與停車場靠路的一側
+    for (const p of site.pads) {
+      if (p.kind === 'yard') continue;
+      const want = Math.round((p.kind === 'platform' ? 12 : 8) * q.props);
+      for (let n = 0, tries = 0; n < want && tries < 200; tries++) {
+        const [x, z] = [p.box[0] + r() * (p.box[2] - p.box[0]), p.box[1] + r() * (p.box[3] - p.box[1])];
+        const hit = sites.at(x, z);
+        if (hit?.pad !== p || !clearOf(x, z, site.bays) || site.spots.some((o) => Math.hypot(o.at[0] - x, o.at[2] - z) < 1.3)) continue;
+        // 離邊緣至少半公尺
+        if ([[0.6, 0], [-0.6, 0], [0, 0.6], [0, -0.6]].some(([u, v]) => sites.at(x + u, z + v)?.pad !== p)) continue;
+        people.push(put(x, hit.y, z, r() * 6.28));
+        n++;
+      }
+    }
+  }
+
+  function spot(s: Spot): void {
+    const [x, y, z] = s.at;
+    const at = (u: number, h: number, v: number) => put(x + u * Math.cos(s.yaw) + v * Math.sin(s.yaw), y + h, z - u * Math.sin(s.yaw) + v * Math.cos(s.yaw), s.yaw);
+    if (s.kind === 'mount') {
+      const g = new THREE.Group();
+      g.position.set(x, y, z);
+      g.rotation.y = s.yaw;
+      g.name = s.id;
+      const t = sign(1.8, 0.9, ['武嶺亭', '標高牌預定位置'], '#f2f0e8', '#333');
+      t.position.set(0, 1, 0.04);
+      g.add(t);
+      mounts.set(s.id, g);
+      root.add(g);
+      for (const u of [-0.7, 0.7]) box(0.07, 1.4, 0.07, DARK, at(u, 0.7, -0.03));
+    } else if (s.kind === 'camera') {
+      box(0.11, 4.2, 0.11, 0x8c9296, at(0, 2.1, 0));
+      box(0.09, 0.09, 0.7, 0x8c9296, at(0, 4.15, 0.3));
+      box(0.17, 0.17, 0.36, 0xe8e8e4, at(0, 4.02, 0.62));
+      box(0.34, 0.45, 0.2, 0xd8d8d2, at(0, 1.5, -0.14));
+    } else if (s.kind === 'cabinet') box(0.8, 1.3, 0.4, 0x8a9a8c, at(0, 0.65, 0));
+    else if (s.kind === 'bench') {
+      box(1.8, 0.07, 0.46, 0x7b5a3b, at(0, 0.42, 0));
+      for (const u of [-0.7, 0.7]) box(0.1, 0.4, 0.4, 0x6a6762, at(u, 0.2, 0));
+    } else {
+      const t = sign(1.4, 0.9, [s.name], '#4a2d17', '#f6ecd4');
+      t.position.set(x + 0.05 * Math.sin(s.yaw), y + 1.25, z + 0.05 * Math.cos(s.yaw));
+      t.rotation.y = s.yaw;
+      root.add(t);
+      for (const u of [-0.55, 0.55]) box(0.08, 1.6, 0.08, 0x5a4028, at(u, 0.8, 0));
+    }
+  }
+
+  // 隘口的管制紅綠燈：各立在來車的右側路肩
+  const lamps: { dir: 1 | -1; color: keyof typeof COLORS; mat: THREE.MeshBasicMaterial }[] = [];
+  if (def.gates)
+    for (const [k, dir] of [[0, 1], [1, -1]] as const) {
+      const i = road.nearestS(def.gates[k] + dir * 3);
+      const p = road.at(i);
+      const [x, y, z] = road.point(i, dir * (road.w.rail + 0.35));
+      const yaw = Math.atan2(-p.fx * dir, -p.fz * dir);
+      const at = (u: number, h: number, v: number) => put(x + u * Math.cos(yaw) + v * Math.sin(yaw), y + h, z - u * Math.sin(yaw) + v * Math.cos(yaw), yaw);
+      box(0.14, 3.9, 0.14, 0x8c9296, at(0, 1.75, -0.12));
+      box(0.42, 1.2, 0.2, 0x1c2422, at(0, 3.1, 0));
+      (['red', 'yellow', 'green'] as const).forEach((color, n) => {
+        const mat = new THREE.MeshBasicMaterial({ color: 0x141614, toneMapped: false });
+        const o = new THREE.Mesh(new THREE.CircleGeometry(0.15, 20), mat);
+        o.applyMatrix4(at(0, 3.47 - n * 0.37, 0.11));
+        root.add(o);
+        lamps.push({ dir, color, mat });
+      });
+      const t = sign(1.1, 0.5, ['壅塞時管制'], '#f0c020', '#111');
+      t.applyMatrix4(at(0, 2.05, 0.02));
+      root.add(t);
+      // 停止線
+      const line = new THREE.BufferGeometry();
+      const j = road.nearestS(def.gates[k]);
+      const [o0, o1] = [dir * 0.25, dir * road.w.lane];
+      const L = [road.point(j, o0, 0.014), road.point(j, o1, 0.014)];
+      const f = road.at(j);
+      const e = (v: Vec, d: number): Vec => [v[0] + f.fx * d, v[1], v[2] + f.fz * d];
+      const c = [e(L[0], -0.2), e(L[1], -0.2), e(L[1], 0.2), e(L[0], 0.2)];
+      line.setAttribute('position', new THREE.Float32BufferAttribute((dir > 0 ? [0, 3, 2, 0, 2, 1] : [0, 1, 2, 0, 2, 3]).flatMap((n) => c[n]), 3));
+      line.computeVertexNormals();
+      if (line.attributes.normal.getY(0) < 0) line.attributes.position.array.reverse();
+      line.computeVertexNormals();
+      add(line, paint, false);
+    }
+
+  // 雪季管制點：收在路肩的柵欄與告示，有雪才出現
+  const winter = new THREE.Group();
+  if (def.closure) {
+    const i = road.nearestS(def.closure.s);
+    const p = road.at(i);
+    const { dir } = def.closure;
+    const yaw = Math.atan2(-p.fx * dir, -p.fz * dir);
+    for (const side of [1, -1]) {
+      // 柵欄平常收起來：沿著路邊放，不擋車道
+      const [x, y, z] = road.point(i, side * (road.w.rail - 0.35));
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.9, 3), new THREE.MeshStandardMaterial({ color: 0xd8401c, roughness: 0.6 }));
+      bar.position.set(x + p.fx * 2, y + 0.5, z + p.fz * 2);
+      bar.rotation.y = yaw;
+      bar.castShadow = true;
+      winter.add(bar);
+    }
+    const [x, y, z] = road.point(i, dir * (road.w.rail + 0.1));
+    const t = sign(1.9, 1.3, ['雪季管制', def.closure.text, '加掛雪鏈通行'], '#b3261e', '#fff');
+    t.position.set(x, y + 2, z);
+    t.rotation.y = yaw;
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.2, 0.1), new THREE.MeshStandardMaterial({ color: 0x8c9296, roughness: 0.5 }));
+    post.position.set(x - Math.sin(yaw) * 0.06, y + 0.95, z - Math.cos(yaw) * 0.06);
+    winter.add(t, post);
+    winter.visible = false;
+    root.add(winter);
+  }
+
+  if (parts.length) add(mergeGeometries(parts)!, solid);
+  let shown = '';
+  return {
+    root, mounts, cars, people,
+    update: (snow, light) => {
+      winter.visible = snow > 0.08;
+      const now = `${light(1)} ${light(-1)}`;
+      if (now === shown) return;
+      shown = now;
+      for (const l of lamps) l.mat.color.setHex(light(l.dir) === l.color ? COLORS[l.color] : 0x141614);
+    },
+  };
+}
+
+const clearOf = (x: number, z: number, bays: { x: number; z: number }[]) => !bays.some((b) => Math.hypot(b.x - x, b.z - z) < 2.9);
+
+function sign(w: number, h: number, lines: string[], back: string, ink: string): THREE.Group {
+  return panel(w, h, (g, W, H) => {
+    g.fillStyle = back;
+    g.fillRect(0, 0, W, H);
+    g.fillStyle = ink;
+    const size = Math.min((H / lines.length) * 0.62, (W * 0.9) / Math.max(...lines.map((l) => l.length)));
+    g.font = `700 ${Math.round(size)}px ${FONT}`;
+    lines.forEach((l, i) => g.fillText(l, W / 2, ((i + 0.5) / lines.length) * H + 4, W * 0.94));
+  });
+}

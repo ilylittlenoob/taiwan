@@ -7,6 +7,7 @@ import { DECALS, planDecals } from './decals';
 import { freeMaterial, grain, instanced, ribbon, type Vec3 } from './geometry';
 import { asphaltCracks, asphaltGrain, decalAtlas, gutterTexture, rockDetail, stoneWall } from './surfaceTextures';
 import { type RoadPath, type Span } from './RoadPath';
+import { frostAt, type Ice } from './TerrainField';
 import type { Decal } from './decals';
 import { weathered } from '../env/atmosphere';
 import { runs, type EdgePlan, type Side } from './roadside';
@@ -37,7 +38,7 @@ const RAIL_PROFILE: [number, number][] = [
 export const roadSurface = (road: RoadPath, span: Span = road.all) => ribbon(road, (i) => [-road.w.edge, 0, road.w.edge].map((o) => road.point(i, o)), span.from, span.to);
 
 /** 路面、標線，以及依 edges 配置的護欄與駁坎。 */
-export function buildRoadMesh(road: RoadPath, edges: Record<Side, EdgePlan>, ice: Float32Array, ditch: boolean, q: Quality): THREE.Group {
+export function buildRoadMesh(road: RoadPath, edges: Record<Side, EdgePlan>, ice: Ice, ditch: boolean, q: Quality): THREE.Group {
   return roadSection(road, edges, ice, ditch, q, roadKit(q), road.all);
 }
 
@@ -136,7 +137,7 @@ export function roadKit(q: Quality): RoadKit {
 export const roadSection = (...args: Parameters<typeof roadSteps>): THREE.Group => drain(roadSteps(...args));
 
 /** 分步：行駛中載入時每幀做一點；group 是要放進去的群組 */
-export function* roadSteps(road: RoadPath, edges: Record<Side, EdgePlan>, ice: Float32Array, ditch: boolean, q: Quality, kit: RoadKit, span: Span, group = new THREE.Group()): Generator<Step, THREE.Group> {
+export function* roadSteps(road: RoadPath, edges: Record<Side, EdgePlan>, ice: Ice, ditch: boolean, q: Quality, kit: RoadKit, span: Span, group = new THREE.Group()): Generator<Step, THREE.Group> {
   const add = (g: THREE.BufferGeometry, m: THREE.Material, cast = false) => {
     const mesh = new THREE.Mesh(g, m);
     mesh.receiveShadow = true;
@@ -146,7 +147,10 @@ export function* roadSteps(road: RoadPath, edges: Record<Side, EdgePlan>, ice: F
   };
   const surface = roadSurface(road, span);
   const frost = new Float32Array(surface.attributes.position.count);
-  for (let i = 0; i < frost.length; i++) frost[i] = ice[road.wrap(span.from + Math.floor(i / 3))];
+  for (let i = 0; i < frost.length; i++) {
+    const k = road.wrap(span.from + Math.floor(i / 3));
+    frost[i] = frostAt(ice, k, (i % 3) - 1);
+  }
   surface.setAttribute('ice', new THREE.BufferAttribute(frost, 1));
   add(surface, kit.asphalt).userData.timer = '路面';
   yield;

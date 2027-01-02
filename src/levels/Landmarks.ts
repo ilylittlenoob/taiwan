@@ -7,12 +7,17 @@ import { weathered } from '../env/atmosphere';
 import { instanced, ribbon, tint, type Vec3 } from './geometry';
 import { panel } from './Props';
 import { type RoadPath, type Span } from './RoadPath';
+import type { Corridor } from './Corridor';
+import { buildSites, type SiteModels } from './SiteModels';
+import type { TerrainField } from './TerrainField';
 import type { LevelDefinition, Lot } from './types';
 
 export interface Landmarks {
   root: THREE.Group;
   /** 遊客、機車、停著的車、單車騎士（材質自己處理畫質，不經過 cheapen） */
   life: Wayside;
+  /** 依真實輪廓配置的景點 */
+  sites: SiteModels | null;
 }
 
 const paint = (geo: THREE.BufferGeometry, c: number) => tint(geo.index ? geo.toNonIndexed() : geo, c);
@@ -38,7 +43,7 @@ export function lotSurfaces(road: RoadPath, lots: Lot[], span: Span = road.all):
 }
 
 /** 停車場、建築、石碑、登山口、遊客、機車、單車騎士與施工路段。全是佈景，沒有碰撞。 */
-export function buildLandmarks(def: LevelDefinition, road: RoadPath, q: Quality): Landmarks {
+export function buildLandmarks(def: LevelDefinition, road: RoadPath, q: Quality, terrain: TerrainField | null = null, corridor: Corridor | null = null): Landmarks {
   const root = new THREE.Group();
   const solid = weathered(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 }), 'object');
   const asphalt = weathered(new THREE.MeshStandardMaterial({ color: 0x4d4e52, roughness: 0.92 }), 'object');
@@ -80,7 +85,7 @@ export function buildLandmarks(def: LevelDefinition, road: RoadPath, q: Quality)
       line.rotation.y = Math.atan2(s.rx, s.rz);
       if (r() < 0.45 * q.props) crowd.sedan.push(put(k, lot.depth - 3, facing(k) + (r() < 0.5 ? Math.PI : 0)));
     }
-    const people = Math.round((lot.kind === 'summit' ? 26 : 9) * q.props);
+    const people = Math.round(9 * q.props);
     for (let n = 0; n < people; n++) crowd.person.push(put(Math.round(from + r() * (to - from)), 1 + r() * (lot.depth - 7), r() * 6.28));
     for (let n = 0; n < people / 3; n++) crowd.scooter.push(put(Math.round(from + 2 + n * 0.8), 1.2, facing(from) + 1.2 + r() * 0.2));
 
@@ -174,26 +179,14 @@ export function buildLandmarks(def: LevelDefinition, road: RoadPath, q: Quality)
       fuel.position.set(...at(fi, 22, 0.05));
       fuel.rotation.y = facing(fi);
       root.add(fuel);
-    } else {
-      // 武嶺石碑
-      const stone = new THREE.DodecahedronGeometry(1, 1).scale(1.25, 1.7, 0.42);
-      const p = stone.attributes.position;
-      for (let i = 0; i < p.count; i++) p.setZ(i, p.getZ(i) * (0.85 + 0.25 * Math.abs(Math.sin(p.getX(i) * 5 + p.getY(i) * 3))));
-      stone.computeVertexNormals();
-      mesh(merge([paint(stone.translate(0, 1.7, 0), 0x8d8a83), box(3.4, 0.36, 1.5, 0, 0.18, 0, 0x6d6a64)]), solid, model);
-      const text = panel(1.5, 2.3, (g, w, h) => {
-        g.fillStyle = '#b3261e';
-        g.font = '900 300px "Noto Serif TC","Microsoft JhengHei",serif';
-        g.fillText('武', w / 2, h * 0.24);
-        g.fillText('嶺', w / 2, h * 0.6);
-        g.font = '700 116px Arial,sans-serif';
-        g.fillText('3275M', w / 2, h * 0.86);
-      });
-      text.position.set(0, 1.75, 0.5);
-      model.add(text);
-      place(Math.min(c + 8, road.segments - 14), 2.4);
-      model.rotation.y += lot.side * 0.9; // 轉向來車方向，開上來就看得到正面
     }
+  }
+
+  const sites = terrain?.sites && corridor ? buildSites(terrain.sites, road, def, (x, z) => corridor.height(x, z), q) : null;
+  if (sites) {
+    root.add(sites.root);
+    crowd.sedan.push(...sites.cars);
+    crowd.person.push(...sites.people);
   }
 
   // 施工路段：路肩上的三角錐與警示板，不占用車道
@@ -220,7 +213,7 @@ export function buildLandmarks(def: LevelDefinition, road: RoadPath, q: Quality)
     root.add(o);
   }
   // 單車騎士貼著白線外側慢慢往上騎
-  return { root, life: new Wayside(crowd, road, def.highway ? Math.round(22 * q.props) : 0, q) };
+  return { root, sites, life: new Wayside(crowd, road, def.highway ? Math.round(22 * q.props) : 0, q) };
 }
 
 function cone(): THREE.BufferGeometry {

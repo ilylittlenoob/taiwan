@@ -1,7 +1,8 @@
 import { clamp, lerp, smoothstep } from '../core/math';
 import { BASE, WULING_AFTERNOON, WULING_DAWN, WULING_WINTER, WULING_NIGHT, descend, type EnvironmentPreset } from '../env/presets';
 import { RoadPath } from '../levels/RoadPath';
-import type { LevelDefinition, LevelMode, Lot, RoadSection } from '../levels/types';
+import { gatesOn, sitesOn } from '../levels/sites';
+import { sAtKm, type LevelDefinition, type LevelMode, type RoadSection } from '../levels/types';
 import { CHUNK, decodeGrid, heightIn, PACK, packOf, sliceOf, type Grid } from './chunks';
 import { inflate } from './network';
 
@@ -145,20 +146,12 @@ export async function loadTripLeg(id: string, k: number): Promise<LevelDefinitio
   const places = t.places.filter((p) => p.s >= from && p.s <= to);
   const nodes = points.map(([x, y, h]) => [x - ox, h - DATUM, oy - y] as [number, number, number]);
   const macro = (x: number, z: number) => ground(ox + x, oy - z) - DATUM;
-  // 第一段和台14甲全程重疊：昆陽、武嶺的停車場要在同樣的位置（src/levels/wulingFull.ts）
-  const lots: Lot[] = [];
-  const top = index === 0 && places.find((p) => p.key === 'wuling');
-  if (top) {
-    const road = new RoadPath(nodes, false);
-    for (const [kind, name, s, length, depth] of [['rest', '昆陽', top.s - 2167, 46, 14], ['summit', '武嶺', top.s, 74, 24]] as const) {
-      const i = road.nearestS(local(s));
-      const drop = (side: 1 | -1) => {
-        const [x, y, z] = road.point(i, side * (road.w.edge + depth / 2));
-        return Math.abs(macro(x, z) - y);
-      };
-      lots.push({ kind, name, s: local(s), side: drop(1) <= drop(-1) ? 1 : -1, length, depth });
-    }
-  }
+  const road = new RoadPath(nodes, false);
+  // 合歡山的「水晶宮」：武嶺往松雪樓的背陽下坡，冬天整段結冰
+  const crystal = roads.find((r) => r.ref === '台14甲');
+  // 雪季封閉 18K 翠峰～41.5K 大禹嶺：這一頭的管制點
+  const shut = crystal ? sAtKm(crystal, 41.5) : -1;
+  const glaze = crystal ? [[sAtKm(crystal, 31.4), sAtKm(crystal, 32.7)] as [number, number]].filter(([a, b]) => b > 0 && a < road.length && b > crystal.from && a < crystal.to) : [];
   return {
     id: tripLeg(index),
     name: t.name,
@@ -167,7 +160,10 @@ export async function loadTripLeg(id: string, k: number): Promise<LevelDefinitio
     closed: false,
     traffic: true,
     macro,
-    lots,
+    sites: sitesOn(road, [ox, oy]),
+    gates: gatesOn(road, [ox, oy]),
+    glaze,
+    closure: crystal && shut > crystal.from && shut < crystal.to ? { s: shut, dir: -1, text: '41.5K～18K' } : undefined,
     terrain: { margin: 1100, blend: [35, 110], rough: 3, far: { size: VIEW, cell: 100, height: (x, z) => ground(ox + x, oy - z, true) - DATUM } },
     baseAltitude: DATUM,
     origin: [ox, oy],

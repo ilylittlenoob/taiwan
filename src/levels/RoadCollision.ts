@@ -1,5 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import type { BufferGeometry } from 'three';
+import type { Sites } from './sites';
 import { type RoadPath, type Span } from './RoadPath';
 import type { EdgePlan, Side } from './roadside';
 
@@ -91,6 +92,27 @@ export function buildGroundCollision(world: RAPIER.World, geometries: BufferGeom
         .setFriction(0.7)
         .setCollisionGroups(groups(ROAD_GROUP, SOLID)),
     ));
+  }
+  return out;
+}
+
+/** 沿路景點的碰撞：鋪面、階梯、矮牆、欄杆、公廁、停著的車。span：這一段路負責的景點 */
+export function buildSiteCollision(world: RAPIER.World, sites: Sites, ground: (x: number, z: number) => number, barriers: Set<number>, span?: Span): RAPIER.Collider[] {
+  const out: RAPIER.Collider[] = [];
+  for (const s of sites.list) {
+    if (span && (s.index < span.from || s.index >= span.to)) continue;
+    const { faces, boxes } = sites.solids(s, ground);
+    for (const f of faces)
+      out.push(world.createCollider(
+        RAPIER.ColliderDesc.trimesh(new Float32Array(f.pos), new Uint32Array(f.idx), RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES).setFriction(0.5).setCollisionGroups(groups(ROAD_GROUP, SOLID)),
+      ));
+    for (const b of boxes) {
+      const c = world.createCollider(
+        RAPIER.ColliderDesc.cuboid(...b.half).setTranslation(...b.center).setRotation({ x: 0, y: Math.sin(b.yaw / 2), z: 0, w: Math.cos(b.yaw / 2) }).setFriction(0.3).setCollisionGroups(groups(BARRIER_GROUP, SOLID)),
+      );
+      barriers.add(c.handle);
+      out.push(c);
+    }
   }
   return out;
 }

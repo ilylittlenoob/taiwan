@@ -1,3 +1,4 @@
+import { passLight, passOn, type PassColor } from './passLight';
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import { clamp, rng } from '../core/math';
@@ -324,6 +325,7 @@ export class Traffic {
   /** player：玩家的里程、橫向位置與速度 */
   step(dt: number, hour: number, player: RoadPlayer, car: Mover | null = null): void {
     this.time += dt;
+    this.gateOn = !!this.def.gates && !this.vacant && passOn(density(hour) * Math.min(1, this.scale), this.gateOn);
     this.dt = dt;
     this.grip = clamp(player.grip ?? 1, 0.25, 1);
     const [hl, hw, w] = [(player.length ?? 4.6) / 2, (player.width ?? 1.9) / 2, player.skew ?? 0];
@@ -417,6 +419,7 @@ export class Traffic {
     }
     let a = me.stunned > 0 ? -limit : idm(me.v, v0, gap, me.v - vo, spec.accel, COMFORT, space);
     if (me.v > v0) a = Math.min(a, -clamp((me.v - v0) * 1.3, 0.15, 3.5));
+    a = Math.min(a, this.passStop(me, v0, len));
     const close = me.v - vo;
     if (close > 0 && gap < 300) {
       const need = (close * close) / (2 * Math.max(0.3, gap - space * 0.7));
@@ -441,6 +444,28 @@ export class Traffic {
     me.side += clamp(me.sideTo - me.side, -shift, shift);
     this.evade(me, list, fixed, gap, half, dt);
     if (me.detour === null) this.lanes_(me, list, { gap, vo, v0 }, dt);
+  }
+
+  /** 隘口的管制紅綠燈現在有沒有在用 */
+  gateOn = false;
+  /** 隘口的燈：沒啟用時是 off */
+  gateLight(dir: 1 | -1): PassColor {
+    const g = this.def.gates;
+    return g && this.gateOn ? passLight(this.time, dir, g[1] - g[0]) : 'off';
+  }
+
+  /** 紅燈（黃燈而且煞得住）要停在停止線前 */
+  private passStop(me: Vehicle, v0: number, len: number): number {
+    const g = this.def.gates;
+    if (!g || !this.gateOn || me.stunned > 0) return Infinity;
+    const gap = me.dir * ((me.dir > 0 ? g[0] : g[1]) - me.s) - len / 2;
+    if (gap < -0.5 || gap > 160) return Infinity;
+    const light = this.gateLight(me.dir);
+    if (light === 'green') return Infinity;
+    const need = (me.v * me.v) / (2 * Math.max(0.5, gap - 1));
+    if (light === 'yellow' ? need > 2.5 : need > BRAKE_LIMIT[me.kind] * this.grip) return Infinity;
+    me.why = '隘口紅燈';
+    return Math.min(idm(me.v, v0, Math.max(0.1, gap), me.v, KINDS[me.kind].accel, COMFORT, 1.2), need > 2.5 ? -need : Infinity);
   }
 
   /** 前方彎道（依半徑）現在最多可以開多快 */

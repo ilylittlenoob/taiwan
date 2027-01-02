@@ -1,6 +1,8 @@
 import { clamp, lerp, smoothstep } from '../core/math';
 import { WULING_AFTERNOON, WULING_DAWN, WULING_WINTER, WULING_NIGHT } from '../env/presets';
 import { RoadPath } from './RoadPath';
+import { gatesOn, sitesOn } from './sites';
+import { sAtKm } from './types';
 import type { LevelDefinition, LevelMode, Lot } from './types';
 
 /** tools/build-wuling.mjs 的輸出格式 */
@@ -9,6 +11,8 @@ export interface WulingRoad {
   origin: { x: number; y: number; elevation: number };
   heightScale: number;
   kmStart: number;
+  /** 里程對照（tools/build-kms.mjs） */
+  kms?: [number, number][];
   points: [number, number, number][];
   places: Record<'yuanfeng' | 'kunyang' | 'trailhead' | 'wuling', { name: string; s: number }>;
   peaks: { name: string; at: [number, number]; elevation: number }[];
@@ -61,7 +65,7 @@ export function buildWuling(data: WulingRoad, heights: Uint16Array): LevelDefini
     };
     return { kind, name: place.name, s: place.s, side: drop(1) <= drop(-1) ? 1 : -1, length, depth };
   };
-  const summit = { ...places.wuling, s: Math.min(places.wuling.s, road.length - 50) };
+  const origin: [number, number] = [data.origin.x, data.origin.y];
 
   return {
     id: 'wuling',
@@ -77,17 +81,20 @@ export function buildWuling(data: WulingRoad, heights: Uint16Array): LevelDefini
       far: { size: 13500, cell: 100, height: far },
     },
     baseAltitude: base,
-    origin: [data.origin.x, data.origin.y],
+    origin,
     kmStart: data.kmStart,
+    kms: data.kms,
+    glaze: data.kms && [[sAtKm(data, 31.4), sAtKm(data, 32.7)]],
     route: '台14甲',
-    lots: [lot('viewpoint', places.yuanfeng, 50, 15), lot('rest', places.kunyang, 46, 14), lot('summit', summit, 74, 24)],
+    lots: [lot('viewpoint', places.yuanfeng, 50, 15)],
+    sites: sitesOn(road, origin),
+    gates: gatesOn(road, origin),
     trailheads: [{ name: places.trailhead.name, s: places.trailhead.s }],
     highway: true,
     signs: {
       route: '14甲',
       speedLimit: 40,
       altitudeStep: 100,
-      summit: { title: '武　嶺', subtitle: '3275 M' },
     },
     modes: WULING_MODES,
   };

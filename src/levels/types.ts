@@ -14,7 +14,7 @@ export interface LevelMode {
 
 /** 路邊的停車場與觀景台：緊貼道路外緣的一塊平地 */
 export interface Lot {
-  kind: 'viewpoint' | 'rest' | 'summit' | 'service';
+  kind: 'viewpoint' | 'rest' | 'service';
   name: string;
   /** 中心的里程（公尺） */
   s: number;
@@ -73,6 +73,14 @@ export interface LevelDefinition {
   /** 區域座標 (0, 0) 的 TWD97 TM2（東、北）；城市與國道有自己的原點，不用填 */
   origin?: [number, number];
   lots?: Lot[];
+  /** 沿路的景點配置（sites.ts），由 sitesOn 找出來 */
+  sites?: { id: string; name: string; s: number }[];
+  /** 隘口兩端管制紅綠燈的停止線（公尺，由小到大）：車多時輪流放行 */
+  gates?: [number, number];
+  /** 背陽、整段結冰的路段（冬季）[起, 訖] 里程（公尺） */
+  glaze?: [number, number][];
+  /** 雪季管制點：牌子與柵欄放在哪裡、給哪個方向看、封閉到哪裡 */
+  closure?: { s: number; dir: 1 | -1; text: string };
   /** 登山口指示牌的里程 */
   trailheads?: { name: string; s: number }[];
   /** 隧道 [起, 訖] 里程（公尺） */
@@ -105,9 +113,9 @@ export interface LevelDefinition {
   roads?: RoadSection[];
   /** 橋 [起, 訖] 里程（公尺）：底下不填土、立橋墩 */
   bridges?: [number, number][];
-  /** 前後接著別的關卡，開過去不用載入畫面 */
   /** 常年起霧的埡口：s 最濃，往兩邊 reach 公尺散開（陰天、午後才有） */
   fogs?: { s: number; reach: number }[];
+  /** 前後接著別的關卡，開過去不用載入畫面 */
   leg?: LegInfo;
   /** 從這個里程出發；省略就是路的起點 */
   start?: number;

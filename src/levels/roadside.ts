@@ -74,6 +74,8 @@ export function planEdges(road: RoadPath, terrain: TerrainField | null, side: Si
     for (const r of runs(kinds))
       if (r.kind === 'rail')
         for (let i = r.from + 20; i + 50 < r.to; i += 170) if (((i * 7919) >> 3) % 3 === 0) kinds.fill('concrete', i, i + 45);
+  // 景點的出入口與階梯
+  for (const o of terrain?.sites?.openings() ?? []) if (o.side === side) kinds.fill('open', Math.max(0, o.from), Math.min(n, o.to + 1));
   const raw = kinds.map((k, i) => {
     if (k !== 'wall' || !terrain) return 0;
     const [x, , z] = road.point(i, side * 11);
@@ -83,7 +85,7 @@ export function planEdges(road: RoadPath, terrain: TerrainField | null, side: Si
   const wall = raw.map((_, i) => {
     let s = 0;
     for (let j = -4; j <= 4; j++) s += raw[clamp(i + j, 0, n - 1)] / 9;
-    return s;
+    return kinds[i] === 'open' ? 0 : s;
   });
   return { kinds, wall };
 }
@@ -209,6 +211,7 @@ export function planProps(
       if (i < 6 || i > n - 7) return;
       if (ends.some(([a, b]) => i * per >= a && i * per <= b)) continue; // 隧道與橋上沒有路肩可以立牌子
       if (props.some((o) => o.side === p.side && Math.abs(o.index - i) < 7)) continue;
+      if ([-2, 0, 2].some((d) => extra.edges?.[p.side].kinds[i + d] === 'open')) continue; // 停車場出入口
       props.push({ ...p, index: i });
       return;
     }
