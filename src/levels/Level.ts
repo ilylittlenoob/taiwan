@@ -140,7 +140,7 @@ export class Level {
 
   /** 取樣點的結冰程度與回聲。導航會換路線，索引可能超出原本的長度，不可直接讀陣列（讀到空值，車子的位置會變成 NaN） */
   iceAt(i: number, offset = 0): number {
-    return frostAt(this.ice, i, Math.min(1, Math.max(-1, offset / this.road.w.edge)));
+    return frostAt(this.ice, i, offset && Math.min(1, Math.max(-1, offset / this.road.w.edge)));
   }
 
   echoAt(i: number): number {

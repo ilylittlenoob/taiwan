@@ -141,11 +141,19 @@ export function buildSites(sites: Sites, road: RoadPath, def: LevelDefinition, g
       g.computeVertexNormals();
       add(g, paint, false);
     }
-    for (const t of site.stairs)
+    for (const t of site.stairs) {
+      // 轉折處的外側：一根角柱填滿兩段之間的三角形
+      for (const [x, y, z] of t.line.slice(1, -1)) {
+        const foot = ground(x, z) - 0.8;
+        const post = tint(new THREE.CylinderGeometry(t.width / 2, t.width / 2, y - 0.06 - foot, 20).toNonIndexed(), 0x9c9a93).translate(x, (y - 0.06 + foot) / 2, z);
+        post.deleteAttribute('uv');
+        parts.push(post);
+      }
       for (const s of t.steps) {
         const foot = Math.min(ground(s.x, s.z), s.y - 0.3) - 0.5;
         box(t.width, s.y - foot, s.depth + 0.06, 0x9c9a93, put(s.x, (s.y + foot) / 2, s.z, s.yaw));
       }
+    }
     for (const f of site.rails)
       for (const { a, b } of f.runs) {
         const color = f.wood ? 0x6b4a2c : DARK;

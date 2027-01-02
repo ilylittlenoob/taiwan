@@ -1,6 +1,6 @@
 // 市區車流的自動模擬：統計碰撞、闖紅燈、卡死、逆向，以及玩家停在路中時有沒有被撞
 // 用法：npm run sim-traffic -- [--city hsinchu] [--minutes 30] [--player parked|drive|none] [--hour 8] [--at x,z] [--scale 1]
-//       npm run sim-traffic -- --road hill|highway [--player parked|drive|wrong|weave]   台14甲、國道的車流
+//       npm run sim-traffic -- --road hill|highway [--player parked|drive|wrong|weave]   台14甲、國道的車流（hill 加 --gate 是有管制紅綠燈的隘口，--hour 8 車多才啟用）
 import { createServer } from 'vite';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -22,7 +22,7 @@ if (road) {
   const points = hill ? JSON.parse(fs.readFileSync('public/levels/wuling-full/road.json', 'utf8')).points : Array.from({ length: 2001 }, (_, i) => [Math.sin(i / 120) * 260, 0, i * 5]);
   const path3 = new RoadPath(points, false, hill ? undefined : motorway(3));
   const player = arg('player', 'parked');
-  const r = simulateRoad(path3, hill ? {} : { motorway: { leg: { route: 'n3n' }, exits: [{ s: 5200 }] } }, { seconds: Number(arg('minutes', 30)) * 60, s: hill ? 9000 : 5000, offset: Number(arg('offset', hill ? 1.75 : 7)), hour: Number(arg('hour', 10)), scale: Number(arg('scale', 1)), player });
+  const r = simulateRoad(path3, hill ? (process.argv.includes('--gate') ? { gates: [9300, 9460] } : {}) : { motorway: { leg: { route: 'n3n' }, exits: [{ s: 5200 }] } }, { seconds: Number(arg('minutes', 30)) * 60, s: hill ? 9000 : 5000, offset: Number(arg('offset', hill ? 1.75 : 7)), hour: Number(arg('hour', 10)), scale: Number(arg('scale', 1)), player });
   console.log(`${hill ? '山路' : '國道'} 玩家 ${player}：${arg('minutes', 30)} 分鐘、平均 ${r.vehicles.toFixed(0)} 台、平均 ${r.speed.toFixed(1)} km/h｜互撞 ${r.crashes}、撞上玩家 ${r.hitPlayer}、最大煞車 ${r.brake.toFixed(1)} m/s²、卡死 ${r.stuck}、憑空消失 ${r.popped}、按喇叭 ${r.horns}、繞過玩家 ${r.passed}`);
   for (const n of r.notes.slice(0, 10)) console.log('   ', n);
   process.exit(0);

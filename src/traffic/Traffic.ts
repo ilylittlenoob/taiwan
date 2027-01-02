@@ -465,6 +465,8 @@ export class Traffic {
     const need = (me.v * me.v) / (2 * Math.max(0.5, gap - 1));
     if (light === 'yellow' ? need > 2.5 : need > BRAKE_LIMIT[me.kind] * this.grip) return Infinity;
     me.why = '隘口紅燈';
+    // 停好了就不再慢慢往前蹭：上坡時自動駕駛會以為前面卡住
+    if (me.v < 0.5 && gap < 4) return -2;
     return Math.min(idm(me.v, v0, Math.max(0.1, gap), me.v, KINDS[me.kind].accel, COMFORT, 1.2), need > 2.5 ? -need : Infinity);
   }
 
